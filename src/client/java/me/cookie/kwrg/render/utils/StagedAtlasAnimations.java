@@ -2,18 +2,26 @@ package me.cookie.kwrg.render.utils;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.systems.RenderSystem;
+import me.cookie.kwrg.CookieMain;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.SpriteLoader;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.util.Mth;
 import org.lwjgl.system.MemoryUtil;
 
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class StagedAtlasAnimations implements AutoCloseable {
+    private static final String SODIUM_EXTRA = "sodium-extra";
+    private static final String SET_SPRITE = "sodium_extra$setSprite";
+    private static boolean spriteTagResolved;
+    private static Method spriteTag;
+
     private final SpriteLoader.Preparations preparations;
     private final List<TextureAtlasSprite> sprites;
     private final Map<TextureAtlasSprite, SpriteContents.AnimationState> states = new IdentityHashMap<>();
@@ -45,8 +53,42 @@ public final class StagedAtlasAnimations implements AutoCloseable {
 
         TextureAtlasSprite sprite = sprites.get(nextSprite);
         var slice = uniforms.slice((long) nextSprite * bytesPerSprite, bytesPerSprite);
-        states.put(sprite, sprite.createAnimationState(slice, stride));
+        SpriteContents.AnimationState state = sprite.createAnimationState(slice, stride);
+        tagSprite(state, sprite);
+        states.put(sprite, state);
         return ++nextSprite == sprites.size();
+    }
+
+    private static void tagSprite(SpriteContents.AnimationState state, TextureAtlasSprite sprite) {
+        if (state == null) {
+            return;
+        }
+        Method setter = spriteTagSetter(state);
+        if (setter == null) {
+            return;
+        }
+        try {
+            setter.invoke(state, sprite);
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            spriteTag = null;
+            CookieMain.LOGGER.warn("Could not hand a staged animation state its sprite", exception);
+        }
+    }
+
+    private static Method spriteTagSetter(SpriteContents.AnimationState state) {
+        if (spriteTagResolved) {
+            return spriteTag;
+        }
+        spriteTagResolved = true;
+        try {
+            spriteTag = state.getClass().getMethod(SET_SPRITE, TextureAtlasSprite.class);
+        } catch (NoSuchMethodException exception) {
+            spriteTag = null;
+            if (FabricLoader.getInstance().isModLoaded(SODIUM_EXTRA)) {
+                CookieMain.LOGGER.warn("Sodium Extra does not expose " + SET_SPRITE, exception);
+            }
+        }
+        return spriteTag;
     }
 
     private void allocateUniforms() {
