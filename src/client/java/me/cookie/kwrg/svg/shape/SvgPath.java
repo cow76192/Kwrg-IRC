@@ -174,10 +174,6 @@ public final class SvgPath {
             double x = values[offset + 2];
             double y = values[offset + 3];
             if (relative) {
-                if (!smooth) {
-                    x1 += currentX;
-                    y1 += currentY;
-                }
                 x2 += currentX;
                 y2 += currentY;
                 x += currentX;
@@ -203,10 +199,6 @@ public final class SvgPath {
             double x = values[offset];
             double y = values[offset + 1];
             if (relative) {
-                if (!smooth) {
-                    x1 += currentX;
-                    y1 += currentY;
-                }
                 x += currentX;
                 y += currentY;
             }
