@@ -62,7 +62,7 @@ public final class SvgPaint {
         AffineTransform transform = SvgTransform.parse(node.attribute("gradientTransform"));
         Rectangle2D box = userSpace || bounds == null ? new Rectangle2D.Double(0, 0, 1, 1) : bounds;
 
-        if ("radialGradient".equals(node.tag())) {
+        if ("radialgradient".equalsIgnoreCase(node.tag())) {
             float cx = axis(node, "cx", 0.5f, box.getX(), box.getWidth(), userSpace);
             float cy = axis(node, "cy", 0.5f, box.getY(), box.getHeight(), userSpace);
             float radius = axis(node, "r", 0.5f, 0.0, Math.max(box.getWidth(), box.getHeight()), userSpace);
@@ -96,7 +96,7 @@ public final class SvgPaint {
     private static float axis(SvgNode node, String key, float fallback, double origin, double size, boolean userSpace) {
         String raw = node.attribute(key);
         if (raw == null || raw.isBlank()) {
-            return userSpace ? (float) (origin + size * fallback) : fallback;
+            return (float) (origin + size * fallback);
         }
         String value = raw.trim();
         float ratio = value.endsWith("%")

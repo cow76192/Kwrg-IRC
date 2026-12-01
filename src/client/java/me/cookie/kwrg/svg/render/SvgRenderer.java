@@ -47,7 +47,9 @@ public final class SvgRenderer {
     private static final int MAX_IMAGE_SIDE = 1024;
     private static final long MAX_IMAGE_PIXELS = 1048576L;
     private static final int MAX_USE_EXPANSIONS = 4096;
+    private static final int MAX_MASK_APPLICATIONS = 64;
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
 
     private static final ThreadLocal<Boolean> SKIP_ANIMATION = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<int[]> DEVICE = ThreadLocal.withInitial(() -> new int[]{1024, 1024});
@@ -58,6 +60,7 @@ public final class SvgRenderer {
     public static BufferedImage render(SvgParser.Document document, int width, int height, long timeMs, boolean cropWidth, boolean skipAnimation) {
         SKIP_ANIMATION.set(skipAnimation);
         USE_EXPANSIONS.get()[0] = 0;
+        MASK_APPLIES.get()[0] = 0;
         int safeWidth = Math.max(1, Math.min(width, 1024));
         int safeHeight = Math.max(1, Math.min(height, 1024));
         DEVICE.get()[0] = safeWidth;
@@ -572,6 +575,10 @@ public final class SvgRenderer {
                                           Rectangle2D clipBounds, float scale, int depth) {
         SvgNode maskNode = resolve(document, reference);
         if (maskNode == null || depth > MAX_NESTING) {
+            return content;
+        }
+        int[] applies = MASK_APPLIES.get();
+        if (++applies[0] > MAX_MASK_APPLICATIONS) {
             return content;
         }
         int[] savedDevice = DEVICE.get().clone();

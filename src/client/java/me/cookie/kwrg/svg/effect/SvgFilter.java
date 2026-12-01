@@ -12,6 +12,8 @@ import java.util.Locale;
 import java.util.Map;
 
 public final class SvgFilter {
+    private static final int MAX_RESULTS = 8;
+    private static final long MAX_RESULT_PIXELS = 16777216L;
     private static final String SOURCE_GRAPHIC = "SourceGraphic";
     private static final String SOURCE_ALPHA = "SourceAlpha";
     private static final String BACKGROUND_IMAGE = "BackgroundImage";
@@ -59,11 +61,41 @@ public final class SvgFilter {
                 default -> first;
             };
             String name = attr(child, "result");
-            if (name != null && !name.isEmpty()) results.put(name, produced);
+            if (name != null && !name.isEmpty()) {
+                results.put(name, produced);
+                trimResults(results, width, height);
+            }
             previous = produced;
         }
         return previous == null ? copyOf(source) : clip(previous, filterNode, box, scale);
     }
+    private static void trimResults(Map<String, BufferedImage> results, int width, int height) {
+        while (results.size() > MAX_RESULTS + 3) {
+            String eldest = firstRemovable(results);
+            if (eldest == null) {
+                return;
+            }
+            results.remove(eldest);
+        }
+        long pixels = (long) Math.max(1, width) * Math.max(1, height);
+        while (results.size() > 3 && pixels * (results.size() - 3) > MAX_RESULT_PIXELS) {
+            String eldest = firstRemovable(results);
+            if (eldest == null) {
+                return;
+            }
+            results.remove(eldest);
+        }
+    }
+
+    private static String firstRemovable(Map<String, BufferedImage> results) {
+        for (String key : results.keySet()) {
+            if (!SOURCE_GRAPHIC.equals(key) && !SOURCE_ALPHA.equals(key) && !BACKGROUND_IMAGE.equals(key)) {
+                return key;
+            }
+        }
+        return null;
+    }
+
     private static BufferedImage blur(BufferedImage input, SvgNode node, float scale) {
         double[] deviation = deviations(attr(node, "stdDeviation"));
         double sigmaX = deviation[0] * scale;
