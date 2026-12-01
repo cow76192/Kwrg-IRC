@@ -9,6 +9,8 @@ import me.cookie.kwrg.svg.style.SvgPaint;
 import me.cookie.kwrg.svg.style.SvgStyle;
 import me.cookie.kwrg.svg.style.SvgTransform;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -41,10 +43,14 @@ public final class SvgRenderer {
 
     private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg");
     private static final float MAX_BOX = 8192.0f;
+    private static final int MAX_NESTING = 40;
+    private static final int MAX_IMAGE_SIDE = 1024;
+    private static final long MAX_IMAGE_PIXELS = 1048576L;
     private static final int MAX_USE_EXPANSIONS = 4096;
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
 
     private static final ThreadLocal<Boolean> SKIP_ANIMATION = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<int[]> DEVICE = ThreadLocal.withInitial(() -> new int[]{1024, 1024});
 
     private SvgRenderer() {
     }
@@ -54,6 +60,8 @@ public final class SvgRenderer {
         USE_EXPANSIONS.get()[0] = 0;
         int safeWidth = Math.max(1, Math.min(width, 1024));
         int safeHeight = Math.max(1, Math.min(height, 1024));
+        DEVICE.get()[0] = safeWidth;
+        DEVICE.get()[1] = safeHeight;
         BufferedImage image = new BufferedImage(safeWidth, safeHeight, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         try {
@@ -197,7 +205,8 @@ public final class SvgRenderer {
         boolean needsLayer = filterRef != null || maskRef != null || (CONTAINERS.contains(tag) && opacity < 0.999f);
 
         if (needsLayer) {
-            Rectangle2D canvas = g.getDeviceConfiguration().getBounds();
+            int[] device = DEVICE.get();
+            Rectangle2D canvas = new Rectangle2D.Double(0, 0, device[0], device[1]);
             Shape clipNow = g.getClip();
             Shape deviceClip = clipNow == null ? canvas : g.getTransform().createTransformedShape(clipNow);
             Rectangle2D area = deviceClip.getBounds2D().createIntersection(canvas);
@@ -222,7 +231,7 @@ public final class SvgRenderer {
             }
             BufferedImage effected = layer;
             if (maskRef != null) {
-                effected = applyMask(document, maskRef, effected, area, deviceScale[0]);
+                effected = applyMask(document, maskRef, effected, area, deviceScale[0], depth + 1);
             }
             if (filterRef != null) {
                 SvgNode filterNode = resolve(document, filterRef);
@@ -477,7 +486,7 @@ public final class SvgRenderer {
             if (bytes.length == 0 || bytes.length > 1024 * 1024) {
                 return;
             }
-            BufferedImage source = ImageIO.read(new ByteArrayInputStream(bytes));
+            BufferedImage source = decodeBoundedImage(bytes);
             if (source == null) {
                 return;
             }
@@ -487,6 +496,42 @@ public final class SvgRenderer {
             float h = SvgStyle.parseNumber(node.attribute("height"), source.getHeight());
             g.drawImage(source, (int) x, (int) y, (int) w, (int) h, null);
         } catch (Exception ignored) {
+        }
+    }
+
+    private static BufferedImage decodeBoundedImage(byte[] bytes) {
+        ImageInputStream stream = null;
+        ImageReader reader = null;
+        try {
+            stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes));
+            if (stream == null) {
+                return null;
+            }
+            java.util.Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            reader = readers.next();
+            reader.setInput(stream, true, true);
+            int width = reader.getWidth(0);
+            int height = reader.getHeight(0);
+            if (width <= 0 || height <= 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE
+                    || (long) width * height > MAX_IMAGE_PIXELS) {
+                return null;
+            }
+            return reader.read(0);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (reader != null) {
+                reader.dispose();
+            }
+            if (stream != null) {
+                try {
+                    stream.close();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
@@ -524,11 +569,14 @@ public final class SvgRenderer {
     }
 
     private static BufferedImage applyMask(SvgParser.Document document, String reference, BufferedImage content,
-                                          Rectangle2D clipBounds, float scale) {
+                                          Rectangle2D clipBounds, float scale, int depth) {
         SvgNode maskNode = resolve(document, reference);
-        if (maskNode == null) {
+        if (maskNode == null || depth > MAX_NESTING) {
             return content;
         }
+        int[] savedDevice = DEVICE.get().clone();
+        DEVICE.get()[0] = content.getWidth();
+        DEVICE.get()[1] = content.getHeight();
         BufferedImage mask = new BufferedImage(content.getWidth(), content.getHeight(), BufferedImage.TYPE_INT_ARGB);
         Graphics2D mg = mask.createGraphics();
         try {
@@ -543,10 +591,12 @@ public final class SvgRenderer {
             SvgStyle style = SvgStyle.root();
             float[] deviceScale = {scale};
             for (SvgNode child : maskNode.children()) {
-                draw(mg, document, child, style, 0L, 0, deviceScale);
+                draw(mg, document, child, style, 0L, depth, deviceScale);
             }
         } finally {
             mg.dispose();
+            DEVICE.get()[0] = savedDevice[0];
+            DEVICE.get()[1] = savedDevice[1];
         }
         BufferedImage result = new BufferedImage(content.getWidth(), content.getHeight(), BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < content.getHeight(); y++) {

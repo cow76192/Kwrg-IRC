@@ -333,7 +333,9 @@ public class IrcMessageHandler {
                 String finalSuffix = suffix;
                 me.cookie.kwrg.svg.render.SvgChatRenderer.decodeAsync(payload, image -> displayFormattedMessage(
                         finalChannel, finalRank, finalNameStyle, finalUsername, finalChatStyle, text,
-                        finalPrefix, finalSuffix, image));
+                        finalPrefix, finalSuffix, image), () -> displayFormattedMessage(
+                        finalChannel, finalRank, finalNameStyle, finalUsername, finalChatStyle, content,
+                        finalPrefix, finalSuffix));
                 return;
             }
 

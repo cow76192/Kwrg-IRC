@@ -21,6 +21,7 @@ public final class SvgImage {
     private final float baseWidth;
     private final float baseHeight;
     private int blockLines = 1;
+    private volatile long firstSeenMs;
 
     private SvgImage(String source, SvgParser.Document document, float baseWidth, float baseHeight) {
         this.source = source;
@@ -223,6 +224,13 @@ public final class SvgImage {
 
     public boolean animated() {
         return animated;
+    }
+
+    public long elapsed(long now) {
+        if (firstSeenMs == 0L) {
+            firstSeenMs = now;
+        }
+        return Math.max(0L, Math.min(now - firstSeenMs, 600000L));
     }
 
     public float baseWidth() {

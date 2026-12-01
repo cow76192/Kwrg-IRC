@@ -41,6 +41,7 @@ public final class SvgChatRenderer {
     private static final int MAX_UPLOADS_PER_FRAME = 3;
 
     private static final Map<Component, SvgImage> ACTIVE = new IdentityHashMap<>();
+    private static final Map<String, Long> SLOT_STEP = new ConcurrentHashMap<>();
     private static final LinkedHashMap<String, Identifier> TEXTURES = new LinkedHashMap<>();
     private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
     private static final Queue<Object[]> READY = new ConcurrentLinkedQueue<>();
@@ -93,7 +94,13 @@ public final class SvgChatRenderer {
     }
 
     public static void decodeAsync(String payload, java.util.function.Consumer<SvgImage> onDone) {
+        decodeAsync(payload, onDone, () -> {
+        });
+    }
+
+    public static void decodeAsync(String payload, java.util.function.Consumer<SvgImage> onDone, Runnable onFail) {
         if (DECODES.get() >= MAX_DECODES) {
+            Minecraft.getInstance().execute(onFail);
             return;
         }
         DECODES.incrementAndGet();
@@ -104,6 +111,7 @@ public final class SvgChatRenderer {
                     image = SvgImage.decode(payload);
                 } catch (RuntimeException e) {
                     fail("decode", "payload rejected: " + e.getMessage(), e);
+                    Minecraft.getInstance().execute(onFail);
                     return;
                 }
                 Minecraft.getInstance().execute(() -> onDone.accept(image));
@@ -273,32 +281,28 @@ public final class SvgChatRenderer {
     private static Identifier texture(SvgImage image, int width, int height, long now) {
         int safeWidth = Math.max(1, Math.min(width, 512));
         int safeHeight = Math.max(1, Math.min(height, 512));
-        int frame = 0;
-        if (image.animated()) {
-            frame = (int) ((now / ANIMATION_STEP_MS) % ANIMATION_FRAMES);
-        }
-        final int frameIndex = frame;
+        long elapsed = image.animated() ? image.elapsed(now) : 0L;
+        final long step = image.animated() ? elapsed / ANIMATION_STEP_MS : 0L;
+        final int frameIndex = (int) (step % ANIMATION_FRAMES);
         String base = System.identityHashCode(image) + ":" + image.source().hashCode();
         String key = base + ":" + safeWidth + "x" + safeHeight + ":" + frameIndex;
         Identifier cached = TEXTURES.get(key);
-        if (cached != null) {
+        Long stamped = SLOT_STEP.get(key);
+        if (cached != null && stamped != null && stamped.longValue() == step) {
             return cached;
         }
         String imageKey = base + ":" + safeWidth + "x" + safeHeight;
-        if (PENDING.size() >= MAX_PENDING) {
-            return LAST_FRAME.get(imageKey);
+        if (PENDING.size() >= MAX_PENDING || !PENDING.add(key)) {
+            return cached != null ? cached : LAST_FRAME.get(imageKey);
         }
-        if (!PENDING.add(key)) {
-            return LAST_FRAME.get(imageKey);
-        }
-        long time = image.animated() ? frameIndex * (long) ANIMATION_STEP_MS : 0L;
+        long time = elapsed;
         WORKER.submit(() -> {
             try {
                 BufferedImage raster = SvgRenderer.render(image.document(), safeWidth, safeHeight, time, false, false);
                 if (opaqueCount(raster) == 0) {
                     raster = SvgRenderer.render(image.document(), safeWidth, safeHeight, 0L, false, true);
                 }
-                READY.add(new Object[]{key, raster, safeWidth, safeHeight, frameIndex});
+                READY.add(new Object[]{key, raster, safeWidth, safeHeight, frameIndex, step});
             } catch (RuntimeException e) {
                 fail("raster", "render failed " + safeWidth + "x" + safeHeight + ": " + e.getClass().getSimpleName() + " " + e.getMessage(), e);
             } finally {
@@ -331,7 +335,12 @@ public final class SvgChatRenderer {
                 nativeImage.close();
                 continue;
             }
-            TEXTURES.put(key, id);
+            long step = entry.length > 5 ? (Long) entry[5] : 0L;
+            Identifier previous = TEXTURES.put(key, id);
+            SLOT_STEP.put(key, step);
+            if (previous != null && !previous.equals(id)) {
+                mc.getTextureManager().release(previous);
+            }
             LAST_FRAME.put(key.substring(0, key.lastIndexOf(':')), id);
             while (TEXTURES.size() > MAX_TEXTURES) {
                 String oldest = TEXTURES.keySet().iterator().next();
