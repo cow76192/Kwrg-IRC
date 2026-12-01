@@ -41,22 +41,17 @@ public final class SvgRenderer {
 
     private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg");
     private static final float MAX_BOX = 8192.0f;
+    private static final int MAX_USE_EXPANSIONS = 4096;
+    private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
 
     private static final ThreadLocal<Boolean> SKIP_ANIMATION = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private SvgRenderer() {
     }
 
-    public static BufferedImage render(SvgParser.Document document, int width, int height, long timeMs) {
-        return render(document, width, height, timeMs, false);
-    }
-
-    public static BufferedImage render(SvgParser.Document document, int width, int height, long timeMs, boolean cropWidth) {
-        return render(document, width, height, timeMs, cropWidth, false);
-    }
-
     public static BufferedImage render(SvgParser.Document document, int width, int height, long timeMs, boolean cropWidth, boolean skipAnimation) {
         SKIP_ANIMATION.set(skipAnimation);
+        USE_EXPANSIONS.get()[0] = 0;
         int safeWidth = Math.max(1, Math.min(width, 1024));
         int safeHeight = Math.max(1, Math.min(height, 1024));
         BufferedImage image = new BufferedImage(safeWidth, safeHeight, BufferedImage.TYPE_INT_ARGB);
@@ -221,7 +216,7 @@ public final class SvgRenderer {
                 lg.translate(-area.getX(), -area.getY());
                 lg.transform(g.getTransform());
                 lg.setComposite(AlphaComposite.SrcOver);
-                paintNode(lg, document, node, tag, style, overrides, timeMs, depth, deviceScale);
+                paintNode(lg, document, node, tag, style, overrides, timeMs, depth, deviceScale, 1.0f);
             } finally {
                 lg.dispose();
             }
@@ -243,7 +238,7 @@ public final class SvgRenderer {
             g.drawImage(effected, (int) Math.floor(area.getX()), (int) Math.floor(area.getY()), null);
             g.setTransform(savedTransform);
         } else {
-            paintNode(g, document, node, tag, style, overrides, timeMs, depth, deviceScale);
+            paintNode(g, document, node, tag, style, overrides, timeMs, depth, deviceScale, opacity);
         }
 
         g.setTransform(savedTransform);
@@ -252,7 +247,8 @@ public final class SvgRenderer {
     }
 
     private static void paintNode(Graphics2D g, SvgParser.Document document, SvgNode node, String tag, SvgStyle style,
-                                  Map<String, String> overrides, long timeMs, int depth, float[] deviceScale) {
+                                  Map<String, String> overrides, long timeMs, int depth, float[] deviceScale,
+                                  float elementOpacity) {
         if (CONTAINERS.contains(tag)) {
             for (SvgNode child : node.children()) {
                 draw(g, document, child, style, timeMs, depth + 1, deviceScale);
@@ -262,6 +258,10 @@ public final class SvgRenderer {
         if ("use".equals(tag)) {
             SvgNode target = resolve(document, href(node));
             if (target == null) {
+                return;
+            }
+            int[] expansions = USE_EXPANSIONS.get();
+            if (++expansions[0] > MAX_USE_EXPANSIONS) {
                 return;
             }
             AffineTransform saved = g.getTransform();
@@ -289,17 +289,17 @@ public final class SvgRenderer {
             }
             return;
         }
-        paintShape(g, document.root(), style, shape);
+        paintShape(g, document.root(), style, shape, elementOpacity);
     }
 
-    private static void paintShape(Graphics2D g, SvgNode root, SvgStyle style, Shape shape) {
+    private static void paintShape(Graphics2D g, SvgNode root, SvgStyle style, Shape shape, float elementOpacity) {
         Rectangle2D bounds = shape.getBounds2D();
         String fillRaw = style.get("fill", "black");
         if (!"none".equals(fillRaw)) {
             Paint paint = SvgPaint.of(root, style, fillRaw, bounds);
             if (paint != null) {
                 Composite saved = g.getComposite();
-                float alpha = style.opacity("fill-opacity", 1.0f);
+                float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("fill-opacity", 1.0f) * elementOpacity));
                 g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
                 g.setPaint(paint);
                 g.fill(shape);
@@ -311,7 +311,7 @@ public final class SvgRenderer {
             Paint paint = SvgPaint.of(root, style, strokeRaw, bounds);
             if (paint != null) {
                 Composite saved = g.getComposite();
-                float alpha = style.opacity("stroke-opacity", 1.0f);
+                float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("stroke-opacity", 1.0f) * elementOpacity));
                 g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
                 g.setPaint(paint);
                 g.setStroke(strokeOf(style));
@@ -537,8 +537,8 @@ public final class SvgRenderer {
             mg.fillRect(0, 0, content.getWidth(), content.getHeight());
             mg.setComposite(AlphaComposite.SrcOver);
             AffineTransform base = new AffineTransform();
-            base.scale(scale, scale);
             base.translate(-clipBounds.getX(), -clipBounds.getY());
+            base.scale(scale, scale);
             mg.transform(base);
             SvgStyle style = SvgStyle.root();
             float[] deviceScale = {scale};

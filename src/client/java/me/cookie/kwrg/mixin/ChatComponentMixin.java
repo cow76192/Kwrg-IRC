@@ -42,8 +42,8 @@ public abstract class ChatComponentMixin {
         if (mode == null) {
             return;
         }
-        me.cookie.kwrg.svg.render.SvgChatRenderer.draw(graphics, font, this.minecraft, this.trimmedMessages,
-                this.chatScrollbarPos, this.getLinesPerPage(), mouseX, mouseY, mode.foreground);
+        me.cookie.kwrg.svg.render.SvgChatRenderer.draw(graphics, this.minecraft, this.trimmedMessages,
+                this.chatScrollbarPos, this.getLinesPerPage(), mode.foreground);
     }
 
     @Inject(method = "addMessageToQueue", at = @At("HEAD"), cancellable = true)

@@ -38,6 +38,10 @@ public class ChatScreenMixin {
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void kwrg$onKeyPressed(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
         if (event.key() == GLFW.GLFW_KEY_V && (event.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0) {
+            if (!me.cookie.kwrg.module.modules.functions.SvgInChatModule.enabled()) {
+                ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已在功能面板关闭", NotificationType.ERR);
+                return;
+            }
             if (!SvgImage.Draft.acceptWithin(400L)) {
                 ChatNotifier.send("§e[SVG] 粘贴过于频繁，请稍候", NotificationType.ERR);
                 cir.setReturnValue(true);

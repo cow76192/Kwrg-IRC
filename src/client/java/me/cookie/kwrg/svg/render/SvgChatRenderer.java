@@ -4,7 +4,6 @@ import me.cookie.kwrg.svg.SvgImage;
 import com.mojang.blaze3d.platform.NativeImage;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
@@ -36,6 +35,8 @@ public final class SvgChatRenderer {
     private static final int MESSAGE_INDENT = 4;
     private static final int HUD_FADE_TICKS = 20;
     private static final int MAX_ACTIVE = 100;
+    private static final int MAX_DECODES = 8;
+    private static final java.util.concurrent.atomic.AtomicInteger DECODES = new java.util.concurrent.atomic.AtomicInteger();
     private static final int MAX_PENDING = 6;
     private static final int MAX_UPLOADS_PER_FRAME = 3;
 
@@ -82,7 +83,7 @@ public final class SvgChatRenderer {
     private static final java.util.Map<String, Integer> FAIL_COUNTS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int FAIL_LIMIT = 20;
 
-    public static void fail(String key, String message, Throwable error) {
+    private static void fail(String key, String message, Throwable error) {
         int count = FAIL_COUNTS.merge(key, 1, Integer::sum);
         if (count <= FAIL_LIMIT) {
             LOGGER.error("[SVG] {} {}", key, message, error);
@@ -92,15 +93,23 @@ public final class SvgChatRenderer {
     }
 
     public static void decodeAsync(String payload, java.util.function.Consumer<SvgImage> onDone) {
+        if (DECODES.get() >= MAX_DECODES) {
+            return;
+        }
+        DECODES.incrementAndGet();
         WORKER.submit(() -> {
-            SvgImage image;
             try {
-                image = SvgImage.decode(payload);
-            } catch (RuntimeException e) {
-                fail("decode", "payload rejected: " + e.getMessage(), e);
-                return;
+                SvgImage image;
+                try {
+                    image = SvgImage.decode(payload);
+                } catch (RuntimeException e) {
+                    fail("decode", "payload rejected: " + e.getMessage(), e);
+                    return;
+                }
+                Minecraft.getInstance().execute(() -> onDone.accept(image));
+            } finally {
+                DECODES.decrementAndGet();
             }
-            Minecraft.getInstance().execute(() -> onDone.accept(image));
         });
     }
 
@@ -139,17 +148,17 @@ public final class SvgChatRenderer {
         return lines;
     }
 
-    public static void draw(GuiGraphicsExtractor graphics, Font font, Minecraft mc, List<GuiMessage.Line> trimmed,
-                            int scrollPos, int linesPerPage, int mouseX, int mouseY, boolean foreground) {
+    public static void draw(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
+                            int scrollPos, int linesPerPage, boolean foreground) {
         try {
-            drawInternal(graphics, font, mc, trimmed, scrollPos, linesPerPage, mouseX, mouseY, foreground);
+            drawInternal(graphics, mc, trimmed, scrollPos, linesPerPage, foreground);
         } catch (RuntimeException e) {
             fail("draw-crash", "draw failed: " + e.getClass().getSimpleName() + " " + e.getMessage(), e);
         }
     }
 
-    private static void drawInternal(GuiGraphicsExtractor graphics, Font font, Minecraft mc, List<GuiMessage.Line> trimmed,
-                                     int scrollPos, int linesPerPage, int mouseX, int mouseY, boolean foreground) {
+    private static void drawInternal(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
+                                     int scrollPos, int linesPerPage, boolean foreground) {
         drainReady();
         if (trimmed == null || trimmed.isEmpty()) {
             if (!ACTIVE.isEmpty() || !TEXTURES.isEmpty()) {
@@ -166,14 +175,22 @@ public final class SvgChatRenderer {
         int maxWidth = Mth.ceil(ChatComponent.getWidth(mc.options.chatWidth().get()) / scale);
         org.joml.Matrix3x2fStack pose = graphics.pose();
         boolean needPose = Math.abs(pose.m00() - (float) scale) > 0.001f;
+        boolean scissored = false;
         pose.pushMatrix();
         try {
             if (needPose) {
                 pose.scale((float) scale, (float) scale);
-                pose.translate(4.0f, 0.0f);
             }
 
             int visible = Math.min(trimmed.size() - scrollPos, Math.max(0, linesPerPage));
+            if (!foreground) {
+                int screenBottom = Mth.floor(graphics.guiHeight() - 40.0f);
+                int screenTop = Mth.floor((chatBottom - visible * (float) lineHeight) * (float) scale);
+                if (screenBottom > screenTop && graphics.guiWidth() > 0) {
+                    graphics.enableScissor(0, screenTop, graphics.guiWidth(), screenBottom);
+                    scissored = true;
+                }
+            }
             Map<GuiMessage, int[]> groups = new LinkedHashMap<>();
             Map<GuiMessage, SvgImage> images = new LinkedHashMap<>();
             for (int i = visible - 1; i >= 0; i--) {
@@ -246,6 +263,9 @@ public final class SvgChatRenderer {
                 }
             }
         } finally {
+            if (scissored) {
+                graphics.disableScissor();
+            }
             pose.popMatrix();
         }
     }

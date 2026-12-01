@@ -304,10 +304,15 @@ public final class SvgStyle {
             }
         }
         if (rules != null) {
+            List<Rule> matched = new ArrayList<>();
             for (Rule rule : rules) {
                 if (matches(node, rule.selector())) {
-                    style.props.putAll(rule.declarations());
+                    matched.add(rule);
                 }
+            }
+            matched.sort(java.util.Comparator.comparingInt(Rule::specificity).thenComparingInt(Rule::order));
+            for (Rule rule : matched) {
+                style.props.putAll(rule.declarations());
             }
         }
         String inline = node.attribute("style");

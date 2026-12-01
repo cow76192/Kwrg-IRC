@@ -35,17 +35,7 @@ public final class SvgNode {
         if (direct != null) {
             return direct;
         }
-        String lower = key.toLowerCase(java.util.Locale.ROOT);
-        String folded = attributes.get(lower);
-        if (folded != null) {
-            return folded;
-        }
-        for (java.util.Map.Entry<String, String> entry : attributes.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                return entry.getValue();
-            }
-        }
-        return null;
+        return attributes.get(key.toLowerCase(java.util.Locale.ROOT));
     }
 
     public String id() {

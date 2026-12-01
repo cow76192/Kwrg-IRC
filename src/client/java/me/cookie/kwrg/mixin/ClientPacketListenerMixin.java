@@ -27,15 +27,14 @@ public abstract class ClientPacketListenerMixin {
         }
         if (me.cookie.kwrg.svg.SvgImage.Draft.has()) {
             me.cookie.kwrg.svg.SvgImage.Draft.clear();
-            ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效，本条按文本 [svg] 发出", NotificationType.ERR);
+            ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效，本条按输入文本原样发出", NotificationType.ERR);
         }
     }
 
     @ModifyVariable(method = "sendChat", at = @At("HEAD"), ordinal = 0, argsOnly = true)
     private String kwrg$appendPublicChatSuffix(String message) {
         if (IrcClient.isIrcChatActive) return message;
-        String text = me.cookie.kwrg.svg.SvgImage.Draft.has() ? message.replace("[svg]", "").trim() : message;
-        String processed = EmojiUtil.replaceShortcodes(text);
+        String processed = EmojiUtil.replaceShortcodes(message);
         processed = ChatNotifier.expandCoordsShortcut(processed);
         return ChatSuffixModule.applyPublicSuffixSafely(processed);
     }
