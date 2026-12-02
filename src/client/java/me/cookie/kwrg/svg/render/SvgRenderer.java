@@ -239,7 +239,8 @@ public final class SvgRenderer {
             if (filterRef != null) {
                 SvgNode filterNode = resolve(document, filterRef);
                 if (filterNode != null) {
-                    effected = SvgFilter.apply(filterNode, effected, new Rectangle2D.Double(0, 0, area.getWidth(), area.getHeight()), deviceScale[0]);
+                    float filterScale = deviceScale[0] > 0.0f ? deviceScale[0] : 1.0f;
+                        effected = SvgFilter.apply(filterNode, effected, new Rectangle2D.Double(0, 0, area.getWidth() / filterScale, area.getHeight() / filterScale), filterScale);
                 }
             }
             if (opacity < 0.999f) {
@@ -304,6 +305,21 @@ public final class SvgRenderer {
         paintShape(g, document.root(), style, shape, elementOpacity);
     }
 
+    private static Shape fillShape(Shape shape, SvgStyle style) {
+        if (!(shape instanceof Path2D)) {
+            return shape;
+        }
+        Path2D path = (Path2D) shape;
+        String raw = style.get("fill-rule");
+        int rule = raw != null && "evenodd".equalsIgnoreCase(raw.trim()) ? Path2D.WIND_EVEN_ODD : Path2D.WIND_NON_ZERO;
+        if (path.getWindingRule() == rule) {
+            return path;
+        }
+        Path2D copy = (Path2D) path.clone();
+        copy.setWindingRule(rule);
+        return copy;
+    }
+
     private static void paintShape(Graphics2D g, SvgNode root, SvgStyle style, Shape shape, float elementOpacity) {
         Rectangle2D bounds = shape.getBounds2D();
         String fillRaw = style.get("fill", "black");
@@ -314,7 +330,7 @@ public final class SvgRenderer {
                 float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("fill-opacity", 1.0f) * elementOpacity));
                 g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
                 g.setPaint(paint);
-                g.fill(shape);
+                g.fill(fillShape(shape, style));
                 g.setComposite(saved);
             }
         }
