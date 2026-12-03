@@ -3,6 +3,7 @@ package me.cookie.kwrg.gui.component;
 import io.wispforest.owo.ui.container.FlowLayout;
 import io.wispforest.owo.ui.container.StackLayout;
 import io.wispforest.owo.ui.core.*;
+import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
@@ -90,36 +91,47 @@ public class SecondaryPanelComponent extends FlowLayout {
     }
 
     public void openTertiaryPanel(PanelItemComponent item) {
+        this.openTertiaryPanel(item, TertiaryPanelComponent.DEFAULT_PANEL_WIDTH);
+    }
+
+    public void openTertiaryPanel(PanelItemComponent item, int panelWidth) {
         if (this.tertiaryOpen && this.tertiaryPanel != null && this.tertiaryPanel.getItemTitle().equalsIgnoreCase(item.getTitle())) {
             this.closeTertiaryPanel();
             return;
         }
 
+        var panel = new TertiaryPanelComponent(item.getTitle(), panelWidth);
         this.tertiaryOpen = true;
         this.tertiaryAnimStartTime = System.currentTimeMillis();
 
         if (this.tertiaryPanel != null) {
             this.rootContainer.removeChild(this.tertiaryPanel);
         }
-        this.tertiaryPanel = new TertiaryPanelComponent(item.getTitle());
+        this.tertiaryPanel = panel;
         this.tertiaryPanel.setAnimationOrigin(item.x() + item.width() / 2.0f, item.y() + item.height() / 2.0f);
         this.rootContainer.child(this.tertiaryPanel);
     }
 
     public void openTertiaryDirectly(String moduleName) {
+        this.openTertiaryDirectly(moduleName, TertiaryPanelComponent.DEFAULT_PANEL_WIDTH);
+    }
+
+    public void openTertiaryDirectly(String moduleName, int panelWidth) {
+        var panel = new TertiaryPanelComponent(moduleName, panelWidth);
         this.tertiaryOpen = true;
         this.tertiaryAnimStartTime = 0L;
 
         int rootW = this.parent() != null ? this.parent().width() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
         int rootH = this.parent() != null ? this.parent().height() : Minecraft.getInstance().getWindow().getGuiScaledHeight();
-        float originX = rootW / 2.0f + 101;
+        int effectiveWidth = panel.getPanelWidth();
+        float originX = IrcScreen.getExpandedTertiaryPanelX(rootW, effectiveWidth) + effectiveWidth / 2.0f;
         float originY = rootH / 2.0f;
 
         if (this.tertiaryPanel != null) {
             this.rootContainer.removeChild(this.tertiaryPanel);
         }
 
-        this.tertiaryPanel = new TertiaryPanelComponent(moduleName);
+        this.tertiaryPanel = panel;
         this.tertiaryPanel.setAnimationOrigin(originX, originY);
         this.tertiaryPanel.setAnimationProgress(1.0f);
         this.rootContainer.child(this.tertiaryPanel);
@@ -184,16 +196,13 @@ public class SecondaryPanelComponent extends FlowLayout {
         if (this.animationProgress <= 0.005f) return;
 
         float ease = AnimationUtil.easeOutCubic(this.animationProgress);
-        float tertiaryEase = getTertiaryEase();
 
-        int rootW = this.parent() != null ? this.parent().width() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
         int rootH = this.parent() != null ? this.parent().height() : Minecraft.getInstance().getWindow().getGuiScaledHeight();
 
-        int baseCX = rootW / 2;
-        int targetCX = (int) Mth.lerp(tertiaryEase, (float) baseCX, (float) (baseCX - 101));
+        float targetCX = getActualPanelX() + PANEL_WIDTH / 2.0f;
         int targetCY = rootH / 2;
 
-        float curCX = Mth.lerp(ease, this.originCenterX, (float) targetCX);
+        float curCX = Mth.lerp(ease, this.originCenterX, targetCX);
         float curCY = Mth.lerp(ease, this.originCenterY, (float) targetCY);
         float curW = Mth.lerp(ease, 52.0f, (float) PANEL_WIDTH);
         float curH = Mth.lerp(ease, 52.0f, (float) PANEL_HEIGHT);
@@ -274,10 +283,10 @@ public class SecondaryPanelComponent extends FlowLayout {
 
     public int getActualPanelX() {
         int rootW = this.parent() != null ? this.parent().width() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
-        int baseCX = rootW / 2;
-        float tertiaryEase = getTertiaryEase();
-        int targetCX = (int) Mth.lerp(tertiaryEase, (float) baseCX, (float) (baseCX - 101));
-        return targetCX - PANEL_WIDTH / 2;
+        int centeredX = (rootW - PANEL_WIDTH) / 2;
+        if (this.tertiaryPanel == null) return centeredX;
+        int expandedX = IrcScreen.getExpandedSecondaryPanelX(rootW, this.tertiaryPanel.getPanelWidth());
+        return Math.round(Mth.lerp(getTertiaryEase(), (float) centeredX, (float) expandedX));
     }
 
     public int getActualPanelY() {

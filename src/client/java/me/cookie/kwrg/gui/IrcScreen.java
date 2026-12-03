@@ -8,6 +8,7 @@ import io.wispforest.owo.ui.core.Positioning;
 import io.wispforest.owo.ui.core.Surface;
 import me.cookie.kwrg.gui.component.ParticleBackgroundComponent;
 import me.cookie.kwrg.gui.component.RadialMenuComponent;
+import me.cookie.kwrg.gui.component.SecondaryPanelComponent;
 import me.cookie.kwrg.gui.component.SmoothScrollbar;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
@@ -30,6 +31,8 @@ import org.lwjgl.glfw.GLFW;
 
 public class IrcScreen extends BaseOwoScreen<StackLayout> {
 
+    private static final int PANEL_GAP = 12;
+
     private static IrcScreen currentInstance = null;
     private RadialMenuComponent radialMenu;
     private StackLayout rootLayout = null;
@@ -37,6 +40,15 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
     private String directModule = null;
     private OverlayScreen pointOverlay = null;
     private SmoothScrollbar draggedScrollbar;
+
+    public static int getExpandedSecondaryPanelX(int rootWidth, int tertiaryPanelWidth) {
+        int combinedWidth = SecondaryPanelComponent.PANEL_WIDTH + PANEL_GAP + tertiaryPanelWidth;
+        return (rootWidth - combinedWidth) / 2;
+    }
+
+    public static int getExpandedTertiaryPanelX(int rootWidth, int tertiaryPanelWidth) {
+        return getExpandedSecondaryPanelX(rootWidth, tertiaryPanelWidth) + SecondaryPanelComponent.PANEL_WIDTH + PANEL_GAP;
+    }
 
     public void openRouteOverlay(float originX, float originY, me.cookie.kwrg.gui.component.PanelItemComponent source) {
         cancelScrollbarDrag();
