@@ -1,25 +1,24 @@
 package me.cookie.kwrg.render;
 
+import com.mojang.blaze3d.GpuFormat;
+import com.mojang.blaze3d.PrimitiveTopology;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.DepthStencilState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.CompareOp;
-import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.textures.TextureFormat;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import io.wispforest.owo.mixin.ui.access.GuiGraphicsExtractorAccessor;
 import io.wispforest.owo.ui.core.OwoUIGraphics;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -30,17 +29,18 @@ import org.joml.Vector2f;
 
 public final class RoundedBlurRenderer {
 
-    public static final RenderPipeline ROUNDED_BLUR_PIPELINE = RenderPipelines.register(
-            RenderPipeline.builder(RenderPipelines.GUI_TEXTURED_SNIPPET)
+    public static final RenderPipeline ROUNDED_BLUR_PIPELINE = RenderPipeline.builder()
                     .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/rounded_blur"))
                     .withVertexShader(Identifier.fromNamespaceAndPath("kwrg", "core/rounded_blur"))
                     .withFragmentShader(Identifier.fromNamespaceAndPath("kwrg", "core/rounded_blur"))
                     .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                     .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
                     .withCull(false)
-                    .withVertexFormat(DefaultVertexFormat.POSITION_TEX_COLOR, VertexFormat.Mode.QUADS)
-                    .build()
-    );
+                    .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+                    .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                    .withPrimitiveTopology(PrimitiveTopology.QUADS)
+                    .build();
 
     private static @Nullable GpuTexture backdropTexture;
     private static @Nullable GpuTextureView backdropTextureView;
@@ -54,7 +54,7 @@ public final class RoundedBlurRenderer {
         if (graphics == null || width <= 0.0f || height <= 0.0f || alpha <= 0.005f) return;
 
         // 提前确认主帧缓冲有效，避免提交无法绑定背景纹理的绘制状态
-        RenderTarget mainTarget = Minecraft.getInstance().getMainRenderTarget();
+        RenderTarget mainTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
         if (mainTarget == null || mainTarget.getColorTexture() == null || mainTarget.width <= 0 || mainTarget.height <= 0) {
             return;
         }
@@ -77,33 +77,28 @@ public final class RoundedBlurRenderer {
         graphics.guiRenderState.addGuiElement(state);
     }
 
-    /** 供 RoundedBlurGuiRendererMixin 在 executeDraw 阶段拷贝当前屏幕画面到独立离屏纹理 */
-    public static @Nullable GpuTextureView captureBackdrop(CommandEncoder encoder) {
-        RenderTarget mainTarget = Minecraft.getInstance().getMainRenderTarget();
-        if (mainTarget == null) return null;
-
+    public static @Nullable GpuTextureView captureBackdrop(RenderTarget mainTarget) {
         GpuTexture mainColor = mainTarget.getColorTexture();
         int width = mainTarget.width;
         int height = mainTarget.height;
         if (mainColor == null || width <= 0 || height <= 0) return null;
 
-        ensureBackdrop(width, height);
-        if (backdropTexture == null || backdropTextureView == null) return null;
-
+        ensureBackdrop(width, height, mainColor.getFormat());
+        var encoder = RenderSystem.getDevice().createCommandEncoder();
         encoder.copyTextureToTexture(mainColor, backdropTexture, 0, 0, 0, 0, 0, width, height);
         return backdropTextureView;
     }
 
-    private static void ensureBackdrop(int width, int height) {
+    private static void ensureBackdrop(int width, int height, GpuFormat format) {
         if (backdropTexture != null && backdropTextureView != null
-                && backdropWidth == width && backdropHeight == height) {
+                && backdropWidth == width && backdropHeight == height && backdropTexture.getFormat() == format) {
             return;
         }
         close();
         backdropTexture = RenderSystem.getDevice().createTexture(
                 () -> "kwrg:rounded_blur_backdrop",
                 GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
-                TextureFormat.RGBA8,
+                format,
                 width, height, 1, 1
         );
         backdropTextureView = RenderSystem.getDevice().createTextureView(backdropTexture);

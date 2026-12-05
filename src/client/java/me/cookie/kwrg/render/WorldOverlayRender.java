@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,8 +21,7 @@ public enum WorldOverlayRender {
     END_MAIN;
 
     static {
-        LevelRenderEvents.BEFORE_GIZMOS.register(BEFORE_GIZMOS::renderInMainPass);
-        LevelRenderEvents.END_MAIN.register(END_MAIN::renderInMainPass);
+        LevelRenderEvents.COLLECT_SUBMITS.register(WorldOverlayRender::submitInMainPass);
     }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WorldOverlayRender.class);
@@ -31,23 +30,22 @@ public enum WorldOverlayRender {
 
     private final List<Consumer<Context>> renderers = new ArrayList<>();
 
-    public record Context(CameraRenderState camera, PoseStack poseStack, MultiBufferSource.BufferSource bufferSource) {
+    public record Context(CameraRenderState camera, PoseStack poseStack, SubmitNodeCollector submitNodeCollector) {
     }
 
     public void register(Consumer<Context> renderer) {
         renderers.add(renderer);
     }
 
-    private void renderInMainPass(LevelRenderContext context) {
-        if (!renderers.isEmpty() && !isShaderPackInUse()) {
-            render(new Context(context.levelState().cameraRenderState, context.poseStack(), context.bufferSource()));
+    private static void submitInMainPass(LevelRenderContext context) {
+        if (!isShaderPackInUse()) {
+            submit(new Context(context.levelState().cameraRenderState, context.poseStack(), context.submitNodeCollector()));
         }
     }
 
-    public static void renderAfterComposite(Context context) {
+    public static void submit(Context context) {
         BEFORE_GIZMOS.render(context);
         END_MAIN.render(context);
-        context.bufferSource().endBatch();
     }
 
     private void render(Context context) {
