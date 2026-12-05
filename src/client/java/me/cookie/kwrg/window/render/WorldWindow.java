@@ -1,6 +1,7 @@
 package me.cookie.kwrg.window.render;
 
 import me.cookie.kwrg.util.ProjectionUtil;
+import me.cookie.kwrg.util.RayUtil;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import me.cookie.kwrg.CookieMain;
@@ -32,7 +33,6 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -410,9 +410,9 @@ public final class WorldWindow {
         if (hit == null) return false;
 
         if (!WindowModule.CONFIG.get().window.throughWalls) {
-            var block = level.clip(new ClipContext(start, start.add(direction.scale(hit.distance())),
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
-            if (block.getType() != HitResult.Type.MISS && block.getLocation().distanceTo(start) + 0.01 < hit.distance())
+            double wall = RayUtil.blockDistance(level, mc.player, start,
+                    start.add(direction.scale(hit.distance())), ClipContext.Block.COLLIDER);
+            if (wall + 0.01 < hit.distance())
                 return false;
         }
 
