@@ -12,17 +12,29 @@ public final class ServerPlayerList {
 
     private ServerPlayerList() {}
 
+    private static boolean hasValidName(String name) {
+        return name != null && VALID_NAME.matcher(name).matches();
+    }
+
+    private static boolean isNpcUuid(UUID id) {
+        return id.version() == 2;
+    }
+
+    public static boolean isRealPlayer(UUID id, String name) {
+        return !isNpcUuid(id) && hasValidName(name);
+    }
+
     public record Entry(UUID id, String name, String textureValue) {
         public boolean hasValidName() {
-            return name != null && VALID_NAME.matcher(name).matches();
+            return ServerPlayerList.hasValidName(name);
         }
 
         public boolean isNpcUuid() {
-            return id.version() == 2;
+            return ServerPlayerList.isNpcUuid(id);
         }
 
         public boolean isRealPlayer() {
-            return !isNpcUuid() && hasValidName();
+            return ServerPlayerList.isRealPlayer(id, name);
         }
     }
 
