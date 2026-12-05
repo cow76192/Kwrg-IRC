@@ -5,8 +5,6 @@ import com.mojang.math.Axis;
 import me.cookie.kwrg.irc.manager.NickManager;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -74,7 +72,7 @@ public class WorldTextRenderer {
 
         if (!testHookRegistered) {
             testHookRegistered = true;
-            LevelRenderEvents.COLLECT_SUBMITS.register(WorldTextRenderer::onRenderWorldTest);
+            WorldOverlayRender.END_MAIN.register(WorldTextRenderer::onRenderWorldTest);
         }
 
         if (!testActive) {
@@ -89,7 +87,7 @@ public class WorldTextRenderer {
         return 1;
     }
 
-    private static void onRenderWorldTest(LevelRenderContext context) {
+    private static void onRenderWorldTest(WorldOverlayRender.Context context) {
         if (!testActive || testAnchorPos == null) return;
         PoseStack poseStack = context.poseStack();
         SubmitNodeCollector bufferSource = context.submitNodeCollector();

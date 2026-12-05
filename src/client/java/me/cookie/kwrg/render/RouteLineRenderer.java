@@ -7,7 +7,6 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.PrimitiveTopology;
 import me.cookie.kwrg.render.vertex.OverlayVertexConsumer;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.gizmos.DrawableGizmoPrimitives;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
@@ -37,8 +36,8 @@ public class RouteLineRenderer {
         lines.addLine(start, end, color, 3.0f);
     }
 
-    public void draw(LevelRenderContext context) {
-        var camera = context.levelState().cameraRenderState;
+    public void draw(WorldOverlayRender.Context context) {
+        var camera = context.camera();
         if (!camera.initialized) return;
         OverlayGizmos.submit(context, lines, RenderTypeHolder.LINES, 1.0f);
     }

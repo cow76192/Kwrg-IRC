@@ -63,6 +63,7 @@ public abstract class Module {
 
     public abstract void onExecute();
 
+    /** Builds the settings panel. Use {@link TertiaryPanelComponent#setPanelWidth(int)} to set a custom width. */
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
 
     }
