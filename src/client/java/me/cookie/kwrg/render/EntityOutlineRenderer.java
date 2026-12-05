@@ -6,6 +6,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.PrimitiveTopology;
 import me.cookie.kwrg.render.vertex.OverlayVertexConsumer;
+import me.cookie.kwrg.util.ServerPlayerList;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.gizmos.DrawableGizmoPrimitives;
@@ -16,8 +17,7 @@ import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.phys.AABB;
 
@@ -32,9 +32,12 @@ public final class EntityOutlineRenderer {
     public enum Target {
         PLAYER, MONSTER, ANIMAL, OTHER;
 
-        static Target forEntityType(EntityType<?> type) {
-            if (type == EntityTypes.PLAYER) return PLAYER;
-            return switch (type.getCategory()) {
+        static Target forEntity(Entity entity) {
+            if (entity instanceof Player player) {
+                var profile = player.getGameProfile();
+                return ServerPlayerList.isRealPlayer(profile.id(), profile.name()) ? PLAYER : MONSTER;
+            }
+            return switch (entity.getType().getCategory()) {
                 case MONSTER -> MONSTER;
                 case MISC -> OTHER;
                 default -> ANIMAL;
@@ -92,7 +95,7 @@ public final class EntityOutlineRenderer {
         var deltaTracker = client.getDeltaTracker();
         for (var entity : client.level.entitiesForRendering()) {
             if (entity == client.player || entity.isRemoved()
-                    || !targets.contains(Target.forEntityType(entity.getType()))) continue;
+                    || !targets.contains(Target.forEntity(entity))) continue;
             float partialTick = deltaTracker.getGameTimeDeltaPartialTick(!tickRate.isEntityFrozen(entity));
             renderer.outline(entity, partialTick, outlineColor);
         }
