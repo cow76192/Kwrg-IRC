@@ -26,7 +26,8 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.function.Supplier;
 
-@Mixin(TextureAtlas.class)
+// Lower priority so short-circuiting @WrapOperation handlers stay inner to other mods (e.g. Sodium Extra).
+@Mixin(value = TextureAtlas.class, priority = 500)
 public abstract class TextureAtlasMixin extends AbstractTexture implements KwrgAtlasStaging {
     @Shadow private List<TextureAtlasSprite> sprites;
 

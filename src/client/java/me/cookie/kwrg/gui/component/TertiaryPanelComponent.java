@@ -2,6 +2,7 @@ package me.cookie.kwrg.gui.component;
 
 import io.wispforest.owo.ui.container.FlowLayout;
 import io.wispforest.owo.ui.core.*;
+import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -18,9 +19,10 @@ import net.minecraft.util.Mth;
 
 public class TertiaryPanelComponent extends FlowLayout {
 
-    public static final int PANEL_WIDTH = 190;
+    public static final int DEFAULT_PANEL_WIDTH = 190;
     public static final int PANEL_HEIGHT = 315;
 
+    private int panelWidth;
     private final String itemTitle;
     private final String initialChar;
     private final Component initialComponent;
@@ -37,7 +39,12 @@ public class TertiaryPanelComponent extends FlowLayout {
     }
 
     public TertiaryPanelComponent(String itemTitle) {
-        super(Sizing.fixed(PANEL_WIDTH), Sizing.fixed(PANEL_HEIGHT), Algorithm.VERTICAL);
+        this(itemTitle, DEFAULT_PANEL_WIDTH);
+    }
+
+    public TertiaryPanelComponent(String itemTitle, int panelWidth) {
+        super(fixedPanelSizing(panelWidth), Sizing.fixed(PANEL_HEIGHT), Algorithm.VERTICAL);
+        this.panelWidth = panelWidth;
         this.itemTitle = itemTitle;
         this.initialChar = itemTitle.isEmpty() ? "•" : itemTitle.substring(0, 1).toUpperCase();
         this.initialComponent = Component.literal(this.initialChar);
@@ -48,6 +55,21 @@ public class TertiaryPanelComponent extends FlowLayout {
         this.surface(Surface.BLANK);
 
         initContentForSetting(itemTitle);
+    }
+
+    public void setPanelWidth(int panelWidth) {
+        Sizing sizing = fixedPanelSizing(panelWidth);
+        this.panelWidth = panelWidth;
+        this.horizontalSizing(sizing);
+    }
+
+    private static Sizing fixedPanelSizing(int panelWidth) {
+        if (panelWidth <= 0) throw new IllegalArgumentException("Panel width must be positive");
+        return Sizing.fixed(panelWidth);
+    }
+
+    int getPanelWidth() {
+        return this.panelWidth;
     }
 
     public void setAnimationOrigin(float originX, float originY) {
@@ -68,7 +90,7 @@ public class TertiaryPanelComponent extends FlowLayout {
     }
 
     public boolean handleScroll(double mouseX, double mouseY, double amount) {
-        return this.scrollbar.handleMouseScroll(mouseX, mouseY, amount, getActualPanelX(), getActualPanelY(), PANEL_WIDTH, PANEL_HEIGHT);
+        return this.scrollbar.handleMouseScroll(mouseX, mouseY, amount, getActualPanelX(), getActualPanelY(), this.panelWidth, PANEL_HEIGHT);
     }
 
     @Override
@@ -107,15 +129,14 @@ public class TertiaryPanelComponent extends FlowLayout {
 
         float ease = AnimationUtil.easeOutCubic(this.animationProgress);
 
-        int rootW = this.parent() != null ? this.parent().width() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
         int rootH = this.parent() != null ? this.parent().height() : Minecraft.getInstance().getWindow().getGuiScaledHeight();
 
-        int targetCX = rootW / 2 + 101;
+        float targetCX = getActualPanelX() + this.panelWidth / 2.0f;
         int targetCY = rootH / 2;
 
-        float curCX = Mth.lerp(ease, this.originCenterX, (float) targetCX);
+        float curCX = Mth.lerp(ease, this.originCenterX, targetCX);
         float curCY = Mth.lerp(ease, this.originCenterY, (float) targetCY);
-        float curW = Mth.lerp(ease, 52.0f, (float) PANEL_WIDTH);
+        float curW = Mth.lerp(ease, 52.0f, (float) this.panelWidth);
         float curH = Mth.lerp(ease, 28.0f, (float) PANEL_HEIGHT);
 
         int px = (int) Math.round(curCX - curW / 2.0f);
@@ -200,7 +221,7 @@ public class TertiaryPanelComponent extends FlowLayout {
 
     public int getActualPanelX() {
         int rootW = this.parent() != null ? this.parent().width() : Minecraft.getInstance().getWindow().getGuiScaledWidth();
-        return rootW / 2 + 101 - PANEL_WIDTH / 2;
+        return IrcScreen.getExpandedTertiaryPanelX(rootW, this.panelWidth);
     }
 
     public int getActualPanelY() {
@@ -211,6 +232,6 @@ public class TertiaryPanelComponent extends FlowLayout {
     public boolean isPointInside(double mouseX, double mouseY) {
         int px = getActualPanelX();
         int py = getActualPanelY();
-        return mouseX >= px && mouseX <= px + PANEL_WIDTH && mouseY >= py && mouseY <= py + PANEL_HEIGHT;
+        return mouseX >= px && mouseX <= px + this.panelWidth && mouseY >= py && mouseY <= py + PANEL_HEIGHT;
     }
 }
