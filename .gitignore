@@ -1,4 +1,4 @@
-# gradle
+    # gradle
 
 .gradle/
 build/
@@ -110,3 +110,6 @@ __pycache__/
 /src/windowTest/
 /gradle/window-checks.gradle
 /docs/svg-chat-render.docx
+/test.svg
+/test_svg1.svg
+/test_svg2.svg

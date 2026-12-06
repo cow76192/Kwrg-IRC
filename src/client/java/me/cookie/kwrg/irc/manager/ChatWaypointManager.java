@@ -233,7 +233,7 @@ public final class ChatWaypointManager {
     }
 
     private static boolean seesBlock(Minecraft mc, BlockPos pos) {
-        Vec3 from = mc.gameRenderer.getMainCamera().position();
+        Vec3 from = mc.gameRenderer.mainCamera().position();
         Vec3 to = Vec3.atCenterOf(pos);
         BlockHitResult hit = mc.level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
         if (hit.getType() == HitResult.Type.MISS) return true;
