@@ -109,3 +109,4 @@ __pycache__/
 # 本地窗口回归测试与任务入口
 /src/windowTest/
 /gradle/window-checks.gradle
+/docs/svg-chat-render.docx
