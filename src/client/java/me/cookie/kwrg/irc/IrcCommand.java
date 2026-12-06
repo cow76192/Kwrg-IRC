@@ -366,6 +366,11 @@ public class IrcCommand {
                             IrcClient.queryOnline();
                             return 1;
                         }))
+                .then(literal("broadcast")
+                        .then(literal("join")
+                                .then(argument("player", StringArgumentType.string())
+                                        .executes(context -> me.cookie.kwrg.irc.manager.BroadcastManager.join(
+                                                StringArgumentType.getString(context, "player"))))))
                 .then(literal("routeEdit")
                         .executes(context -> RouteEditor.setEnabled(!RouteEditor.isEnabled()))
                         .then(argument("enabled", BoolArgumentType.bool())
