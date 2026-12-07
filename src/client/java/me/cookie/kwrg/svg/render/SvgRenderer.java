@@ -259,6 +259,29 @@ public final class SvgRenderer {
         g.setClip(savedClip);
     }
 
+    private static void drawSymbol(Graphics2D g, SvgParser.Document document, SvgNode symbol, SvgNode use,
+                                   SvgStyle parentStyle, long timeMs, int depth, float[] deviceScale) {
+        SvgStyle style = SvgStyle.of(parentStyle, symbol, document.rules(), java.util.Collections.emptyMap());
+        AffineTransform saved = g.getTransform();
+        String raw = symbol.attribute("viewBox");
+        if (raw != null && !raw.isBlank()) {
+            float[] values = SvgTransform.numbers(raw);
+            if (values.length >= 4 && values[2] > 0.0f && values[3] > 0.0f) {
+                float width = SvgStyle.parseNumber(use.attribute("width"), values[2]);
+                float height = SvgStyle.parseNumber(use.attribute("height"), values[3]);
+                float scale = Math.min(width / values[2], height / values[3]);
+                if (scale > 0.0f && Float.isFinite(scale)) {
+                    g.scale(scale, scale);
+                    g.translate(-values[0], -values[1]);
+                }
+            }
+        }
+        for (SvgNode child : symbol.children()) {
+            draw(g, document, child, style, timeMs, depth + 1, deviceScale);
+        }
+        g.setTransform(saved);
+    }
+
     private static void paintNode(Graphics2D g, SvgParser.Document document, SvgNode node, String tag, SvgStyle style,
                                   Map<String, String> overrides, long timeMs, int depth, float[] deviceScale,
                                   float elementOpacity) {
@@ -283,7 +306,11 @@ public final class SvgRenderer {
             if (x != 0.0f || y != 0.0f) {
                 g.translate(x, y);
             }
-            draw(g, document, target, style, timeMs, depth + 1, deviceScale);
+            if ("symbol".equals(target.tag().toLowerCase(Locale.ROOT))) {
+                drawSymbol(g, document, target, node, style, timeMs, depth, deviceScale);
+            } else {
+                draw(g, document, target, style, timeMs, depth + 1, deviceScale);
+            }
             g.setTransform(saved);
             return;
         }

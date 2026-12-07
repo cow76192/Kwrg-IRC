@@ -157,16 +157,16 @@ public final class SvgChatRenderer {
     }
 
     public static void draw(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
-                            int scrollPos, int linesPerPage, boolean foreground) {
+                            int scrollPos, int linesPerPage, int guiTicks, boolean foreground) {
         try {
-            drawInternal(graphics, mc, trimmed, scrollPos, linesPerPage, foreground);
+            drawInternal(graphics, mc, trimmed, scrollPos, linesPerPage, guiTicks, foreground);
         } catch (RuntimeException e) {
             fail("draw-crash", "draw failed: " + e.getClass().getSimpleName() + " " + e.getMessage(), e);
         }
     }
 
     private static void drawInternal(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
-                                     int scrollPos, int linesPerPage, boolean foreground) {
+                                     int scrollPos, int linesPerPage, int guiTicks, boolean foreground) {
         drainReady();
         if (trimmed == null || trimmed.isEmpty()) {
             if (!ACTIVE.isEmpty() || !TEXTURES.isEmpty()) {
@@ -237,7 +237,7 @@ public final class SvgChatRenderer {
                 }
                 int alpha = 255;
                 if (!foreground) {
-                    int age = mc.gui.getGuiTicks() - entry.getKey().addedTime();
+                    int age = guiTicks - entry.getKey().addedTime();
                     if (age > HUD_VISIBLE_TICKS) {
                         continue;
                     }

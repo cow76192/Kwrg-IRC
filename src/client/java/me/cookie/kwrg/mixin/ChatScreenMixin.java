@@ -68,7 +68,7 @@ public class ChatScreenMixin {
                     SvgImage.Draft.clear();
                     ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效", NotificationType.ERR);
                 }
-                Minecraft.getInstance().setScreen(null);
+                Minecraft.getInstance().gui.setScreen(null);
                 cir.setReturnValue(true);
             }
         }

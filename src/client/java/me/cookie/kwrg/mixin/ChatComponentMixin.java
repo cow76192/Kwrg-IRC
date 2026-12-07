@@ -43,7 +43,7 @@ public abstract class ChatComponentMixin {
             return;
         }
         me.cookie.kwrg.svg.render.SvgChatRenderer.draw(graphics, this.minecraft, this.trimmedMessages,
-                this.chatScrollbarPos, this.getLinesPerPage(), mode.foreground);
+                this.chatScrollbarPos, this.getLinesPerPage(), guiTicks, mode.foreground);
     }
 
     @Inject(method = "addMessageToQueue", at = @At("HEAD"), cancellable = true)

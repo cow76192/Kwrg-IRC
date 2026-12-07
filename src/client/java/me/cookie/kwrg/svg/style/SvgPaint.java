@@ -53,10 +53,7 @@ public final class SvgPaint {
         if (colors.size() == 1) {
             return colors.get(0);
         }
-        float[] fractions = new float[stops.size()];
-        for (int i = 0; i < fractions.length; i++) {
-            fractions[i] = stops.get(i);
-        }
+        float[] fractions = normalizeStops(stops);
         Color[] array = colors.toArray(new Color[0]);
         boolean userSpace = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
         AffineTransform transform = SvgTransform.parse(node.attribute("gradientTransform"));
@@ -91,6 +88,28 @@ public final class SvgPaint {
         return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2), fractions, array,
                 MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
                 transform == null ? new AffineTransform() : transform);
+    }
+
+    private static float[] normalizeStops(List<Float> stops) {
+        float[] fractions = new float[stops.size()];
+        float previous = 0.0f;
+        for (int i = 0; i < fractions.length; i++) {
+            Float raw = stops.get(i);
+            float value = raw == null || Float.isNaN(raw) ? previous : Math.max(0.0f, Math.min(1.0f, raw));
+            if (i > 0 && value <= previous) {
+                value = previous + 1.0e-5f;
+            }
+            fractions[i] = value;
+            previous = value;
+        }
+        float last = fractions.length == 0 ? 0.0f : fractions[fractions.length - 1];
+        if (last > 1.0f) {
+            float factor = 1.0f / last;
+            for (int i = 0; i < fractions.length; i++) {
+                fractions[i] *= factor;
+            }
+        }
+        return fractions;
     }
 
     private static float axis(SvgNode node, String key, float fallback, double origin, double size, boolean userSpace) {
