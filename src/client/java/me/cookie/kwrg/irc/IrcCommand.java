@@ -366,6 +366,11 @@ public class IrcCommand {
                             IrcClient.queryOnline();
                             return 1;
                         }))
+                .then(literal("broadcast")
+                        .then(literal("join")
+                                .then(argument("player", StringArgumentType.string())
+                                        .executes(context -> me.cookie.kwrg.irc.manager.BroadcastManager.join(
+                                                StringArgumentType.getString(context, "player"))))))
                 .then(literal("routeEdit")
                         .executes(context -> RouteEditor.setEnabled(!RouteEditor.isEnabled()))
                         .then(argument("enabled", BoolArgumentType.bool())
@@ -528,6 +533,7 @@ public class IrcCommand {
         ChatNotifier.sendInChatScreen("§e/irc config/cfg save §7- 保存当前配置至文件(只有新建的配置文件才需要保存)");
         ChatNotifier.sendInChatScreen("§e/irc play/p <玩家名> <物品ID> §7- 向指定玩家发送 Totem 动画效果");
         ChatNotifier.sendInChatScreen("§e/irc online §7- 查看当前 IRC 在线玩家列表");
+        ChatNotifier.sendInChatScreen("§e/irc broadcast join <玩家> §7- 向广播者发送组队请求");
         ChatNotifier.sendInChatScreen("§e/irc routeEdit [true/false] §7- 切换或指定快速编辑状态，开启后 Alt＋左键方块添加节点");
         ChatNotifier.sendInChatScreen("§e/route show §7- 查看当前路线节点（索引从 1 开始）");
         ChatNotifier.sendInChatScreen("§e/route add <节点名> [<x> <y> <z>] §7- 在末尾添加节点，省略坐标时使用当前位置");

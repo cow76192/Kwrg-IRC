@@ -84,7 +84,9 @@
 		"accessor.MinecraftAccessor",
 		"accessor.NativeImageAccessor",
 		"accessor.TitleBrowserServerPoolAccessor",
-		"accessor.TitleBrowserLanServerAccessor"
+		"accessor.TitleBrowserLanServerAccessor",
+		"accessor.HudTabListAccessor",
+		"accessor.PlayerTabOverlayAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
