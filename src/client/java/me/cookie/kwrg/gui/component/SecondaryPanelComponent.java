@@ -46,7 +46,7 @@ public class SecondaryPanelComponent extends UiContainer {
     private static final long TERTIARY_ANIM_DURATION = 250L;
 
     public SecondaryPanelComponent(String categoryTitle, UiRoot rootContainer) {
-        super(PANEL_WIDTH, PANEL_HEIGHT);
+        super(PANEL_WIDTH, PANEL_HEIGHT, false);
         this.categoryTitle = categoryTitle;
         this.rootContainer = rootContainer;
         this.iconTexture = Identifier.fromNamespaceAndPath("kwrg", "textures/gui/buttons/" + categoryTitle.toLowerCase(Locale.ROOT) + ".png");
@@ -214,8 +214,7 @@ public class SecondaryPanelComponent extends UiContainer {
         int width = Math.round(curW);
         int height = Math.round(curH);
 
-        this.updateX(px);
-        this.updateY(py);
+        this.moveTo(px, py);
 
         float panelAlpha = ease;
         int bgAlpha = (int) (255 * panelAlpha * GuiThemeService.opacity());
@@ -264,8 +263,7 @@ public class SecondaryPanelComponent extends UiContainer {
         int curY = (int) (trackStartY - currentScroll);
         for (int i = 0; i < this.children.size(); i++) {
             var child = this.children.get(i);
-            child.updateX(px + 10);
-            child.updateY(curY);
+            child.moveTo(px + 10, curY);
             curY += child.height() + 4;
         }
 

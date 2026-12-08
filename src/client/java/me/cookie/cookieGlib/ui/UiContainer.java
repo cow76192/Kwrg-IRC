@@ -24,14 +24,17 @@ public class UiContainer extends UiComponent {
         this(width, height, true);
     }
 
-    /** 创建纵向或自由布局的容器。 */
-    UiContainer(int width, int height, boolean vertical) {
+    /** 创建纵向或由调用方安排位置的容器。 */
+    protected UiContainer(int width, int height, boolean vertical) {
         this.vertical = vertical;
         sizing(width, height);
     }
 
     /** 设置上、右、下、左内边距。 */
     public final void padding(int top, int right, int bottom, int left) {
+        if (paddingTop == top && paddingRight == right && paddingBottom == bottom && paddingLeft == left) {
+            return;
+        }
         paddingTop = top;
         paddingRight = right;
         paddingBottom = bottom;
@@ -68,6 +71,9 @@ public class UiContainer extends UiComponent {
 
     /** 清空当前组件，允许失焦回调再提交新的组件。 */
     public final void clearChildren() {
+        if (children.isEmpty()) {
+            return;
+        }
         UiComponent[] previous = snapshot();
         children.clear();
         childrenChanged();
@@ -110,8 +116,8 @@ public class UiContainer extends UiComponent {
 
     /** 测量组的子节点，并根据内容决定高度。 */
     @Override
-    void measure(int availableWidth, int availableHeight) {
-        super.measure(availableWidth, availableHeight);
+    void layout(int availableWidth, int availableHeight) {
+        super.layout(availableWidth, availableHeight);
         int innerWidth = width - paddingLeft - paddingRight;
         int innerHeight = (heightRule == CONTENT ? availableHeight : height) - paddingTop - paddingBottom;
         for (UiComponent child : snapshot()) {

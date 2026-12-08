@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.play;
 
+import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
@@ -76,31 +77,58 @@ public class PlayModule extends Module {
             }
         }
 
-        TextInputPaneComponent searchInput = new TextInputPaneComponent("在此输入以搜索...", query -> {
-            this.searchKeyword = query.trim();
-            renderPlayUI(panel);
-        });
+        SearchResults searchResults = new SearchResults(panel);
+        TextInputPaneComponent searchInput = new TextInputPaneComponent("在此输入以搜索...", searchResults::refresh);
         searchInput.setText(this.searchKeyword);
-        searchInput.onTextChanged(query -> {
-            this.searchKeyword = query.trim();
-            renderPlayUI(panel);
-        });
+        searchInput.onTextChanged(query -> searchResults.refreshIfChanged(query.trim()));
 
         panel.child(searchInput);
+        searchResults.refresh(this.searchKeyword);
+    }
 
-        // 搜索结果
-        if (!this.searchKeyword.isEmpty()) {
-            List<String> results = searchMatchingItems(this.searchKeyword);
+    private final class SearchResults {
+        private final TertiaryPanelComponent panel;
+        private final List<UiComponent> rows = new ArrayList<>();
+        private List<String> matches = List.of();
+        private boolean searching;
 
-            if (results.isEmpty()) {
-                panel.child(TextInfoPaneComponent.header("无匹配项"));
+        /** 记录一次面板打开时的搜索结果行。 */
+        private SearchResults(TertiaryPanelComponent panel) {
+            this.panel = panel;
+        }
+
+        /** 输入空格等不改变搜索词的字符时沿用当前结果。 */
+        private void refreshIfChanged(String keyword) {
+            if (!searchKeyword.equals(keyword)) {
+                refresh(keyword);
+            }
+        }
+
+        /** 仅替换查询结果行，让输入框和选中的玩家继续留在原组件树中。 */
+        private void refresh(String query) {
+            searchKeyword = query.trim();
+            boolean hasQuery = !searchKeyword.isEmpty();
+            List<String> nextMatches = hasQuery ? searchMatchingItems(searchKeyword) : List.of();
+            if (searching == hasQuery && matches.equals(nextMatches)) {
+                return;
+            }
+
+            searching = hasQuery;
+            matches = nextMatches;
+            rows.forEach(panel::removeChild);
+            rows.clear();
+            if (!hasQuery) {
+                return;
+            }
+            if (matches.isEmpty()) {
+                rows.add(TextInfoPaneComponent.header("无匹配项"));
             } else {
-                for (String itemResult : results) {
-                    panel.child(new PanelItemComponent(itemResult, () -> {
-                        PlayModule.handlePlayCommandWithGui(this.selectedPlayer, itemResult);
-                    }));
+                for (String itemResult : matches) {
+                    rows.add(new PanelItemComponent(itemResult,
+                            () -> handlePlayCommandWithGui(selectedPlayer, itemResult)));
                 }
             }
+            rows.forEach(panel::child);
         }
     }
 
@@ -131,8 +159,9 @@ public class PlayModule extends Module {
         if (keyword == null || keyword.isBlank()) return Collections.emptyList();
         String query = keyword.trim().toLowerCase(Locale.ROOT);
         List<String> matches = new ArrayList<>();
+        List<String> skyblockItems = SkyblockItemHelper.getSuggestedIds();
 
-        for (String sbItem : SkyblockItemHelper.getSuggestedIds()) {
+        for (String sbItem : skyblockItems) {
             if (sbItem.toLowerCase(Locale.ROOT).startsWith(query)) {
                 matches.add(sbItem);
                 if (matches.size() >= 6) return matches;
@@ -150,7 +179,7 @@ public class PlayModule extends Module {
         }
 
         if (matches.size() < 6) {
-            for (String sbItem : SkyblockItemHelper.getSuggestedIds()) {
+            for (String sbItem : skyblockItems) {
                 if (!matches.contains(sbItem) && sbItem.toLowerCase(Locale.ROOT).contains(query)) {
                     matches.add(sbItem);
                     if (matches.size() >= 6) return matches;

@@ -44,7 +44,7 @@ public class TertiaryPanelComponent extends UiContainer {
     }
 
     public TertiaryPanelComponent(String itemTitle, int panelWidth) {
-        super(fixedPanelSizing(panelWidth), PANEL_HEIGHT);
+        super(fixedPanelSizing(panelWidth), PANEL_HEIGHT, false);
         this.panelWidth = panelWidth;
         this.itemTitle = itemTitle;
         this.initialChar = itemTitle.isEmpty() ? "•" : itemTitle.substring(0, 1).toUpperCase();
@@ -146,8 +146,7 @@ public class TertiaryPanelComponent extends UiContainer {
         int width = (int) Math.round(curW);
         int height = (int) Math.round(curH);
 
-        this.updateX(px);
-        this.updateY(py);
+        this.moveTo(px, py);
 
         float panelAlpha = ease;
         int bgAlpha = (int) (255 * panelAlpha * GuiThemeService.opacity());
@@ -202,8 +201,7 @@ public class TertiaryPanelComponent extends UiContainer {
             var child = this.children.get(i);
             int footprint = (child instanceof PanelItemComponent pic) ? pic.getLayoutFootprint() : (child.height() + 4);
 
-            child.updateX(px + 10);
-            child.updateY(curY);
+            child.moveTo(px + 10, curY);
 
             curY += footprint;
         }

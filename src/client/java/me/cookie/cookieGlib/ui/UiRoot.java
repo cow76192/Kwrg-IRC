@@ -15,7 +15,6 @@ import java.util.List;
 /** 根组件统一处理布局刷新、命中测试、指针捕获和键盘焦点。 */
 public final class UiRoot extends UiContainer {
 
-    private boolean layoutDirty = true;
     private @Nullable UiComponent focused;
     private @Nullable UiComponent pressed;
     private int pressedButton;
@@ -27,22 +26,16 @@ public final class UiRoot extends UiContainer {
 
     /** 窗口或 GUI 比例改变时重新测量，保留已有组件和动画。 */
     public void resize(int width, int height) {
+        if (this.width == width && this.height == height) {
+            return;
+        }
         this.width = width;
         this.height = height;
-        invalidate();
-    }
-
-    /** 标记结构或尺寸规则已变更。 */
-    void invalidate() {
-        layoutDirty = true;
     }
 
     /** 在下一次输入或绘制前应用待处理的布局变化。 */
     private void ensureLayout() {
-        if (layoutDirty) {
-            layoutDirty = false;
-            measure(width, height);
-        }
+        measure(width, height);
     }
 
     /** 以界面中心为原点缩放，换算鼠标坐标并绘制当前帧。 */

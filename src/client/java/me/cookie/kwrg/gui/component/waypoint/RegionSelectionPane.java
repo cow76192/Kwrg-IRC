@@ -23,6 +23,7 @@ public final class RegionSelectionPane {
     private final RouteButtonComponent.Bounds origin;
     private final GuiColor originColor;
     private final EditBox search = new EditBox(FontManagerHelper.getGuiInputFont(), 0, 0, 200, 18, Component.literal("搜索岛屿"));
+    private List<SkyblockIsland> results = SkyblockIsland.ALL;
     private final Set<String> selected = new LinkedHashSet<>();
     private final Predicate<Set<String>> changed;
     private String error = "";
@@ -49,7 +50,10 @@ public final class RegionSelectionPane {
         search.setMaxLength(64);
         search.setHint(Component.literal("搜索岛屿名称 / ID"));
         search.setFocused(true);
-        search.setResponder(value -> scroll = 0);
+        search.setResponder(value -> {
+            results = SkyblockIsland.search(value);
+            scroll = 0;
+        });
 
         for (var island : SkyblockIsland.ALL) {
             choices.put(island.id(), new RouteButtonComponent());
@@ -91,7 +95,6 @@ public final class RegionSelectionPane {
                 : GuiThemeService.routeBody()));
         done.bounds(x + width - 72, y + height - 32, 56, 22);
 
-        List<SkyblockIsland> results = SkyblockIsland.search(search.getValue());
         int listH = Math.max(0, height - 112);
         scroll = Mth.clamp(scroll, 0, Math.max(0, results.size() * 26 - listH));
 
@@ -181,7 +184,7 @@ public final class RegionSelectionPane {
         }
 
         if (click.y() >= y + 72 && click.y() < y + height - 40 && click.x() >= x + 16 && click.x() < x + width - 16) {
-            for (SkyblockIsland island : SkyblockIsland.search(search.getValue())) {
+            for (SkyblockIsland island : results) {
                 if (choices.get(island.id()).contains(click.x(), click.y())) {
                     choices.get(island.id()).press();
                     selectRegion(island.id());

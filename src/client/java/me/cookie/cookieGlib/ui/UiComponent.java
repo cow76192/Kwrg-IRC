@@ -26,9 +26,19 @@ public abstract class UiComponent {
     int bottomMargin;
     @Nullable UiContainer parent;
     private CursorType cursor = CursorType.DEFAULT;
+    private boolean layoutDirty = true;
+    private int availableWidth;
+    private int availableHeight;
+    private int measuredHeight = -1;
 
     /** 设置固定尺寸、填充父容器或按内容取高。 */
     public final void sizing(int widthRule, int heightRule) {
+        if (this.widthRule == widthRule && this.heightRule == heightRule) {
+            return;
+        }
+        if (this.heightRule != heightRule) {
+            measuredHeight = -1;
+        }
         this.widthRule = widthRule;
         this.heightRule = heightRule;
         invalidateLayout();
@@ -41,6 +51,9 @@ public abstract class UiComponent {
 
     /** 设置垂直外边距。 */
     public final void verticalMargins(int top, int bottom) {
+        if (topMargin == top && bottomMargin == bottom) {
+            return;
+        }
         topMargin = top;
         bottomMargin = bottom;
         invalidateLayout();
@@ -61,17 +74,34 @@ public abstract class UiComponent {
         return parent;
     }
 
-    /** 按本地尺寸规则测量该组件。 */
-    void measure(int availableWidth, int availableHeight) {
-        width = widthRule == FILL ? Math.max(0, availableWidth) : Math.max(0, widthRule);
-        height = heightRule == FILL ? Math.max(0, availableHeight) : Math.max(0, heightRule);
+    /** 仅在可用尺寸或本分支布局变化时重新测量。 */
+    final void measure(int availableWidth, int availableHeight) {
+        if (!layoutDirty && this.availableWidth == availableWidth && this.availableHeight == availableHeight) {
+            return;
+        }
+        layoutDirty = false;
+        this.availableWidth = availableWidth;
+        this.availableHeight = availableHeight;
+        layout(availableWidth, availableHeight);
     }
 
-    /** 将尺寸变化传递给根布局。 */
+    /** 应用本地尺寸规则，保留由组件动画产生的高度。 */
+    void layout(int availableWidth, int availableHeight) {
+        width = widthRule == FILL ? Math.max(0, availableWidth) : Math.max(0, widthRule);
+        int nextHeight = heightRule == FILL ? Math.max(0, availableHeight) : Math.max(0, heightRule);
+        if (measuredHeight != nextHeight) {
+            measuredHeight = nextHeight;
+            height = nextHeight;
+        }
+    }
+
+    /** 仅将新的失效状态传给父容器，合并同一批布局修改。 */
     final void invalidateLayout() {
-        if (this instanceof UiRoot root) {
-            root.invalidate();
-        } else if (parent != null) {
+        if (layoutDirty) {
+            return;
+        }
+        layoutDirty = true;
+        if (parent != null) {
             parent.invalidateLayout();
         }
     }

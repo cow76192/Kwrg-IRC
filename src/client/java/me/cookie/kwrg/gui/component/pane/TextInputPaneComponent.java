@@ -108,9 +108,11 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         return this;
     }
 
+    /** 更新自动补全候选，候选内容相同时保留当前的 Tab 循环。 */
     public TextInputPaneComponent setSuggestions(List<String> suggestions) {
+        List<String> next;
         if (suggestions == null || suggestions.isEmpty()) {
-            this.suggestions = List.of();
+            next = List.of();
         } else {
             List<String> cleaned = new ArrayList<>(suggestions.size());
             for (String s : suggestions) {
@@ -118,9 +120,12 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                     cleaned.add(s);
                 }
             }
-            this.suggestions = List.copyOf(cleaned);
+            next = List.copyOf(cleaned);
         }
-        clearTabCycle();
+        if (!this.suggestions.equals(next)) {
+            this.suggestions = next;
+            clearTabCycle();
+        }
         return this;
     }
 
@@ -176,14 +181,14 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.selectionAnchor = this.cursorPos;
     }
 
-    private void deleteSelection() {
-        if (!hasSelection()) return;
+    /** 用一次编辑替换选区，避免更新回调看到中间的删除状态。 */
+    private void replaceSelection(String replacement) {
+        clampCursor();
         int start = getSelectionStart();
         int end = getSelectionEnd();
-        this.text = this.text.substring(0, start) + this.text.substring(end);
-        this.cursorPos = start;
+        this.text = this.text.substring(0, start) + replacement + this.text.substring(end);
+        this.cursorPos = start + replacement.length();
         this.selectionAnchor = this.cursorPos;
-        clampCursor();
         notifyTextChanged();
         resetCursorBlink();
     }
@@ -781,18 +786,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         if (codepoint >= 32 && codepoint != 127) {
             pushUndoState();
             clearTabCycle();
-            if (hasSelection()) {
-                deleteSelection();
-            }
-            clampCursor();
-
-            String inserted = new String(Character.toChars(codepoint));
-            this.text = this.text.substring(0, this.cursorPos) + inserted + this.text.substring(this.cursorPos);
-            this.cursorPos += inserted.length();
-            this.selectionAnchor = this.cursorPos;
-
-            notifyTextChanged();
-            resetCursorBlink();
+            replaceSelection(new String(Character.toChars(codepoint)));
             return true;
         }
         return super.onCharTyped(input);
@@ -963,7 +957,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
-                deleteSelection();
+                replaceSelection("");
                 return true;
             }
             clampCursor();
@@ -983,7 +977,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
-                deleteSelection();
+                replaceSelection("");
                 return true;
             }
             clampCursor();
@@ -1004,15 +998,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                 if (!cleanClip.isEmpty() || hasSelection()) {
                     pushUndoState();
                     clearTabCycle();
-                    if (hasSelection()) {
-                        deleteSelection();
-                    }
-                    clampCursor();
-                    this.text = this.text.substring(0, this.cursorPos) + cleanClip + this.text.substring(this.cursorPos);
-                    this.cursorPos += cleanClip.length();
-                    this.selectionAnchor = this.cursorPos;
-                    notifyTextChanged();
-                    resetCursorBlink();
+                    replaceSelection(cleanClip);
                 }
             }
             return true;
@@ -1032,7 +1018,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                 pushUndoState();
                 clearTabCycle();
                 Minecraft.getInstance().keyboardHandler.setClipboard(getSelectedText());
-                deleteSelection();
+                replaceSelection("");
             }
             return true;
         }
