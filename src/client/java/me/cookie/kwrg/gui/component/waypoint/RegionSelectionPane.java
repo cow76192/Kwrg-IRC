@@ -1,9 +1,8 @@
 package me.cookie.kwrg.gui.component.waypoint;
 
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
@@ -16,12 +15,13 @@ import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import java.util.*;
 import java.util.function.Predicate;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Searchable multi-select, morphing out of its source button without a backdrop. */
 public final class RegionSelectionPane {
     private final RouteButtonComponent source;
     private final RouteButtonComponent.Bounds origin;
-    private final Color originColor;
+    private final GuiColor originColor;
     private final EditBox search = new EditBox(FontManagerHelper.getGuiInputFont(), 0, 0, 200, 18, Component.literal("搜索岛屿"));
     private final Set<String> selected = new LinkedHashSet<>();
     private final Predicate<Set<String>> changed;
@@ -77,7 +77,7 @@ public final class RegionSelectionPane {
         search.setFocused(false);
     }
 
-    public void render(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTick, int panelX, int panelY, int panelW, int panelH) {
+    public void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, int panelX, int panelY, int panelW, int panelH) {
         width = Math.min(360, panelW - 32);
         height = Math.min(320, panelH - 24);
         x = panelX + (panelW - width) / 2;
@@ -107,7 +107,7 @@ public final class RegionSelectionPane {
                 graphics,
                 currentX, currentY, currentW, currentH,
                 AnimationUtil.lerp(p, 5, 10),
-                AnimationUtil.lerpColor(p, originColor, Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
+                AnimationUtil.lerpColor(p, originColor, GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
                 AnimationUtil.withAlpha(GuiThemeService.regionBorder(), 0x88)
         );
 
@@ -132,7 +132,7 @@ public final class RegionSelectionPane {
         graphics.pose().translate(-x, -y);
         graphics.enableScissor(x, y, x + width, y + height);
 
-        OwoUIGraphics content = RenderUtil.withOpacity(graphics, alpha);
+        GuiGraphicsExtractor content = RenderUtil.withOpacity(graphics, alpha);
         RenderUtil.drawSmoothText(content, "生效区域 · 可多选", x + 16, y + 15, AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
         search.extractRenderState(content, mouseX, mouseY, partialTick);
         RenderUtil.fillSubpixel(content, x + 16, y + 64, x + width - 16, y + 65, AnimationUtil.opaqueArgb(GuiThemeService.accentSoft()));

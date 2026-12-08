@@ -1,17 +1,13 @@
 package me.cookie.kwrg.gui;
 
-import io.wispforest.owo.ui.base.BaseOwoScreen;
-import io.wispforest.owo.ui.container.StackLayout;
-import io.wispforest.owo.ui.core.OwoUIAdapter;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
-import io.wispforest.owo.ui.core.Positioning;
-import io.wispforest.owo.ui.core.Surface;
+import me.cookie.cookieGlib.CookieBlur;
+import me.cookie.cookieGlib.ui.UiRoot;
+import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.ParticleBackgroundComponent;
 import me.cookie.kwrg.gui.component.RadialMenuComponent;
 import me.cookie.kwrg.gui.component.SecondaryPanelComponent;
 import me.cookie.kwrg.gui.component.SmoothScrollbar;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.module.modules.debug.DisableBlurModule;
@@ -19,23 +15,25 @@ import me.cookie.kwrg.module.modules.style.GuiScaleModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-public class IrcScreen extends BaseOwoScreen<StackLayout> {
+import java.util.function.Supplier;
+
+public class IrcScreen extends Screen {
 
     private static final int PANEL_GAP = 12;
 
     private static IrcScreen currentInstance = null;
+    private final UiRoot root = new UiRoot();
     private RadialMenuComponent radialMenu;
-    private StackLayout rootLayout = null;
     private String directCategory = null;
     private String directModule = null;
     private OverlayScreen pointOverlay = null;
@@ -50,29 +48,32 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
         return getExpandedSecondaryPanelX(rootWidth, tertiaryPanelWidth) + SecondaryPanelComponent.PANEL_WIDTH + PANEL_GAP;
     }
 
-    public void openRouteOverlay(float originX, float originY, me.cookie.kwrg.gui.component.PanelItemComponent source) {
-        cancelScrollbarDrag();
-        if (this.pointOverlay == null) {
-            this.pointOverlay = new RouteScreen(this, source, originX, originY);
-        }
+    /** 打开路线管理浮层。 */
+    public void openRouteOverlay(float originX, float originY, PanelItemComponent source) {
+        openOverlay(() -> new RouteScreen(this, source, originX, originY));
     }
 
-    public void openWaypointOverlay(float originX, float originY, me.cookie.kwrg.gui.component.PanelItemComponent source) {
-        cancelScrollbarDrag();
-        if (this.pointOverlay == null) {
-            this.pointOverlay = new WaypointScreen(this, source, originX, originY);
-        }
+    /** 打开点位管理浮层。 */
+    public void openWaypointOverlay(float originX, float originY, PanelItemComponent source) {
+        openOverlay(() -> new WaypointScreen(this, source, originX, originY));
     }
 
-    public void openRefillOverlay(float originX, float originY, me.cookie.kwrg.gui.component.PanelItemComponent source) {
+    /** 打开自动补充设置浮层。 */
+    public void openRefillOverlay(float originX, float originY, PanelItemComponent source) {
+        openOverlay(() -> new RefillScreen(this, source, originX, originY));
+    }
+
+    /** 结束主菜单的拖动和焦点，再创建接管输入的浮层。 */
+    private void openOverlay(Supplier<OverlayScreen> createOverlay) {
         cancelScrollbarDrag();
-        if (this.pointOverlay == null) {
-            this.pointOverlay = new RefillScreen(this, source, originX, originY);
+        if (this.pointOverlay != null) {
+            return;
         }
+        root.resetInput();
+        this.pointOverlay = createOverlay.get();
     }
 
     private final ParticleBackgroundComponent particleBackground = new ParticleBackgroundComponent();
-    private Surface fullscreenBlurSurface = null;
 
     private static final long SCALE_ANIM_DURATION = 280L;
     private float currentScale = -1.0f;
@@ -119,81 +120,43 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
     public void closeGui() {
         this.onClose();
     }
+    /** 首次打开时创建组件树，后续窗口变化仅重新布局。 */
     @Override
-    protected @NotNull OwoUIAdapter<StackLayout> createAdapter() {
-        return OwoUIAdapter.create(this, (sizingX, sizingY) -> new StackLayout(sizingX, sizingY) {
-            @Override
-            public boolean isInBoundingBox(double x, double y) {
-                return true;
-            }
-        });
-    }
-
-    @Override
-    protected void build(StackLayout rootComponent) {
-        currentInstance = this;
-        this.rootLayout = rootComponent;
-
-        rootComponent.allowOverflow(true);
-
-        updateSurface();
-
-        this.radialMenu = new RadialMenuComponent(this, rootComponent);
-        this.radialMenu.positioning(Positioning.relative(50, 50));
-        rootComponent.child(this.radialMenu);
-
-        rootComponent.mouseScroll().subscribe((mouseX, mouseY, amount) -> {
-            if (this.radialMenu != null && this.radialMenu.isPanelOpen() && this.radialMenu.getSecondaryPanel() != null) {
-                var sp = this.radialMenu.getSecondaryPanel();
-
-                if (this.radialMenu.isTertiaryOpen() && sp.getTertiaryPanel() != null) {
-                    if (sp.getTertiaryPanel().handleScroll(mouseX, mouseY, amount)) {
-                        return true;
-                    }
-                }
-
-                if (sp.handleScroll(mouseX, mouseY, amount)) {
-                    return true;
-                }
-            }
-            return false;
-        });
-
-        rootComponent.mouseDown().subscribe((click, doubled) -> {
-            if (NotificationManager.onMouseDown(click)) {
-                return true;
-            }
-
-            if (this.radialMenu != null) {
-                if (click.button() == 1) {
-                    if (this.radialMenu.isTertiaryOpen()) {
-                        boolean inside2nd = this.radialMenu.isClickInsidePanel(click.x(), click.y());
-                        boolean inside3rd = this.radialMenu.isClickInsideTertiary(click.x(), click.y());
-                        if (!inside2nd && !inside3rd) {
-                            this.radialMenu.closeTertiaryPanel();
-                            return true;
-                        }
-                    } else if (this.radialMenu.isPanelOpen()) {
-                        if (!this.radialMenu.isClickInsidePanel(click.x(), click.y())) {
-                            this.radialMenu.closeSecondaryPanel();
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        });
-
-        if (this.directCategory != null && this.radialMenu != null) {
+    protected void init() {
+        root.resize(width, height);
+        if (radialMenu == null) {
+            this.radialMenu = new RadialMenuComponent(root);
+            root.child(this.radialMenu);
+        }
+        if (this.directCategory != null) {
             this.radialMenu.openDirectly(this.directCategory, this.directModule);
             this.directCategory = null;
             this.directModule = null;
         }
     }
 
+    /** 记录当前菜单实例，返回已有界面时也同步。 */
+    @Override
+    public void added() {
+        super.added();
+        currentInstance = this;
+    }
+
+    /** 沿用当前菜单和配置面板，并按新的窗口尺寸布局。 */
+    @Override
+    protected void repositionElements() {
+        root.resize(width, height);
+    }
+
+    /** 背景由 CookieGLib 在内容之前绘制。 */
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    }
+
     @Override
     public void removed() {
         cancelScrollbarDrag();
+        root.resetInput();
         if (this.pointOverlay != null) {
             this.pointOverlay.flush();
         }
@@ -242,65 +205,41 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
         return this.currentScale;
     }
 
+    /** 将鼠标横坐标换算为菜单组件坐标。 */
     public double toVirtualX(double screenX) {
-        float scale = getAnimatedScale();
-        if (Math.abs(scale - 1.0f) < 0.001f) {
-            return screenX;
-        }
-
-        double cx = this.width / 2.0;
-        return cx + (screenX - cx) / scale;
+        return root.toLogicalX(screenX, getAnimatedScale());
     }
 
+    /** 将鼠标纵坐标换算为菜单组件坐标。 */
     public double toVirtualY(double screenY) {
-        float scale = getAnimatedScale();
-        if (Math.abs(scale - 1.0f) < 0.001f) {
-            return screenY;
-        }
-
-        double cy = this.height / 2.0;
-        return cy + (screenY - cy) / scale;
+        return root.toLogicalY(screenY, getAnimatedScale());
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         me.cookie.kwrg.gui.util.GuiFpsLimiter.apply();
 
-        OwoUIGraphics owoGraphics = OwoUIGraphics.of(graphics);
-
-        if (this.fullscreenBlurSurface != null && !DisableBlurModule.CONFIG.get().disableBlur && this.rootLayout != null) {
-            this.fullscreenBlurSurface.draw(owoGraphics, this.rootLayout);
+        var blur = DisableBlurModule.CONFIG.get();
+        if (!blur.disableBlur) {
+            CookieBlur.blur(graphics, 0, 0, this.width, this.height,
+                    Math.max(1.0f, blur.blurSize), Math.max(0.5f, blur.blurQuality), 1.0f);
         }
-        this.particleBackground.drawDirect(owoGraphics, a);
+        this.particleBackground.drawDirect(graphics, partialTick);
         if (this.radialMenu != null && this.radialMenu.getSecondaryPanel() != null) {
             this.radialMenu.getSecondaryPanel().setVisualAlpha(this.pointOverlay == null ? 1 : 1 - this.pointOverlay.progress());
         }
 
-        float scale = getAnimatedScale();
-        float cx = this.width / 2.0f;
-        float cy = this.height / 2.0f;
-
-        int vMouseX = (int) Math.round(toVirtualX(mouseX));
-        int vMouseY = (int) Math.round(toVirtualY(mouseY));
-
-        graphics.pose().pushMatrix();
-        graphics.pose().translate(cx, cy);
-        graphics.pose().scale(scale, scale);
-        graphics.pose().translate(-cx, -cy);
-
-        super.extractRenderState(graphics, vMouseX, vMouseY, a);
-
-        graphics.pose().popMatrix();
+        root.drawScaledFrame(graphics, mouseX, mouseY, partialTick, getAnimatedScale(), this.pointOverlay == null);
 
         if (this.pointOverlay != null) {
-            this.pointOverlay.render(graphics, mouseX, mouseY, a, this.width, this.height);
+            this.pointOverlay.render(graphics, mouseX, mouseY, partialTick, this.width, this.height);
             if (this.pointOverlay.isFinished()) {
                 this.pointOverlay = null;
             }
         }
 
-        NotificationManager.render(graphics, mouseX, mouseY, a);
-        DynamicIslandRenderer.render(graphics, a);
+        NotificationManager.render(graphics, mouseX, mouseY, partialTick);
+        DynamicIslandRenderer.render(graphics, partialTick);
     }
 
     @Override
@@ -341,7 +280,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
             }
         }
 
-        boolean handled = super.mouseClicked(virtualClick, doubled);
+        boolean handled = root.mouseClicked(virtualClick, doubled);
 
         if (!handled && click.button() == 1 && this.radialMenu != null) {
             if (this.radialMenu.isTertiaryOpen()) {
@@ -376,7 +315,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
 
         float scale = getAnimatedScale();
         if (Math.abs(scale - 1.0f) < 0.001f) {
-            return super.mouseReleased(click);
+            return root.mouseReleased(click);
         }
 
         MouseButtonEvent virtualClick = new MouseButtonEvent(
@@ -384,7 +323,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
                 toVirtualY(click.y()),
                 click.buttonInfo()
         );
-        return super.mouseReleased(virtualClick);
+        return root.mouseReleased(virtualClick);
     }
 
     @Override
@@ -401,7 +340,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
         }
 
         if (Math.abs(scale - 1.0f) < 0.001f) {
-            return super.mouseDragged(click, deltaX, deltaY);
+            return root.mouseDragged(click, deltaX, deltaY);
         }
 
         MouseButtonEvent virtualClick = new MouseButtonEvent(
@@ -409,7 +348,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
                 toVirtualY(click.y()),
                 click.buttonInfo()
         );
-        return super.mouseDragged(virtualClick, deltaX / scale, deltaY / scale);
+        return root.mouseDragged(virtualClick, deltaX / scale, deltaY / scale);
     }
 
     private void cancelScrollbarDrag() {
@@ -426,30 +365,20 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
             return true;
         }
 
-        return super.mouseScrolled(toVirtualX(mouseX), toVirtualY(mouseY), horizontalAmount, verticalAmount);
-    }
-
-    @Override
-    public void mouseMoved(double mouseX, double mouseY) {
-        if (this.pointOverlay != null) {
-            return;
+        if (radialMenu == null || !radialMenu.isPanelOpen()) {
+            return false;
         }
-
-        super.mouseMoved(toVirtualX(mouseX), toVirtualY(mouseY));
-    }
-
-    public void updateSurface() {
-        if (this.rootLayout != null) {
-           this.rootLayout.surface(Surface.BLANK);
-
-            if (DisableBlurModule.CONFIG.get().disableBlur) {
-                this.fullscreenBlurSurface = null;
-            } else {
-                float q = Math.max(0.5f, DisableBlurModule.CONFIG.get().blurQuality);
-                float s = Math.max(1.0f, DisableBlurModule.CONFIG.get().blurSize);
-                this.fullscreenBlurSurface = Surface.blur(q, s);
-            }
+        var secondary = radialMenu.getSecondaryPanel();
+        if (secondary == null) {
+            return false;
         }
+        double x = toVirtualX(mouseX);
+        double y = toVirtualY(mouseY);
+        var tertiary = secondary.getTertiaryPanel();
+        if (radialMenu.isTertiaryOpen() && tertiary != null && tertiary.handleScroll(x, y, verticalAmount)) {
+            return true;
+        }
+        return secondary.handleScroll(x, y, verticalAmount);
     }
 
     public @Nullable RadialMenuComponent getRadialMenu() {
@@ -475,16 +404,7 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_TAB && this.uiAdapter != null) {
-            var focusHandler = this.uiAdapter.rootComponent.focusHandler();
-            if (focusHandler != null && focusHandler.focused() instanceof TextInputPaneComponent inputPane) {
-                if (inputPane.onKeyPress(input)) {
-                    return true;
-                }
-            }
-        }
-
-        return super.keyPressed(input);
+        return root.keyPressed(input) || super.keyPressed(input);
     }
 
     @Override
@@ -493,11 +413,11 @@ public class IrcScreen extends BaseOwoScreen<StackLayout> {
             this.pointOverlay.charTyped(input);
             return true;
         }
-        return super.charTyped(input);
+        return root.charTyped(input);
     }
 
     @Override
     public boolean preeditUpdated(PreeditEvent input) {
-        return this.pointOverlay != null ? this.pointOverlay.preeditUpdated(input) : super.preeditUpdated(input);
+        return this.pointOverlay != null ? this.pointOverlay.preeditUpdated(input) : root.preeditUpdated(input);
     }
 }

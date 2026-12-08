@@ -1,6 +1,5 @@
 package me.cookie.kwrg.gui;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -85,12 +84,12 @@ public abstract class OverlayScreen {
         graphics.pose().scale(w / panelW, h / panelH);
         graphics.pose().translate(-panelX, -panelY);
 
-        OwoUIGraphics owo = RenderUtil.withOpacity(OwoUIGraphics.of(graphics), alpha * GuiThemeService.opacity());
-        RenderUtil.drawSubpixelRoundedPanel(owo, panelX, panelY, panelW, panelH, 14,
+        GuiGraphicsExtractor panelGraphics = RenderUtil.withOpacity(graphics, alpha * GuiThemeService.opacity());
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, panelX, panelY, panelW, panelH, 14,
                 AnimationUtil.withAlpha(GuiThemeService.panelBg(), 0xF5), AnimationUtil.withAlpha(GuiThemeService.accent(), 0x80));
 
         if (alpha > 0.03f) {
-            renderContent(owo, graphics, mouseX, mouseY, partialTick, alpha);
+            renderContent(panelGraphics, graphics, mouseX, mouseY, partialTick, alpha);
         }
 
         graphics.pose().popMatrix();
@@ -101,7 +100,7 @@ public abstract class OverlayScreen {
 
     protected abstract void layout(int width, int height);
 
-    protected abstract void renderContent(OwoUIGraphics owo, GuiGraphicsExtractor graphics,
+    protected abstract void renderContent(GuiGraphicsExtractor panelGraphics, GuiGraphicsExtractor graphics,
                                           int mouseX, int mouseY, float partialTick, float alpha);
 
     public abstract void mouseClicked(MouseButtonEvent click, boolean doubled);

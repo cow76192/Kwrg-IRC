@@ -14,8 +14,6 @@
 		"MinecraftKeybindMixin",
 		"MouseHandlerMixin",
 		"WindowKeyboardMixin",
-		"RoundedBlurGuiRendererMixin",
-		"accessor.GuiDrawAccessor",
 		"freecam.FreecamCameraMixin",
 		"freecam.FreecamSodiumMixin",
 		"freecam.FreecamInteractionMixin",

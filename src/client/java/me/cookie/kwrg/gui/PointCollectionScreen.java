@@ -1,7 +1,6 @@
 package me.cookie.kwrg.gui;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.PointListDrag;
 import me.cookie.kwrg.gui.component.ScrollbarDrag;
@@ -92,7 +91,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     private RouteButtonComponent namingSource;
     private RouteButtonComponent.Bounds namingOrigin;
 
-    private Color namingOriginColor;
+    private GuiColor namingOriginColor;
     private long namingAnimStarted;
     private float namingClosingFrom;
     private boolean namingClosing;
@@ -109,7 +108,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     private RoutePointComponent deleteSourcePoint;
     private RouteButtonComponent.Bounds deleteOrigin;
 
-    private Color deleteOriginColor;
+    private GuiColor deleteOriginColor;
     private long deleteAnimStarted;
     private boolean deleteClosing, deleteConfirmed;
     private float deleteClosingFrom;
@@ -504,24 +503,24 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     }
 
     @Override
-    protected void renderContent(OwoUIGraphics owo, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float alpha) {
+    protected void renderContent(GuiGraphicsExtractor panelGraphics, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float alpha) {
         long now = System.currentTimeMillis();
         boolean editor = pageTarget > 0;
-            closeButton.draw(owo, "×", false, mouseX, mouseY);
+            closeButton.draw(panelGraphics, "×", false, mouseX, mouseY);
             if (editor) {
-                backButton.draw(owo, "‹ 返回", false, mouseX, mouseY);
-                addButton.draw(owo, "+ 点位", false, mouseX, mouseY);
+                backButton.draw(panelGraphics, "‹ 返回", false, mouseX, mouseY);
+                addButton.draw(panelGraphics, "+ 点位", false, mouseX, mouseY);
             } else {
                 if (routeNameInput == null || namingSource != newRouteButton) {
-                    newRouteButton.draw(owo, label("+ 新建路线"), false, mouseX, mouseY);
+                    newRouteButton.draw(panelGraphics, label("+ 新建路线"), false, mouseX, mouseY);
                 }
 
-                directoryButton.draw(owo, "打开目录", false, mouseX, mouseY);
+                directoryButton.draw(panelGraphics, "打开目录", false, mouseX, mouseY);
             }
 
-            RenderUtil.drawSmoothText(owo, RenderUtil.fitText(editor ? store.currentFileName() : label("路线管理"), panelW - (editor ? 205 : 235), 0.85f), panelX + (editor ? 68 : 16), panelY + 17, AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
-            RenderUtil.drawSmoothText(owo, editor ? "直接编辑名称 / X / Y / Z · 修改自动保存" : store.supportsLines() ? label("选择路线文件 · 独立设置显示与连线") : "多点位集同时启用 · 独立设置显示 / 准星连线 / 区域", panelX + 16, panelY + 45, AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
-            RenderUtil.fillSubpixel(owo, panelX + 12, panelY + 61, panelX + panelW - 12, panelY + 62, AnimationUtil.argb(GuiThemeService.accent(), 0x30));
+            RenderUtil.drawSmoothText(panelGraphics, RenderUtil.fitText(editor ? store.currentFileName() : label("路线管理"), panelW - (editor ? 205 : 235), 0.85f), panelX + (editor ? 68 : 16), panelY + 17, AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
+            RenderUtil.drawSmoothText(panelGraphics, editor ? "直接编辑名称 / X / Y / Z · 修改自动保存" : store.supportsLines() ? label("选择路线文件 · 独立设置显示与连线") : "多点位集同时启用 · 独立设置显示 / 准星连线 / 区域", panelX + 16, panelY + 45, AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
+            RenderUtil.fillSubpixel(panelGraphics, panelX + 12, panelY + 61, panelX + panelW - 12, panelY + 62, AnimationUtil.argb(GuiThemeService.accent(), 0x30));
 
             graphics.enableScissor(scissorX(contentX), scissorY(contentY),
                     scissorX(contentX + contentW), scissorY(contentY + contentH));
@@ -530,7 +529,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             graphics.pose().translate(-page * (contentW + 16), 0);
 
             if (page < 1) {
-                renderFiles(owo, mouseX, mouseY);
+                renderFiles(panelGraphics, mouseX, mouseY);
             }
 
             graphics.pose().popMatrix();
@@ -538,41 +537,41 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             graphics.pose().translate((1 - page) * (contentW + 16), 0);
 
             if (page > 0) {
-                renderPoints(graphics, owo, mouseX, mouseY, partialTick);
+                renderPoints(graphics, panelGraphics, mouseX, mouseY, partialTick);
             }
             graphics.pose().popMatrix();
             graphics.disableScissor();
 
-            RenderUtil.drawScrollThumb(owo, contentX + contentW - 2, contentY, contentH,
+            RenderUtil.drawScrollThumb(panelGraphics, contentX + contentW - 2, contentY, contentH,
                     editor ? points.size() * RoutePointComponent.HEIGHT : files.size() * FILE_HEIGHT,
                     editor ? pointScroll : fileScroll, AnimationUtil.withAlpha(GuiThemeService.accent(), 0xAA));
-            RenderUtil.drawSmoothText(owo, editor ? "长按序号 / 空白拖动排序 · 右键返回 · × 删除需确认" : store.supportsLines() ? "左键激活 · 右键编辑 · Shift + 左键删除 · 右键面板外关闭" : "左键切换激活 · 右键编辑 · Shift + 左键删除 · 可多选激活", panelX + 16, panelY + panelH - 25, AnimationUtil.opaqueArgb(GuiThemeService.routeDimmer()));
+            RenderUtil.drawSmoothText(panelGraphics, editor ? "长按序号 / 空白拖动排序 · 右键返回 · × 删除需确认" : store.supportsLines() ? "左键激活 · 右键编辑 · Shift + 左键删除 · 右键面板外关闭" : "左键切换激活 · 右键编辑 · Shift + 左键删除 · 可多选激活", panelX + 16, panelY + panelH - 25, AnimationUtil.opaqueArgb(GuiThemeService.routeDimmer()));
 
-            if (pointDrag.holding()) renderHeldPoint(graphics, owo, mouseX, mouseY, partialTick, now);
+            if (pointDrag.holding()) renderHeldPoint(graphics, panelGraphics, mouseX, mouseY, partialTick, now);
 
 
             if (pendingDelete != null) {
-                renderDeleteConfirmation(owo, mouseX, mouseY);
+                renderDeleteConfirmation(panelGraphics, mouseX, mouseY);
             }
 
             if (routeNameInput != null) {
-                renderRouteNaming(graphics, owo, mouseX, mouseY, partialTick);
+                renderRouteNaming(graphics, panelGraphics, mouseX, mouseY, partialTick);
             }
 
             if (regionPane != null) {
-                regionPane.render(owo, mouseX, mouseY, partialTick, panelX, panelY, panelW, panelH);
+                regionPane.render(panelGraphics, mouseX, mouseY, partialTick, panelX, panelY, panelW, panelH);
             }
 
             if (routeUpdatePane != null) {
-                routeUpdatePane.render(owo, mouseX, mouseY, panelX, panelY, panelW, panelH);
+                routeUpdatePane.render(panelGraphics, mouseX, mouseY, panelX, panelY, panelW, panelH);
             }
 
             if (pendingNavigation != null) {
-                renderSaveRecovery(owo, mouseX, mouseY);
+                renderSaveRecovery(panelGraphics, mouseX, mouseY);
             }
     }
 
-    private void renderSaveRecovery(OwoUIGraphics graphics, int mouseX, int mouseY) {
+    private void renderSaveRecovery(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         int width = Math.min(430, panelW - 24), height = 142;
         int x = panelX + (panelW - width) / 2, y = panelY + (panelH - height) / 2;
         int buttonW = (width - 48) / 3;
@@ -586,7 +585,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         float currentX = AnimationUtil.lerp(progress, origin.x(), x), currentY = AnimationUtil.lerp(progress, origin.y(), y);
         float currentW = AnimationUtil.lerp(progress, origin.width(), width), currentH = AnimationUtil.lerp(progress, origin.height(), height);
 
-        RenderUtil.drawSubpixelRoundedPanel(graphics, currentX, currentY, currentW, currentH, 8, Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg())), AnimationUtil.withAlpha(GuiThemeService.dialogErrorBorder(), 0xAA));
+        RenderUtil.drawSubpixelRoundedPanel(graphics, currentX, currentY, currentW, currentH, 8, GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg())), AnimationUtil.withAlpha(GuiThemeService.dialogErrorBorder(), 0xAA));
         graphics.pose().pushMatrix();
         graphics.pose().translate(currentX, currentY);
         graphics.pose().scale(currentW / width, currentH / height);
@@ -604,36 +603,36 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         graphics.pose().popMatrix();
     }
 
-    private void renderFiles(OwoUIGraphics owo, int mouseX, int mouseY) {
+    private void renderFiles(GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY) {
         if (files.isEmpty()) {
-            RenderUtil.drawSmoothText(owo, label("暂无路线文件"), contentX + 12, contentY + 24, AnimationUtil.opaqueArgb(GuiThemeService.routeBodyAlt()));
-            RenderUtil.drawSmoothText(owo, label("点击 + 新建路线，或打开目录导入 .json / .txt 文件"), contentX + 12, contentY + 44, AnimationUtil.opaqueArgb(GuiThemeService.routeDimmer()));
+            RenderUtil.drawSmoothText(panelGraphics, label("暂无路线文件"), contentX + 12, contentY + 24, AnimationUtil.opaqueArgb(GuiThemeService.routeBodyAlt()));
+            RenderUtil.drawSmoothText(panelGraphics, label("点击 + 新建路线，或打开目录导入 .json / .txt 文件"), contentX + 12, contentY + 44, AnimationUtil.opaqueArgb(GuiThemeService.routeDimmer()));
         }
 
         for (FileRow row : files.values()) {
             if (row.y + FILE_HEIGHT > contentY && row.y < contentY + contentH) {
-                row.draw(owo, mouseX, mouseY, routeUpdatePane != null ? routeUpdatePane.source() : regionPane != null ? regionPane.source() : routeNameInput == null ? null : namingSource);
+                row.draw(panelGraphics, mouseX, mouseY, routeUpdatePane != null ? routeUpdatePane.source() : regionPane != null ? regionPane.source() : routeNameInput == null ? null : namingSource);
             }
         }
     }
 
-    private void renderPoints(GuiGraphicsExtractor graphics, OwoUIGraphics owo, int mouseX, int mouseY, float partialTick) {
+    private void renderPoints(GuiGraphicsExtractor graphics, GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY, float partialTick) {
         if (points.isEmpty()) {
-            RenderUtil.drawSmoothText(owo, "暂无点位，点击右上角 + 点位开始添加", contentX + 12, contentY + 24, AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
+            RenderUtil.drawSmoothText(panelGraphics, "暂无点位，点击右上角 + 点位开始添加", contentX + 12, contentY + 24, AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
         }
 
         for (RoutePointComponent point : points) {
             if (pointDrag.holding() && point == pointDrag.item()) continue;
             int y = point.y();
             if (y + RoutePointComponent.HEIGHT > contentY && y < contentY + contentH) {
-                point.render(graphics, owo, mouseX, mouseY, partialTick);
+                point.render(graphics, panelGraphics, mouseX, mouseY, partialTick);
             } else {
                 point.releaseInputs();
             }
         }
     }
 
-    private void renderHeldPoint(GuiGraphicsExtractor graphics, OwoUIGraphics owo, int mouseX, int mouseY, float partialTick, long now) {
+    private void renderHeldPoint(GuiGraphicsExtractor graphics, GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY, float partialTick, long now) {
         RoutePointComponent held = pointDrag.item();
         float lift = AnimationUtil.easeOutCubic(pointDrag.heldFor(now) / 130f);
         float x = pointDrag.x(), y = pointDrag.y();
@@ -644,11 +643,11 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         graphics.pose().scale(1 + lift * 0.025f, 1 + lift * 0.025f);
         graphics.pose().translate(-x - contentW / 2f, -y - RoutePointComponent.HEIGHT / 2f);
 
-        RenderUtil.drawSubpixelRoundedPanel(owo, x - 1, y + 3 + 3 * lift, contentW + 2, RoutePointComponent.HEIGHT - 2, 8,
-                Color.ofArgb(0x70000000), Color.ofArgb(0x00000000));
-        RenderUtil.drawSubpixelRoundedPanel(owo, x - 1, y + 1, contentW + 2, RoutePointComponent.HEIGHT - 2, 8,
-                Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.listRowBg())), AnimationUtil.withAlpha(GuiThemeService.accentSoft(), 0xCC));
-        held.render(graphics, owo, mouseX, mouseY, partialTick);
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, x - 1, y + 3 + 3 * lift, contentW + 2, RoutePointComponent.HEIGHT - 2, 8,
+                GuiColor.ofArgb(0x70000000), GuiColor.ofArgb(0x00000000));
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, x - 1, y + 1, contentW + 2, RoutePointComponent.HEIGHT - 2, 8,
+                GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.listRowBg())), AnimationUtil.withAlpha(GuiThemeService.accentSoft(), 0xCC));
+        held.render(graphics, panelGraphics, mouseX, mouseY, partialTick);
 
         graphics.pose().popMatrix();
     }
@@ -1297,7 +1296,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         }
     }
 
-    private void renderRouteNaming(GuiGraphicsExtractor graphics, OwoUIGraphics owo, int mouseX, int mouseY, float partialTick) {
+    private void renderRouteNaming(GuiGraphicsExtractor graphics, GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY, float partialTick) {
         int dialogW = Math.min(340, panelW - 32);
         int x = panelX + (panelW - dialogW) / 2, y = panelY + panelH / 2 - 76;
 
@@ -1311,15 +1310,15 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         float currentY = AnimationUtil.lerp(progress, namingOrigin.y(), y);
         float currentW = AnimationUtil.lerp(progress, namingOrigin.width(), dialogW);
         float currentH = AnimationUtil.lerp(progress, namingOrigin.height(), 152);
-        RenderUtil.drawSubpixelRoundedPanel(owo, currentX, currentY, currentW, currentH,
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, currentX, currentY, currentW, currentH,
                 AnimationUtil.lerp(progress, 5, 10),
-                AnimationUtil.lerpColor(progress, namingOriginColor, Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
+                AnimationUtil.lerpColor(progress, namingOriginColor, GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
                 AnimationUtil.withAlpha(GuiThemeService.regionBorder(), 0x88));
 
         float labelAlpha = 1 - Mth.clamp(progress * 4, 0, 1);
 
         if (labelAlpha > 0.005f) {
-            RenderUtil.drawCenteredSmoothText(RenderUtil.withOpacity(owo, labelAlpha),
+            RenderUtil.drawCenteredSmoothText(RenderUtil.withOpacity(panelGraphics, labelAlpha),
                     Component.literal(renamingRoute == null ? label("+ 新建路线") : "改名"),
                     currentX + currentW / 2, currentY + currentH / 2, 0.80f, AnimationUtil.opaqueArgb(GuiThemeService.routeBody()));
         }
@@ -1335,7 +1334,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         graphics.pose().translate(-x, -y);
         graphics.enableScissor(x, y, x + dialogW, y + 152);
 
-        OwoUIGraphics content = RenderUtil.withOpacity(owo, contentAlpha);
+        GuiGraphicsExtractor content = RenderUtil.withOpacity(panelGraphics, contentAlpha);
 
         RenderUtil.drawSmoothText(content, renamingRoute == null ? label("新建路线") : label("修改路线名称"), x + 16, y + 16, AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
         routeNameInput.extractRenderState(content, mouseX, mouseY, partialTick);
@@ -1351,7 +1350,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         graphics.pose().popMatrix();
     }
 
-    private void renderDeleteConfirmation(OwoUIGraphics graphics, int mouseX, int mouseY) {
+    private void renderDeleteConfirmation(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         int dialogW = Math.min(320, panelW - 32);
         int x = panelX + (panelW - dialogW) / 2, y = panelY + panelH / 2 - 56;
 
@@ -1364,7 +1363,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
 
         RenderUtil.drawSubpixelRoundedPanel(graphics, currentX, currentY, currentW, currentH,
                 AnimationUtil.lerp(progress, 5, 10),
-                AnimationUtil.lerpColor(progress, deleteOriginColor, Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))), AnimationUtil.withAlpha(GuiThemeService.dialogErrorBorder(), 0xAA));
+                AnimationUtil.lerpColor(progress, deleteOriginColor, GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))), AnimationUtil.withAlpha(GuiThemeService.dialogErrorBorder(), 0xAA));
         float labelAlpha = 1 - Mth.clamp(progress * 4, 0, 1);
 
         if (labelAlpha > 0.005f) {
@@ -1383,7 +1382,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         graphics.pose().translate(-x, -y);
         graphics.enableScissor(x, y, x + dialogW, y + 112);
 
-        OwoUIGraphics content = RenderUtil.withOpacity(graphics, contentAlpha);
+        GuiGraphicsExtractor content = RenderUtil.withOpacity(graphics, contentAlpha);
 
         RenderUtil.drawSmoothText(content, "确认删除这个点位？", x + 16, y + 16, AnimationUtil.opaqueArgb(GuiThemeService.dangerTitle()));
         String name = pendingDelete.name == null || pendingDelete.name.isBlank() ? "未命名点位" : pendingDelete.name;
@@ -1514,7 +1513,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
 
             importButton.bounds(x + width - 68, y + 11, 58, 22);
         }
-        private void draw(OwoUIGraphics graphics, int mouseX, int mouseY, RouteButtonComponent hiddenButton) {
+        private void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, RouteButtonComponent hiddenButton) {
             float appear = appearance.progress(System.currentTimeMillis());
             if (appear <= 0.005f) {
                 return;

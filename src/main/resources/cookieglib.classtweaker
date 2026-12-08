@@ -1,0 +1,4 @@
+classTweaker v1 official
+
+# 允许 CookieGLib 读取原版 GUI 的裁剪状态。
+accessible class net/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack

@@ -1,8 +1,7 @@
 package me.cookie.kwrg.gui.component.pane;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.CursorStyle;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -10,6 +9,7 @@ import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -95,7 +95,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         this.onValuesSubmit = onValuesSubmit;
         this.onValuesChanged = onValuesChanged;
 
-        this.cursorStyle(CursorStyle.TEXT);
+        this.cursorStyle(CursorTypes.IBEAM);
     }
 
     public SlotInputPaneComponent(String leftLabel, String[] suffixes, Consumer<String[]> onValuesSubmit) {
@@ -347,13 +347,13 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     }
 
     @Override
-    protected void renderPaneContent(OwoUIGraphics graphics, Font font, float halfW, float halfH,
+    protected void renderPaneContent(GuiGraphicsExtractor graphics, Font font, float halfW, float halfH,
                                      float textStartY, float textScale, float delta) {
         if (!this.leftEditable && !this.leftLabel.isEmpty()) {
             graphics.pose().pushMatrix();
             graphics.pose().translate(-halfW + 8.0f, textStartY);
             graphics.pose().scale(textScale, textScale);
-            graphics.drawText(this.styledLeftLabel, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textLabel()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+            RenderUtil.drawText(graphics, this.styledLeftLabel, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textLabel()));
             graphics.pose().popMatrix();
         }
 
@@ -397,7 +397,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             if (this.focused && this.leftFocused && this.leftSelectAll && !this.leftValue.isEmpty()) {
                 graphics.fill(0, -1, Math.min(font.width(styled), maxFontWidth), font.lineHeight, AnimationUtil.argb(GuiThemeService.accent(), 120));
             }
-            graphics.drawText(styled, 0, 0, 1.0f, textColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+            RenderUtil.drawText(graphics, styled, 0, 0, 1.0f, textColor);
 
             if (this.focused && this.leftFocused && blink && !this.leftSelectAll) {
                 String prefix = this.leftValue.substring(0, Math.min(this.leftCursor, this.leftValue.length()));
@@ -422,7 +422,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             float lineH = 1.5f;
             float lineR = 0.75f;
 
-            Color baseLineColor = Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.lineBase()));
+            GuiColor baseLineColor = GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.lineBase()));
             RenderUtil.drawSubpixelRoundedPanel(graphics, lineX1, lineY, slotLineWidth, lineH, lineR, baseLineColor, null);
 
             if (ease > 0.005f) {
@@ -432,7 +432,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                 float activeX = centerLineX - halfSpread;
                 float activeH = 2.0f;
                 float activeR = 1.0f;
-                Color activeLineColor = AnimationUtil.withAlpha(GuiThemeService.accent(), (int) (255 * ease));
+                GuiColor activeLineColor = AnimationUtil.withAlpha(GuiThemeService.accent(), (int) (255 * ease));
                 RenderUtil.drawSubpixelRoundedPanel(graphics, activeX, lineY - 0.25f, activeWidth, activeH, activeR, activeLineColor, null);
             }
 
@@ -447,7 +447,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             if (val.isEmpty()) {
                 Component dash = Component.literal("_");
                 float dashW = font.width(dash);
-                graphics.drawText(dash, localSlotCenterX - dashW / 2.0f, localTextY, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textDim()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+                RenderUtil.drawText(graphics, dash, localSlotCenterX - dashW / 2.0f, localTextY, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textDim()));
             } else {
                 Component styledVal = FontManagerHelper.apply(val);
                 float valW = font.width(styledVal);
@@ -461,7 +461,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                 int valTextColor = AnimationUtil.opaqueArgb(isCurFocused
                         ? GuiThemeService.textStrong()
                         : GuiThemeService.textBody());
-                graphics.drawText(styledVal, textDrawX, localTextY, 1.0f, valTextColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+                RenderUtil.drawText(graphics, styledVal, textDrawX, localTextY, 1.0f, valTextColor);
             }
 
             if (isCurFocused && blink && !this.selectAll) {
@@ -478,7 +478,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                 graphics.pose().pushMatrix();
                 graphics.pose().translate(lineX1 + slotLineWidth + 2.0f, textStartY);
                 graphics.pose().scale(textScale, textScale);
-                graphics.drawText(this.styledSlotSuffixes[i], 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textMuted()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+                RenderUtil.drawText(graphics, this.styledSlotSuffixes[i], 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textMuted()));
                 graphics.pose().popMatrix();
             }
 
@@ -585,7 +585,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             this.focused = true;
             resetCursorBlink();
 
-            double localX = click.x() >= this.x() ? (click.x() - this.x()) : click.x();
+            double localX = click.x() - this.x();
 
             var font = Minecraft.getInstance().font;
             float textScale = DEFAULT_TEXT_SCALE;

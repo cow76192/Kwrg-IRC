@@ -1,7 +1,6 @@
 package me.cookie.kwrg.gui.component.route;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
@@ -147,7 +146,7 @@ public final class RoutePointComponent {
         deleteButton.bounds(x + width - 24, y + 10, 20, 22);
     }
 
-    public void render(GuiGraphicsExtractor graphics, OwoUIGraphics owo, int mouseX, int mouseY, float partialTick) {
+    public void render(GuiGraphicsExtractor graphics, GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY, float partialTick) {
         long now = System.currentTimeMillis();
         float appear = appearance.progress(now);
 
@@ -156,29 +155,29 @@ public final class RoutePointComponent {
         }
 
         ensureInputs();
-        owo = RenderUtil.beginRowAppearance(owo, x, y, width, HEIGHT, appear);
+        panelGraphics = RenderUtil.beginRowAppearance(panelGraphics, x, y, width, HEIGHT, appear);
         float step = (float) (1 - Math.exp(-(now - lastFrame) / 90.0));
         lastFrame = now;
         boolean valid = entry.valid();
 
-        RenderUtil.drawSubpixelRoundedPanel(owo, x, y + 2, width, HEIGHT - 4, 7,
-                Color.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBg(), 0xA0) : AnimationUtil.argb(GuiThemeService.errorSurface(), 0xB0)), Color.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBorder(), 0x35) : AnimationUtil.argb(GuiThemeService.errorBorder(), 0xAA)));
-        RenderUtil.drawSmoothText(owo, Component.literal((index + 1) + "."), x + 6, y + 17, 0.72f, AnimationUtil.opaqueArgb(GuiThemeService.routeFaint()));
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, x, y + 2, width, HEIGHT - 4, 7,
+                GuiColor.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBg(), 0xA0) : AnimationUtil.argb(GuiThemeService.errorSurface(), 0xB0)), GuiColor.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBorder(), 0x35) : AnimationUtil.argb(GuiThemeService.errorBorder(), 0xAA)));
+        RenderUtil.drawSmoothText(panelGraphics, Component.literal((index + 1) + "."), x + 6, y + 17, 0.72f, AnimationUtil.opaqueArgb(GuiThemeService.routeFaint()));
 
         for (int field = 0; field < 4; field++) {
             EditBox input = field(field);
             focusProgress[field] = AnimationUtil.lerp(step, focusProgress[field], input.isFocused() ? 1 : 0);
-            Color line = AnimationUtil.lerpColor(focusProgress[field], Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.routeDim())), Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.accentSoft())));
-            RenderUtil.drawSmoothText(owo, Component.literal(field == 0 ? "名称" : "XYZ".substring(field - 1, field)), input.getX(), y + 5, 0.62f, AnimationUtil.opaqueArgb(GuiThemeService.routeLabel()));
-            RenderUtil.fillSubpixel(owo, input.getX(), y + 32, input.getX() + input.getWidth(), y + 32.8f, line.argb());
+            GuiColor line = AnimationUtil.lerpColor(focusProgress[field], GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.routeDim())), GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.accentSoft())));
+            RenderUtil.drawSmoothText(panelGraphics, Component.literal(field == 0 ? "名称" : "XYZ".substring(field - 1, field)), input.getX(), y + 5, 0.62f, AnimationUtil.opaqueArgb(GuiThemeService.routeLabel()));
+            RenderUtil.fillSubpixel(panelGraphics, input.getX(), y + 32, input.getX() + input.getWidth(), y + 32.8f, line.argb());
             input.setTextColor(field == 0 ? (entry.visible ? AnimationUtil.opaqueArgb(GuiThemeService.routeInputText()) : AnimationUtil.opaqueArgb(GuiThemeService.routeFaint())) : valid ? AnimationUtil.opaqueArgb(GuiThemeService.textBody()) : AnimationUtil.opaqueArgb(GuiThemeService.dangerText()));
             // EditBox does not apply its widget alpha to text; use the row's fading graphics.
-            input.extractRenderState(owo, mouseX, mouseY, partialTick);
+            input.extractRenderState(panelGraphics, mouseX, mouseY, partialTick);
         }
 
-        visibleButton.draw(owo, entry.visible ? "显示" : "隐藏", entry.visible, mouseX, mouseY);
+        visibleButton.draw(panelGraphics, entry.visible ? "显示" : "隐藏", entry.visible, mouseX, mouseY);
         if (!hideDeleteButton) {
-            deleteButton.draw(owo, "×", false, mouseX, mouseY);
+            deleteButton.draw(panelGraphics, "×", false, mouseX, mouseY);
         }
 
         graphics.pose().popMatrix();

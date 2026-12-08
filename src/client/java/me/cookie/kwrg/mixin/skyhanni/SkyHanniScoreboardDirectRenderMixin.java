@@ -1,6 +1,5 @@
 package me.cookie.kwrg.mixin.skyhanni;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.render.ScoreboardIslandRenderer;
@@ -157,7 +156,7 @@ public abstract class SkyHanniScoreboardDirectRenderMixin {
             ScoreboardIslandRenderer.updateTargetBounds(rawW, rawH);
             ScoreboardIslandRenderer.updateAnimation();
 
-            ScoreboardIslandRenderer.renderScoreboardBackground(OwoUIGraphics.of(actualExtractor));
+            ScoreboardIslandRenderer.renderScoreboardBackground(actualExtractor);
 
             HudElement.State state = HudElementRegistry.state(HudElementRegistry.SCOREBOARD);
             int pad = state.padding;

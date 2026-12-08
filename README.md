@@ -26,16 +26,15 @@ https://www.bilibili.com/video/BV1Ukxh6NEbi/?share_source=copy_web&vd_source=626
 | Java | 25 或更高 |
 | Fabric Loader | 0.19.3 或更高 |
 | Fabric API | 与 Minecraft 26.2 匹配 |
-| owo-lib | 0.13.1+26.2 |
 
 1. 为 Minecraft 26.2 安装 Fabric Loader。
 2. 将 Kwrg 模组 JAR 和对应版本的 Fabric API 放入游戏目录的 `mods/` 文件夹。
-3. 安装对应版本的 owo-lib。构建包也包含 owo-sentinel，可在缺少 owo-lib 时引导安装。
-4. 启动游戏并进入世界，按 **右 Shift** 或输入 `/irc gui` 打开界面。
-5. ENJOY your GAME
+3. 启动游戏并进入世界，按 **右 Shift** 或输入 `/irc gui` 打开界面。
 
 模组依赖skyblocker加载repo，兼容skyhanni。
 Hypixel Mod API 已随模组打包，无需单独安装。配置、路线、路径点等文件保存在游戏目录下的 `kwrg/` 中。
+
+GUI 绘图、布局、输入和调色盘由随模组打包的 CookieGLib 提供。CookieGLib 的公开入口位于 `me.cookie.cookieGlib`。移植到新版 Minecraft 时，优先检查该包下的 `internal`、`cookieglib.client.mixins.json`、`cookieglib.classtweaker` 及 `assets/cookieglib/shaders`。
 
 ## 主要功能
 

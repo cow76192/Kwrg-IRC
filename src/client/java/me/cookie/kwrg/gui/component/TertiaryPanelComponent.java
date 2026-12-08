@@ -1,7 +1,7 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.container.FlowLayout;
-import io.wispforest.owo.ui.core.*;
+import me.cookie.cookieGlib.GuiColor;
+import me.cookie.cookieGlib.ui.UiContainer;
 import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -14,10 +14,11 @@ import me.cookie.kwrg.module.modules.functions.GlowColorModule;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
-public class TertiaryPanelComponent extends FlowLayout {
+public class TertiaryPanelComponent extends UiContainer {
 
     public static final int DEFAULT_PANEL_WIDTH = 190;
     public static final int PANEL_HEIGHT = 315;
@@ -43,29 +44,27 @@ public class TertiaryPanelComponent extends FlowLayout {
     }
 
     public TertiaryPanelComponent(String itemTitle, int panelWidth) {
-        super(fixedPanelSizing(panelWidth), Sizing.fixed(PANEL_HEIGHT), Algorithm.VERTICAL);
+        super(fixedPanelSizing(panelWidth), PANEL_HEIGHT);
         this.panelWidth = panelWidth;
         this.itemTitle = itemTitle;
         this.initialChar = itemTitle.isEmpty() ? "•" : itemTitle.substring(0, 1).toUpperCase();
         this.initialComponent = Component.literal(this.initialChar);
         this.titleComponent = Component.literal(itemTitle);
 
-        this.positioning(Positioning.relative(50, 50));
-        this.padding(Insets.of(52, 10, 10, 10));
-        this.surface(Surface.BLANK);
+        this.padding(52, 10, 10, 10);
 
         initContentForSetting(itemTitle);
     }
 
     public void setPanelWidth(int panelWidth) {
-        Sizing sizing = fixedPanelSizing(panelWidth);
+        int sizing = fixedPanelSizing(panelWidth);
         this.panelWidth = panelWidth;
         this.horizontalSizing(sizing);
     }
 
-    private static Sizing fixedPanelSizing(int panelWidth) {
+    private static int fixedPanelSizing(int panelWidth) {
         if (panelWidth <= 0) throw new IllegalArgumentException("Panel width must be positive");
-        return Sizing.fixed(panelWidth);
+        return panelWidth;
     }
 
     int getPanelWidth() {
@@ -123,9 +122,12 @@ public class TertiaryPanelComponent extends FlowLayout {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         graphics = RenderUtil.withOpacity(graphics, this.visualAlpha);
-        if (this.animationProgress <= 0.03f) return;
+        if (this.animationProgress <= 0.03f) {
+            childViewport(0, 0, 0, 0);
+            return;
+        }
 
         float ease = AnimationUtil.easeOutCubic(this.animationProgress);
 
@@ -151,8 +153,8 @@ public class TertiaryPanelComponent extends FlowLayout {
         int bgAlpha = (int) (255 * panelAlpha * GuiThemeService.opacity());
         int outlineAlpha = (int) (85 * panelAlpha * GuiThemeService.opacity());
 
-        Color panelBg = AnimationUtil.withAlpha(GuiThemeService.panelBg(), bgAlpha);
-        Color outlineColor = AnimationUtil.withAlpha(GuiThemeService.panelOutline(), outlineAlpha);
+        GuiColor panelBg = AnimationUtil.withAlpha(GuiThemeService.panelBg(), bgAlpha);
+        GuiColor outlineColor = AnimationUtil.withAlpha(GuiThemeService.panelOutline(), outlineAlpha);
 
         RenderUtil.drawRoundedPanel(graphics, px, py, width, height, 14.0f, panelBg, outlineColor);
 
@@ -166,10 +168,10 @@ public class TertiaryPanelComponent extends FlowLayout {
         if (ease > 0.15f) {
             float contentAlpha = (ease - 0.15f) / 0.85f;
 
-            Color badgeBg = AnimationUtil.withAlpha(GuiThemeService.badgeBg(), (int) (255 * contentAlpha));
-            Color badgeOutline = AnimationUtil.withAlpha(GuiThemeService.badgeRing(), (int) (85 * contentAlpha));
-            graphics.drawCircle(iconBadgeX, iconBadgeY, 32, iconBadgeRadius, badgeBg);
-            graphics.drawRing(iconBadgeX, iconBadgeY, 32, iconBadgeRadius - 0.8, iconBadgeRadius, badgeOutline, badgeOutline);
+            GuiColor badgeBg = AnimationUtil.withAlpha(GuiThemeService.badgeBg(), (int) (255 * contentAlpha));
+            GuiColor badgeOutline = AnimationUtil.withAlpha(GuiThemeService.badgeRing(), (int) (85 * contentAlpha));
+            RenderUtil.drawCircle(graphics, iconBadgeX, iconBadgeY, 32, iconBadgeRadius, badgeBg);
+            RenderUtil.drawRing(graphics, iconBadgeX, iconBadgeY, 32, iconBadgeRadius - 0.8, iconBadgeRadius, badgeOutline, badgeOutline);
 
             var font = Minecraft.getInstance().font;
             float initialW = font.width(this.initialChar);
@@ -206,7 +208,9 @@ public class TertiaryPanelComponent extends FlowLayout {
             curY += footprint;
         }
 
-        graphics.enableScissor(px + 6, itemStartY, px + width - 6, py + height - 8);
+        int viewportBottom = py + height - 8;
+        childViewport(px + 6, itemStartY, width - 12, ease > 0.10f ? viewportBottom - itemStartY : 0);
+        graphics.enableScissor(px + 6, itemStartY, px + width - 6, viewportBottom);
 
         if (ease > 0.10f) {
             super.draw(graphics, mouseX, mouseY, partialTicks, delta);

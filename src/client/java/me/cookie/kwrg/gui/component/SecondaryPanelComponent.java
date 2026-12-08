@@ -1,8 +1,8 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.container.FlowLayout;
-import io.wispforest.owo.ui.container.StackLayout;
-import io.wispforest.owo.ui.core.*;
+import me.cookie.cookieGlib.GuiColor;
+import me.cookie.cookieGlib.ui.UiContainer;
+import me.cookie.cookieGlib.ui.UiRoot;
 import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -11,6 +11,7 @@ import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.module.ModuleManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -18,7 +19,7 @@ import net.minecraft.util.Mth;
 
 import java.util.Locale;
 
-public class SecondaryPanelComponent extends FlowLayout {
+public class SecondaryPanelComponent extends UiContainer {
 
     public static final int PANEL_WIDTH = 190;
     public static final int PANEL_HEIGHT = 270;
@@ -26,7 +27,7 @@ public class SecondaryPanelComponent extends FlowLayout {
     private final String categoryTitle;
     private final Identifier iconTexture;
     private final Component titleComponent;
-    private final StackLayout rootContainer;
+    private final UiRoot rootContainer;
     private final SmoothScrollbar scrollbar = new SmoothScrollbar();
 
     private float originCenterX = 0.0f;
@@ -44,16 +45,14 @@ public class SecondaryPanelComponent extends FlowLayout {
     private long tertiaryAnimStartTime = 0L;
     private static final long TERTIARY_ANIM_DURATION = 250L;
 
-    public SecondaryPanelComponent(String categoryTitle, StackLayout rootContainer) {
-        super(Sizing.fixed(PANEL_WIDTH), Sizing.fixed(PANEL_HEIGHT), Algorithm.VERTICAL);
+    public SecondaryPanelComponent(String categoryTitle, UiRoot rootContainer) {
+        super(PANEL_WIDTH, PANEL_HEIGHT);
         this.categoryTitle = categoryTitle;
         this.rootContainer = rootContainer;
         this.iconTexture = Identifier.fromNamespaceAndPath("kwrg", "textures/gui/buttons/" + categoryTitle.toLowerCase(Locale.ROOT) + ".png");
         this.titleComponent = Component.literal(Character.toUpperCase(this.categoryTitle.charAt(0)) + this.categoryTitle.substring(1));
 
-        this.positioning(Positioning.relative(50, 50));
-        this.padding(Insets.of(52, 10, 10, 10));
-        this.surface(Surface.BLANK);
+        this.padding(52, 10, 10, 10);
 
         initItemsForCategory(categoryTitle);
     }
@@ -178,7 +177,7 @@ public class SecondaryPanelComponent extends FlowLayout {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         graphics = RenderUtil.withOpacity(graphics, this.visualAlpha);
         if (this.tertiaryPanel != null) {
             long now = System.currentTimeMillis();
@@ -193,7 +192,10 @@ public class SecondaryPanelComponent extends FlowLayout {
             }
         }
 
-        if (this.animationProgress <= 0.005f) return;
+        if (this.animationProgress <= 0.005f) {
+            childViewport(0, 0, 0, 0);
+            return;
+        }
 
         float ease = AnimationUtil.easeOutCubic(this.animationProgress);
 
@@ -219,8 +221,8 @@ public class SecondaryPanelComponent extends FlowLayout {
         int bgAlpha = (int) (255 * panelAlpha * GuiThemeService.opacity());
         int outlineAlpha = (int) (85 * panelAlpha * GuiThemeService.opacity());
 
-        Color panelBg = AnimationUtil.withAlpha(GuiThemeService.panelBg(), bgAlpha);
-        Color outlineColor = AnimationUtil.withAlpha(GuiThemeService.panelOutline(), outlineAlpha);
+        GuiColor panelBg = AnimationUtil.withAlpha(GuiThemeService.panelBg(), bgAlpha);
+        GuiColor outlineColor = AnimationUtil.withAlpha(GuiThemeService.panelOutline(), outlineAlpha);
 
         RenderUtil.drawRoundedPanel(graphics, px, py, width, height, 14.0f, panelBg, outlineColor);
 
@@ -231,10 +233,10 @@ public class SecondaryPanelComponent extends FlowLayout {
         int iconBadgeX = px + 22;
         int iconBadgeY = py + 22;
 
-        Color badgeBg = AnimationUtil.withAlpha(GuiThemeService.badgeBg(), (int) (255 * panelAlpha));
-        Color badgeOutline = AnimationUtil.withAlpha(GuiThemeService.badgeRing(), (int) (85 * panelAlpha));
-        graphics.drawCircle(iconBadgeX, iconBadgeY, 32, iconBadgeRadius, badgeBg);
-        graphics.drawRing(iconBadgeX, iconBadgeY, 32, iconBadgeRadius - 0.8, iconBadgeRadius, badgeOutline, badgeOutline);
+        GuiColor badgeBg = AnimationUtil.withAlpha(GuiThemeService.badgeBg(), (int) (255 * panelAlpha));
+        GuiColor badgeOutline = AnimationUtil.withAlpha(GuiThemeService.badgeRing(), (int) (85 * panelAlpha));
+        RenderUtil.drawCircle(graphics, iconBadgeX, iconBadgeY, 32, iconBadgeRadius, badgeBg);
+        RenderUtil.drawRing(graphics, iconBadgeX, iconBadgeY, 32, iconBadgeRadius - 0.8, iconBadgeRadius, badgeOutline, badgeOutline);
 
         boolean hasIcon = Minecraft.getInstance().getResourceManager().getResource(this.iconTexture).isPresent();
         if (hasIcon) {
@@ -267,7 +269,9 @@ public class SecondaryPanelComponent extends FlowLayout {
             curY += child.height() + 4;
         }
 
-        graphics.enableScissor(px + 6, trackStartY, px + width - 6, py + height - 8);
+        int viewportBottom = py + height - 8;
+        childViewport(px + 6, trackStartY, width - 12, ease > 0.35f ? viewportBottom - trackStartY : 0);
+        graphics.enableScissor(px + 6, trackStartY, px + width - 6, viewportBottom);
 
         if (ease > 0.35f) {
             super.draw(graphics, mouseX, mouseY, partialTicks, delta);

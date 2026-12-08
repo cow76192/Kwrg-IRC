@@ -1,15 +1,13 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.container.StackLayout;
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
-import io.wispforest.owo.ui.core.Sizing;
-import me.cookie.kwrg.gui.IrcScreen;
+import me.cookie.cookieGlib.GuiColor;
+import me.cookie.cookieGlib.ui.UiRoot;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.module.Category;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -25,7 +23,7 @@ public class RadialMenuComponent extends BaseGuiComponent {
     private static final double BIG_RING_RADIUS = 108.0;
     private static final long PANEL_TRANSITION_DURATION = 250L;
 
-    private final StackLayout rootContainer;
+    private final UiRoot rootContainer;
     private final long openTime = System.currentTimeMillis();
     private final List<CircleButtonComponent> buttons = new ArrayList<>();
 
@@ -35,9 +33,9 @@ public class RadialMenuComponent extends BaseGuiComponent {
     private SecondaryPanelComponent secondaryPanel = null;
     private boolean waitingForTertiaryToClose = false;
 
-    public RadialMenuComponent(IrcScreen parentScreen, StackLayout rootContainer) {
+    public RadialMenuComponent(UiRoot rootContainer) {
         this.rootContainer = rootContainer;
-        this.sizing(Sizing.fixed(1), Sizing.fixed(1));
+        this.sizing(1, 1);
 
         for (Category category : Category.values()) {
             CircleButtonComponent btn = new CircleButtonComponent(category.getName(), this::openSecondaryPanel);
@@ -156,7 +154,7 @@ public class RadialMenuComponent extends BaseGuiComponent {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         graphics = RenderUtil.withOpacity(graphics, GuiThemeService.opacity());
         long now = System.currentTimeMillis();
 
@@ -206,8 +204,8 @@ public class RadialMenuComponent extends BaseGuiComponent {
             double gapDeg = Math.toDegrees(Math.asin(30.0 / actualRingRadius));
 
             int ringAlpha = (int) (255 * 0.35f * menuAlpha);
-            Color ringPeak = AnimationUtil.withAlpha(this.textStrong(), ringAlpha);
-            Color ringFade = AnimationUtil.withAlpha(this.textStrong(), 0);
+            GuiColor ringPeak = AnimationUtil.withAlpha(this.textStrong(), ringAlpha);
+            GuiColor ringFade = AnimationUtil.withAlpha(this.textStrong(), 0);
 
             for (int i = 0; i < nodeCount; i++) {
                 double a1 = 90.0 + i * stepDeg + gapDeg;
@@ -259,7 +257,7 @@ public class RadialMenuComponent extends BaseGuiComponent {
         }
     }
 
-    private void renderCenterLogo(OwoUIGraphics graphics, float alpha) {
+    private void renderCenterLogo(GuiGraphicsExtractor graphics, float alpha) {
         if (alpha <= 0.01f) return;
 
         boolean hasTexture = false;
@@ -277,7 +275,7 @@ public class RadialMenuComponent extends BaseGuiComponent {
             float textH = font.lineHeight;
             int color = AnimationUtil.argb(this.textStrong(), (int) (255 * alpha));
 
-            graphics.drawText(Component.literal(text), -textW / 2.0f, -textH / 2.0f, 2.4f, color, OwoUIGraphics.TextAnchor.TOP_LEFT);
+            RenderUtil.drawText(graphics, Component.literal(text), -textW / 2.0f, -textH / 2.0f, 2.4f, color);
         }
     }
 }

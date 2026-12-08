@@ -1,6 +1,6 @@
 package me.cookie.kwrg.gui.util;
 
-import io.wispforest.owo.ui.core.Color;
+import me.cookie.cookieGlib.GuiColor;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 
@@ -37,19 +37,17 @@ public class AnimationUtil {
         return 0xFF000000 | (rgb & 0xFFFFFF);
     }
 
-    public static Color withAlpha(int rgb, int alpha) {
-        return Color.ofArgb(argb(rgb, alpha));
+    public static GuiColor withAlpha(int rgb, int alpha) {
+        return GuiColor.ofArgb(argb(rgb, alpha));
     }
 
-    public static Color lerpColor(float delta, Color start, Color end) {
+    /** 分别插值 RGB 与 Alpha 通道。 */
+    public static GuiColor lerpColor(float delta, GuiColor start, GuiColor end) {
         if (start == null) return end;
         if (end == null) return start;
         float d = Mth.clamp(delta, 0.0f, 1.0f);
-        int r = Math.round(start.red() * 255.0f + (end.red() * 255.0f - start.red() * 255.0f) * d);
-        int g = Math.round(start.green() * 255.0f + (end.green() * 255.0f - start.green() * 255.0f) * d);
-        int b = Math.round(start.blue() * 255.0f + (end.blue() * 255.0f - start.blue() * 255.0f) * d);
-        int a = Math.round(start.alpha() * 255.0f + (end.alpha() * 255.0f - start.alpha() * 255.0f) * d);
-        return Color.ofArgb(ARGB.color(a, r, g, b));
+        int alpha = Math.round(lerp(d, ARGB.alpha(start.argb()), ARGB.alpha(end.argb())));
+        return withAlpha(lerpRgb(start.argb(), end.argb(), d), alpha);
     }
 
     public static int lerpRgb(int from, int to, float t) {

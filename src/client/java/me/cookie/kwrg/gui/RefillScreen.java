@@ -1,6 +1,5 @@
 package me.cookie.kwrg.gui;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
 import me.cookie.kwrg.gui.component.waypoint.RegionSelectionPane;
@@ -215,20 +214,20 @@ public final class RefillScreen extends OverlayScreen {
     }
 
     @Override
-    protected void renderContent(OwoUIGraphics owo, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float alpha) {
+    protected void renderContent(GuiGraphicsExtractor panelGraphics, GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float alpha) {
             long now = System.currentTimeMillis();
-            closeButton.draw(owo, "×", false, mouseX, mouseY);
-            addButton.draw(owo, "+ 添加物品", false, mouseX, mouseY);
+            closeButton.draw(panelGraphics, "×", false, mouseX, mouseY);
+            addButton.draw(panelGraphics, "+ 添加物品", false, mouseX, mouseY);
             if (editor == null || editingField != Field.COOLDOWN) {
                 int cd = RefillManager.clampCooldownTicks(settings().commandCooldownTicks);
-                cooldownButton.draw(owo, "冷却 " + cd + "t", cd > 0, mouseX, mouseY);
+                cooldownButton.draw(panelGraphics, "冷却 " + cd + "t", cd > 0, mouseX, mouseY);
             }
 
-            RenderUtil.drawSmoothText(owo, RenderUtil.fitText("自动补充", panelW - 270, 0.85f), panelX + 16, panelY + 17,
+            RenderUtil.drawSmoothText(panelGraphics, RenderUtil.fitText("自动补充", panelW - 270, 0.85f), panelX + 16, panelY + 17,
                     AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
-            RenderUtil.drawSmoothText(owo, "GFS 补货 · 每条目独立目标 / 自动间隔 / 快捷键 / 生效岛屿", panelX + 16, panelY + 45,
+            RenderUtil.drawSmoothText(panelGraphics, "GFS 补货 · 每条目独立目标 / 自动间隔 / 快捷键 / 生效岛屿", panelX + 16, panelY + 45,
                     AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
-            RenderUtil.fillSubpixel(owo, panelX + 12, panelY + 61, panelX + panelW - 12, panelY + 62,
+            RenderUtil.fillSubpixel(panelGraphics, panelX + 12, panelY + 61, panelX + panelW - 12, panelY + 62,
                     AnimationUtil.argb(GuiThemeService.accent(), 0x30));
 
             graphics.enableScissor(scissorX(contentX), scissorY(contentY),
@@ -239,34 +238,34 @@ public final class RefillScreen extends OverlayScreen {
                 if (row.item.bounds().y() + 24 < contentY || row.item.bounds().y() > contentY + contentH) {
                     continue;
                 }
-                renderRow(owo, row, entries.get(index), index, mouseX, mouseY, now);
+                renderRow(panelGraphics, row, entries.get(index), index, mouseX, mouseY, now);
             }
             graphics.disableScissor();
 
-            RenderUtil.drawScrollThumb(owo, contentX + contentW - 2, contentY, contentH, entries.size() * ROW_HEIGHT, scroll,
+            RenderUtil.drawScrollThumb(panelGraphics, contentX + contentW - 2, contentY, contentH, entries.size() * ROW_HEIGHT, scroll,
                     AnimationUtil.withAlpha(GuiThemeService.accent(), 0xAA));
 
             if (entries.isEmpty()) {
-                RenderUtil.drawSmoothText(owo, "暂无条目 · 点击右上角 + 添加物品", contentX + 12, contentY + 22,
+                RenderUtil.drawSmoothText(panelGraphics, "暂无条目 · 点击右上角 + 添加物品", contentX + 12, contentY + 22,
                         AnimationUtil.opaqueArgb(GuiThemeService.routeBodyAlt()));
             }
 
             if (editor != null) {
                 editor.setTextColor(AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
-                editor.extractRenderState(owo, mouseX, mouseY, partialTick);
+                editor.extractRenderState(panelGraphics, mouseX, mouseY, partialTick);
                 if (editingField == Field.ITEM) {
-                    renderSuggestions(owo, mouseX, mouseY);
+                    renderSuggestions(panelGraphics, mouseX, mouseY);
                 }
             }
 
             if (regionPane != null) {
-                regionPane.render(owo, mouseX, mouseY, partialTick, panelX, panelY, panelW, panelH);
+                regionPane.render(panelGraphics, mouseX, mouseY, partialTick, panelX, panelY, panelW, panelH);
             }
     }
 
-    private void renderRow(OwoUIGraphics owo, Row row, RefillModule.Entry entry, int index, int mouseX, int mouseY, long now) {
+    private void renderRow(GuiGraphicsExtractor panelGraphics, Row row, RefillModule.Entry entry, int index, int mouseX, int mouseY, long now) {
         float appear = row.appear(now);
-        OwoUIGraphics faded = RenderUtil.withOpacity(owo, appear);
+        GuiGraphicsExtractor faded = RenderUtil.withOpacity(panelGraphics, appear);
 
         boolean editingItem = editingIndex == index && editingField == Field.ITEM;
         boolean editingTarget = editingIndex == index && editingField == Field.TARGET;
@@ -294,31 +293,31 @@ public final class RefillScreen extends OverlayScreen {
         }
     }
 
-    private void renderHotkey(OwoUIGraphics owo, Row row, RefillModule.Entry entry, int index) {
+    private void renderHotkey(GuiGraphicsExtractor panelGraphics, Row row, RefillModule.Entry entry, int index) {
         String name = entry.key == null ? "" : entry.key;
 
         if (recordingIndex == index) {
-            drawHotkeyLabel(owo, row, "按键…", AnimationUtil.opaqueArgb(GuiThemeService.accent()));
+            drawHotkeyLabel(panelGraphics, row, "按键…", AnimationUtil.opaqueArgb(GuiThemeService.accent()));
             return;
         }
 
         if (name.isBlank()) {
-            drawHotkeyLabel(owo, row, "快捷键 未绑定", AnimationUtil.opaqueArgb(GuiThemeService.chipIdleText()));
+            drawHotkeyLabel(panelGraphics, row, "快捷键 未绑定", AnimationUtil.opaqueArgb(GuiThemeService.chipIdleText()));
             return;
         }
 
         String label = KeyInputs.displayName(name);
         if (keyConflict(name)) {
-            drawHotkeyLabel(owo, row, "⚠ " + label, AnimationUtil.opaqueArgb(GuiThemeService.danger()));
+            drawHotkeyLabel(panelGraphics, row, "⚠ " + label, AnimationUtil.opaqueArgb(GuiThemeService.danger()));
             return;
         }
 
-        drawHotkeyLabel(owo, row, label, AnimationUtil.opaqueArgb(GuiThemeService.chipActiveText()));
+        drawHotkeyLabel(panelGraphics, row, label, AnimationUtil.opaqueArgb(GuiThemeService.chipActiveText()));
     }
 
-    private static void drawHotkeyLabel(OwoUIGraphics owo, Row row, String label, int color) {
+    private static void drawHotkeyLabel(GuiGraphicsExtractor panelGraphics, Row row, String label, int color) {
         var bounds = row.hotkey.bounds();
-        RenderUtil.drawCenteredSmoothText(owo, Component.literal(label), bounds.x() + bounds.width() / 2.0f,
+        RenderUtil.drawCenteredSmoothText(panelGraphics, Component.literal(label), bounds.x() + bounds.width() / 2.0f,
                 bounds.y() + bounds.height() / 2.0f, 0.80f, color);
     }
 
@@ -331,10 +330,10 @@ public final class RefillScreen extends OverlayScreen {
         return false;
     }
 
-    private void renderSuggestions(OwoUIGraphics owo, int mouseX, int mouseY) {
+    private void renderSuggestions(GuiGraphicsExtractor panelGraphics, int mouseX, int mouseY) {
         List<String> matches = matches(editor.getValue());
         for (int index = 0; index < matches.size() && index < suggestionButtons.size(); index++) {
-            suggestionButtons.get(index).draw(owo, matches.get(index), false, mouseX, mouseY);
+            suggestionButtons.get(index).draw(panelGraphics, matches.get(index), false, mouseX, mouseY);
         }
     }
 
