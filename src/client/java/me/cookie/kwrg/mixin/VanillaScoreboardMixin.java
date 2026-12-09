@@ -2,7 +2,6 @@ package me.cookie.kwrg.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.module.modules.style.dynamic.DynamicScoreboardModule;
@@ -85,7 +84,7 @@ public abstract class VanillaScoreboardMixin {
 
             ScoreboardIslandRenderer.updateTargetBounds(kwrg$currentMaxX - kwrg$currentMinX, kwrg$currentMaxY - kwrg$currentMinY);
             ScoreboardIslandRenderer.updateAnimation();
-            ScoreboardIslandRenderer.renderScoreboardBackground(OwoUIGraphics.of(graphics));
+            ScoreboardIslandRenderer.renderScoreboardBackground(graphics);
 
             HudElement.State state = HudElementRegistry.state(HudElementRegistry.SCOREBOARD);
             float scale = ScoreboardIslandRenderer.getScale();

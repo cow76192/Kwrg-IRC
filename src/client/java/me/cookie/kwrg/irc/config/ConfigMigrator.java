@@ -10,6 +10,7 @@ import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.manager.GemstoneESPManager.GemstoneType;
+import me.cookie.kwrg.irc.manager.RefillManager;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -57,9 +58,24 @@ public final class ConfigMigrator {
         migrateHideArmorParts(jsonObj);
         migrateWaypointList(jsonObj);
         migrateGemstoneToggles(jsonObj);
+        migrateRefill(jsonObj);
 
         // 5. 校验未知字段
         checkUnknownFields(jsonObj, originalConfig);
+    }
+
+    private static void migrateRefill(JsonObject jsonObj) {
+        removeDeprecatedField(jsonObj, "commandCooldownTicks");
+        if (!(jsonObj.get(RefillManager.PROFILE_KEY) instanceof JsonArray entries)) return;
+
+        for (JsonElement value : entries) {
+            if (!(value instanceof JsonObject entry)) continue;
+            entry.remove("autoSeconds");
+            if (!entry.has("threshold")) {
+                int target = entry.get("target") instanceof JsonPrimitive number && number.isNumber() ? number.getAsInt() : 16;
+                entry.addProperty("threshold", RefillManager.clampThreshold(8, target));
+            }
+        }
     }
 
     private static void renameField(JsonObject jsonObj, String oldKey, String newKey) {

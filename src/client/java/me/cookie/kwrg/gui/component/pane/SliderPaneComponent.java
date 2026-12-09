@@ -1,13 +1,12 @@
 package me.cookie.kwrg.gui.component.pane;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
-import io.wispforest.owo.ui.core.Sizing;
 import me.cookie.kwrg.gui.component.BaseGuiComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -59,7 +58,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
     private long lastFrameTimeMs = -1L;
 
     public SliderPaneComponent() {
-        this.sizing(Sizing.fill(100), Sizing.fixed(COMPONENT_HEIGHT));
+        this.sizing(FILL, COMPONENT_HEIGHT);
     }
 
     public SliderPaneComponent(String label) {
@@ -190,17 +189,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
     }
 
     @Override
-    protected int determineHorizontalContentSize(Sizing sizing) {
-        return 200;
-    }
-
-    @Override
-    protected int determineVerticalContentSize(Sizing sizing) {
-        return COMPONENT_HEIGHT;
-    }
-
-    @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         long now = System.currentTimeMillis();
         float dt = lastFrameTimeMs < 0L ? 0.016f : Math.min(0.1f, (now - lastFrameTimeMs) / 1000.0f);
         lastFrameTimeMs = now;
@@ -367,7 +356,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
 
     @Override
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-        double globalX = resolveGlobalMouseX(click.x());
+        double globalX = click.x();
         float trackX = this.x + PADDING_X;
         float trackW = Math.max(10.0f, this.width - PADDING_X * 2.0f);
 
@@ -388,7 +377,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
     @Override
     public boolean onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
         if (this.dragging && click.button() == 0) {
-            double globalX = resolveGlobalMouseX(click.x());
+            double globalX = click.x();
             if (!this.isDraggingMotion && Math.abs(globalX - this.mouseDownX) >= DRAG_THRESHOLD_PX) {
                 this.isDraggingMotion = true;
             }
@@ -403,7 +392,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
     @Override
     public boolean onMouseUp(MouseButtonEvent click) {
         if (this.dragging && click.button() == 0) {
-            double globalX = resolveGlobalMouseX(click.x());
+            double globalX = click.x();
             float trackX = this.x + PADDING_X;
             float trackW = Math.max(10.0f, this.width - PADDING_X * 2.0f);
             if (this.isDraggingMotion || Math.abs(globalX - this.mouseDownX) >= DRAG_THRESHOLD_PX) {
@@ -470,16 +459,4 @@ public class SliderPaneComponent extends BaseGuiComponent {
         return mx >= this.x && mx <= this.x + this.width && my >= this.y && my <= this.y + this.height;
     }
 
-    private double resolveGlobalMouseX(double eventX) {
-        Minecraft mc = Minecraft.getInstance();
-        var window = mc.getWindow();
-        if (window != null && window.getScreenWidth() > 0) {
-            double liveGlobalX = mc.mouseHandler.xpos() * (double) window.getGuiScaledWidth() / (double) window.getScreenWidth();
-            double localCandidate = this.x + eventX;
-            return Math.abs(localCandidate - liveGlobalX) <= Math.abs(eventX - liveGlobalX)
-                    ? localCandidate
-                    : eventX;
-        }
-        return eventX <= this.width ? this.x + eventX : eventX;
-    }
 }

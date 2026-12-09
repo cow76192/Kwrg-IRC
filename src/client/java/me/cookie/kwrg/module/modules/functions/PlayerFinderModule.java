@@ -38,14 +38,12 @@ public class PlayerFinderModule extends Module {
     private String currentInputText = "";
     private List<String> lobbyPlayers = List.of();
     private TertiaryPanelComponent activePanel = null;
+    private TextInputPaneComponent targetInput;
+    private final List<PanelItemComponent> targetRows = new ArrayList<>();
 
     public PlayerFinderModule() {
         super("playerFinder", Category.FUNCTIONS, PanelItemComponent.ItemType.TRIGGER, CONFIG);
-        PlayerFinderManager.setOnTargetsChangedListener(() -> {
-            if (this.activePanel != null) {
-                renderFinderUI(this.activePanel, null);
-            }
-        });
+        PlayerFinderManager.setOnTargetsChangedListener(this::refreshActiveTargets);
     }
 
     @Override
@@ -59,7 +57,7 @@ public class PlayerFinderModule extends Module {
     @Override
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
         refreshLobbyPlayers();
-        renderFinderUI(panel, null);
+        buildFinderUI(panel);
     }
 
     private void refreshLobbyPlayers() {
@@ -94,25 +92,27 @@ public class PlayerFinderModule extends Module {
         return input;
     }
 
-    private void renderFinderUI(TertiaryPanelComponent panel, String newlyAddedPlayer) {
+    /** 构建面板的固定控件和初始目标列表。 */
+    private void buildFinderUI(TertiaryPanelComponent panel) {
         this.activePanel = panel;
         panel.clearChildren();
+        this.targetRows.clear();
 
-        TextInputPaneComponent inputPane = new TextInputPaneComponent("输入寻找玩家 (回车添加，永久保存)...", player -> {
+        this.targetInput = new TextInputPaneComponent("输入寻找玩家 (回车添加，永久保存)...", player -> {
             String clean = resolvePlayerCase(player.trim());
             if (!clean.isEmpty()) {
                 PlayerFinderManager.addPlayer(clean);
                 ChatNotifier.send("§a[Finder] 已将 §f" + clean + " §a加入寻找名单！", NotificationType.SUCCESS);
-                this.currentInputText = "";
-                renderFinderUI(panel, clean);
+                this.targetInput.setText("");
+                refreshTargetRows(panel, clean);
             }
         });
 
-        inputPane.setSuggestions(getAvailableLobbyPlayers());
-        inputPane.setText(this.currentInputText);
-        inputPane.onTextChanged(text -> this.currentInputText = text);
+        this.targetInput.setSuggestions(getAvailableLobbyPlayers());
+        this.targetInput.setText(this.currentInputText);
+        this.targetInput.onTextChanged(text -> this.currentInputText = text);
 
-        panel.child(inputPane);
+        panel.child(this.targetInput);
 
         panel.child(TextInfoPaneComponent.header("队伍管理"));
 
@@ -122,7 +122,6 @@ public class PlayerFinderModule extends Module {
                 () -> {
                     boolean nextState = !PlayerFinderManager.isPartyTracking();
                     PlayerFinderManager.setPartyTracking(nextState);
-                    renderFinderUI(panel, null);
                 },
                 null,
                 PlayerFinderManager::isPartyTracking
@@ -132,9 +131,24 @@ public class PlayerFinderModule extends Module {
 
         panel.child(TextInfoPaneComponent.header("目标列表\n（Shift左键移除 | Ctrl左键星标）"));
 
+        refreshTargetRows(panel, null);
+    }
+
+    /** 队伍和目标更新时沿用当前输入框，保留焦点、光标及选区。 */
+    private void refreshActiveTargets() {
+        if (this.activePanel != null && this.activePanel.parent() != null) {
+            this.targetInput.setSuggestions(getAvailableLobbyPlayers());
+            refreshTargetRows(this.activePanel, null);
+        }
+    }
+
+    /** 更新目标列表区域，不卸载面板的固定控件。 */
+    private void refreshTargetRows(TertiaryPanelComponent panel, String newlyAddedPlayer) {
+        this.targetRows.forEach(panel::removeChild);
+        this.targetRows.clear();
         List<String> targetList = PlayerFinderManager.getPlayers();
         if (targetList.isEmpty()) {
-            panel.child(new PanelItemComponent("暂无寻找目标"));
+            this.targetRows.add(new PanelItemComponent("暂无寻找目标"));
         } else {
             for (String p : targetList) {
                 boolean starred = PlayerFinderManager.isStarred(p);
@@ -159,13 +173,11 @@ public class PlayerFinderModule extends Module {
                                 btn.dismiss(() -> {
                                     PlayerFinderManager.removePlayer(p);
                                     ChatNotifier.send("§e已将 §f" + p + " §e从名单移除。", NotificationType.SUCCESS);
-                                    renderFinderUI(panel, null);
                                 });
                             } else if (isCtrlDown) {
                                 PlayerFinderManager.toggleStarred(p);
                                 String status = PlayerFinderManager.isStarred(p) ? "§6星标" : "§7普通";
                                 ChatNotifier.send("§e已将 §f" + p + " §e设为 " + status + " §e队友。", NotificationType.SUCCESS);
-                                renderFinderUI(panel, null);
                             } else {
                                 Minecraft.getInstance().keyboardHandler.setClipboard(p);
                                 ChatNotifier.send("§e已复制 §f" + p + " §e到剪贴板", NotificationType.SUCCESS);
@@ -179,9 +191,10 @@ public class PlayerFinderModule extends Module {
                     item.withSpawnAnimation();
                 }
 
-                panel.child(item);
+                this.targetRows.add(item);
             }
         }
+        this.targetRows.forEach(panel::child);
     }
 
     public static int setFinderColor(String colorStr) {

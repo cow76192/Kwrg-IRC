@@ -1,15 +1,17 @@
 package me.cookie.kwrg.gui.component.pane;
 
-import io.wispforest.owo.ui.core.CursorStyle;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import com.mojang.blaze3d.platform.cursor.CursorType;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
+import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -48,19 +50,19 @@ public class TextInfoPaneComponent extends BasePaneComponent {
         this.clickAction = (pane, click) -> {
             if (clickAction != null) clickAction.run();
         };
-        this.cursorStyle(CursorStyle.HAND);
+        this.cursorStyle(CursorTypes.POINTING_HAND);
     }
 
     public TextInfoPaneComponent(String label, Supplier<Component> componentSupplier, BiConsumer<TextInfoPaneComponent, MouseButtonEvent> clickAction) {
         this(label, () -> componentSupplier.get().getString(), componentSupplier, true, false);
         this.clickAction = clickAction;
-        this.cursorStyle(CursorStyle.HAND);
+        this.cursorStyle(CursorTypes.POINTING_HAND);
     }
 
     public static TextInfoPaneComponent header(String centeredTitle, BiConsumer<TextInfoPaneComponent, MouseButtonEvent> clickAction) {
         TextInfoPaneComponent pane = new TextInfoPaneComponent(centeredTitle, () -> "", false, true);
         pane.clickAction = clickAction;
-        pane.cursorStyle(CursorStyle.HAND);
+        pane.cursorStyle(CursorTypes.POINTING_HAND);
         return pane;
     }
 
@@ -76,7 +78,7 @@ public class TextInfoPaneComponent extends BasePaneComponent {
         this.copyable = copyable;
         this.isHeader = isHeader;
 
-        this.cursorStyle(copyable ? CursorStyle.HAND : CursorStyle.NONE);
+        this.cursorStyle(copyable ? CursorTypes.POINTING_HAND : CursorType.DEFAULT);
     }
 
     @Override
@@ -85,7 +87,7 @@ public class TextInfoPaneComponent extends BasePaneComponent {
     }
 
     @Override
-    protected void renderPaneContent(OwoUIGraphics graphics, Font font, float halfW, float halfH,
+    protected void renderPaneContent(GuiGraphicsExtractor graphics, Font font, float halfW, float halfH,
                                      float textStartY, float textScale, float delta) {
         if (this.clickFeedback > 0.01f) {
             this.clickFeedback = Math.max(0.0f, this.clickFeedback - delta * 0.25f);
@@ -149,7 +151,7 @@ public class TextInfoPaneComponent extends BasePaneComponent {
                 graphics.pose().pushMatrix();
                 graphics.pose().translate(-halfW + 8.0f, singleLineY);
                 graphics.pose().scale(textScale, textScale);
-                graphics.drawText(styledLabel, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textMuted()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+                RenderUtil.drawText(graphics, styledLabel, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textMuted()));
                 graphics.pose().popMatrix();
 
                 if (valComp != null) {
@@ -158,7 +160,7 @@ public class TextInfoPaneComponent extends BasePaneComponent {
                     graphics.pose().pushMatrix();
                     graphics.pose().translate(halfW - valW - 8.0f, singleLineY);
                     graphics.pose().scale(textScale, textScale);
-                    graphics.drawText(styledVal, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textStrong()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+                    RenderUtil.drawText(graphics, styledVal, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textStrong()));
                     graphics.pose().popMatrix();
                 } else if (!valStr.isEmpty()) {
                     Component styledVal = FontManagerHelper.apply(valStr);
@@ -169,7 +171,7 @@ public class TextInfoPaneComponent extends BasePaneComponent {
                     graphics.pose().pushMatrix();
                     graphics.pose().translate(halfW - valW - 8.0f, singleLineY);
                     graphics.pose().scale(textScale, textScale);
-                    graphics.drawText(styledVal, 0, 0, 1.0f, valTextColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+                    RenderUtil.drawText(graphics, styledVal, 0, 0, 1.0f, valTextColor);
                     graphics.pose().popMatrix();
                 }
             } else {

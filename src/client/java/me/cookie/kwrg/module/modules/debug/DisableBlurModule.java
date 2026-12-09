@@ -1,6 +1,5 @@
 package me.cookie.kwrg.module.modules.debug;
 
-import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
@@ -43,8 +42,6 @@ public class DisableBlurModule extends Module {
         } else {
             ChatNotifier.send("§aBlur 已: §a启用", NotificationType.INFO);
         }
-
-        refreshScreenSurface();
     }
 
     @Override
@@ -99,7 +96,7 @@ public class DisableBlurModule extends Module {
         TextInputPaneComponent qualityInput = new TextInputPaneComponent("质量 Quality (当前: " + config.blurQuality + ")", input -> {
             try {
                 float q = Float.parseFloat(input.trim());
-                if (q < 0.5f || q > 32.0f) {
+                if (!Float.isFinite(q) || q < 0.5f || q > 32.0f) {
                     ChatNotifier.send("§c模糊质量建议在 0.5 ~ 32.0 之间", NotificationType.WARN);
                     return;
                 }
@@ -107,7 +104,6 @@ public class DisableBlurModule extends Module {
                 CONFIG.get().disableBlur = false;
                 IrcConfig.save();
                 ChatNotifier.send("§a模糊质量已更新为: §f" + q, NotificationType.SUCCESS);
-                refreshScreenSurface();
                 renderTertiaryUI(panel);
             } catch (Exception e) {
                 ChatNotifier.send("§c请输入合法的数字格式", NotificationType.WARN);
@@ -119,7 +115,7 @@ public class DisableBlurModule extends Module {
         TextInputPaneComponent sizeInput = new TextInputPaneComponent("半径 Size (当前: " + config.blurSize + ")", input -> {
             try {
                 float s = Float.parseFloat(input.trim());
-                if (s < 1.0f || s > 64.0f) {
+                if (!Float.isFinite(s) || s < 1.0f || s > 64.0f) {
                     ChatNotifier.send("§c半径数值建议在 1.0 ~ 64.0 之间", NotificationType.WARN);
                     return;
                 }
@@ -127,7 +123,6 @@ public class DisableBlurModule extends Module {
                 CONFIG.get().disableBlur = false;
                 IrcConfig.save();
                 ChatNotifier.send("§a模糊半径已更新为: §f" + s, NotificationType.SUCCESS);
-                refreshScreenSurface();
                 renderTertiaryUI(panel);
             } catch (Exception e) {
                 ChatNotifier.send("§c请输入合法的数字格式", NotificationType.WARN);
@@ -145,15 +140,7 @@ public class DisableBlurModule extends Module {
         IrcConfig.save();
 
         ChatNotifier.send("§a已应用 " + name + " 预设: §f" + quality + ", " + size, NotificationType.SUCCESS);
-        refreshScreenSurface();
         panel.clearChildren();
         ((DisableBlurModule) me.cookie.kwrg.module.ModuleManager.getModule("disableBlur")).renderTertiaryUI(panel);
-    }
-
-    private static void refreshScreenSurface() {
-        IrcScreen current = IrcScreen.getCurrentScreen();
-        if (current != null) {
-            current.updateSurface();
-        }
     }
 }

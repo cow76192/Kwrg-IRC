@@ -2,22 +2,22 @@ package me.cookie.kwrg.irc.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import me.cookie.kwrg.irc.manager.RefillManager;
+import me.cookie.kwrg.util.SafePaths;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,11 +33,6 @@ public class IrcConfig {
     private static final Map<ModuleConfig<?>, Runnable> MODULE_CONFIGS = new LinkedHashMap<>();
     private static final Map<Class<?>, ModuleConfig<?>> MODULE_CONFIGS_BY_TYPE = new ConcurrentHashMap<>();
     private static final Set<String> KNOWN_KEYS = new HashSet<>();
-    private static final Set<String> RESERVED_PROFILE_NAMES = Set.of(
-            "CON", "PRN", "AUX", "NUL",
-            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    );
 
     private static boolean suppressSelectorWrite;
 
@@ -147,6 +142,24 @@ public class IrcConfig {
         return getKwrgDir().resolve(profileName + ".json");
     }
 
+    public static boolean hasCurrentProfileFile() {
+        return !Files.notExists(getProfilePath(currentProfileName));
+    }
+
+    public static synchronized JsonObject readProfileBundle(String profileName) throws IOException {
+        if (!isValidProfileName(profileName)) throw new IOException("非法配置文件名: " + profileName);
+        Path path = getProfilePath(profileName);
+        if (Files.notExists(path)) return null;
+        JsonObject profile = GSON.fromJson(Files.readString(path), JsonObject.class);
+        return profile == null ? null : attachRefill(profileName, profile);
+    }
+
+    private static JsonObject attachRefill(String profileName, JsonObject profile) throws IOException {
+        var entries = RefillManager.readProfileEntries(profileName);
+        if (entries != null) profile.add(RefillManager.PROFILE_KEY, entries);
+        return profile;
+    }
+
     private static String sanitizeProfileName(String name) {
         if (name == null) {
             return null;
@@ -158,7 +171,7 @@ public class IrcConfig {
         return isValidProfileName(clean) ? clean : null;
     }
 
-    private static boolean isValidProfileName(String clean) {
+    public static boolean isValidProfileName(String clean) {
         if (clean == null || clean.isEmpty() || clean.length() > 64) {
             return false;
         }
@@ -168,8 +181,7 @@ public class IrcConfig {
         if (clean.endsWith(".")) {
             return false;
         }
-        if (RESERVED_PROFILE_NAMES.contains(clean.toUpperCase(Locale.ROOT))
-                || me.cookie.kwrg.util.SafePaths.isReservedDeviceName(clean)) {
+        if (SafePaths.isReservedDeviceName(clean)) {
             return false;
         }
         for (int i = 0; i < clean.length(); i++) {
@@ -229,12 +241,13 @@ public class IrcConfig {
 
             if (Files.exists(profilePath)) {
                 JsonObject rawConfig = GSON.fromJson(Files.readString(profilePath), JsonObject.class);
-                IrcConfig loaded = parse(rawConfig);
+                JsonObject bundled = attachRefill(cleanName, rawConfig.deepCopy());
+                IrcConfig loaded = parse(bundled);
                 activate(loaded, cleanName);
                 if (!suppressSelectorWrite) saveSelectorMeta(cleanName);
-                if (rawConfig != null && !loaded.source.equals(rawConfig)) {
+                if (rawConfig.has(RefillManager.PROFILE_KEY) || !loaded.source.equals(bundled)) {
                     try {
-                        writeProfile(cleanName, GSON.toJson(loaded.source));
+                        writeProfile(cleanName, loaded.source);
                     } catch (IOException | SecurityException e) {
                         LOGGER.error("[Kwrg] 写入迁移后的配置失败: {}.json", cleanName, e);
                     }
@@ -244,7 +257,7 @@ public class IrcConfig {
             }
             if (createIfMissing) {
                 IrcConfig profile = new IrcConfig(null);
-                writeProfile(cleanName, profile.toJson());
+                writeProfile(cleanName, profile.toJsonObject());
                 activate(profile, cleanName);
                 if (!suppressSelectorWrite) saveSelectorMeta(cleanName);
                 return true;
@@ -279,7 +292,7 @@ public class IrcConfig {
         if (!currentProfileName.equalsIgnoreCase(cleanName) && !flushPendingSave()) {
             throw new IOException("当前配置保存失败: " + currentProfileName + ".json");
         }
-        writeProfile(cleanName, GSON.toJson(json));
+        writeProfile(cleanName, json);
         activate(imported, cleanName);
         saveSelectorMeta(cleanName);
     }
@@ -295,6 +308,7 @@ public class IrcConfig {
             cancelPendingSave();
             dirty = false;
         }
+        RefillManager.deleteProfileEntries(cleanName);
         return true;
     }
 
@@ -324,7 +338,7 @@ public class IrcConfig {
             return false;
         }
         try {
-            writeProfile(cleanName, instance.toJson());
+            writeProfile(cleanName, instance.toJsonObject());
             dirty = false;
             saveSelectorMeta(cleanName);
             LOGGER.info("[Kwrg] 配置已成功保存至: {}.json", cleanName);
@@ -336,21 +350,14 @@ public class IrcConfig {
         }
     }
 
-    private static void writeProfile(String name, String json) throws IOException {
-        Path dir = getKwrgDir();
-        Files.createDirectories(dir);
-        Path target = getProfilePath(name);
-        Path temp = Files.createTempFile(dir, "." + name, ".tmp");
-        try {
-            Files.writeString(temp, json);
-            try {
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
+    private static void writeProfile(String name, JsonObject bundled) throws IOException {
+        JsonObject profile = bundled.deepCopy();
+        JsonElement refillEntries = profile.remove(RefillManager.PROFILE_KEY);
+        if (refillEntries != null) {
+            // Persist the refill data before removing legacy entries from the profile.
+            RefillManager.writeProfileEntries(name, refillEntries);
         }
+        SafePaths.writeStringAtomically(getProfilePath(name), GSON.toJson(profile));
     }
 
     private static boolean flushPendingSave() {

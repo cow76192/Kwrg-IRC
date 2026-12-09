@@ -1,0 +1,13 @@
+{
+    "required": true,
+    "package": "me.cookie.cookieGlib.internal.mixin",
+    "compatibilityLevel": "JAVA_25",
+    "client": [
+        "GuiExtractorAccessor",
+        "GuiDrawAccessor",
+        "BackdropGuiRendererMixin"
+    ],
+    "injectors": {
+        "defaultRequire": 1
+    }
+}

@@ -1,6 +1,5 @@
 package me.cookie.kwrg.render;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -123,9 +122,9 @@ public final class PlayerDollHudRenderer {
         Player player = mc.player;
         if (player == null) {
             if (editorPreview) {
-                OwoUIGraphics owo = OwoUIGraphics.of(graphics);
+
                 RenderUtil.drawFluidSubpixelText(
-                        owo,
+                        graphics,
                         Component.literal("玩家模型"),
                         posX + 6.0f,
                         posY + boxH * 0.5f - 4.0f,

@@ -1,7 +1,6 @@
 package me.cookie.kwrg.render;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -168,7 +167,7 @@ public class ScoreboardIslandRenderer {
         smoothY = resolveScoreboardY(smoothH);
     }
 
-    public static void renderScoreboardBackground(OwoUIGraphics graphics) {
+    public static void renderScoreboardBackground(GuiGraphicsExtractor graphics) {
         if (!isEnabled()) return;
 
         HudElement.State state = HudElementRegistry.state(HudElementRegistry.SCOREBOARD);
@@ -188,8 +187,8 @@ public class ScoreboardIslandRenderer {
         int bgAlpha = (int) (0xE6 * opacity);
         int borderAlpha = (int) (0x80 * opacity);
 
-        Color bgColor = Color.ofArgb(ARGB.color(bgAlpha, 17, 22, 31));
-        Color borderColor = Color.ofArgb(ARGB.color(borderAlpha, 79, 195, 247));
+        GuiColor bgColor = GuiColor.ofArgb(ARGB.color(bgAlpha, 17, 22, 31));
+        GuiColor borderColor = GuiColor.ofArgb(ARGB.color(borderAlpha, 79, 195, 247));
 
         RenderUtil.drawSubpixelRoundedPanel(graphics, smoothX, smoothY, scaledW, scaledH, radius, 1.0f, bgColor, borderColor);
     }
@@ -242,7 +241,7 @@ public class ScoreboardIslandRenderer {
         updateTargetBounds(maxW, totalH);
         updateAnimation();
 
-        OwoUIGraphics graphics = OwoUIGraphics.of(extractor);
+        GuiGraphicsExtractor graphics = extractor;
         renderScoreboardBackground(graphics);
 
         float scale = getScale();

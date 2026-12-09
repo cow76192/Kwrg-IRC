@@ -1,13 +1,14 @@
 package me.cookie.kwrg.gui.component.pane;
 
-import io.wispforest.owo.ui.core.CursorStyle;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
+import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.IMEPreeditOverlay;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
@@ -80,7 +81,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.styledRightHint = FontManagerHelper.apply(this.rightHint);
 
         this.onEnterSubmit = onEnterSubmit;
-        this.cursorStyle(CursorStyle.TEXT);
+        this.cursorStyle(CursorTypes.IBEAM);
     }
 
     public TextInputPaneComponent asButton(String text, Runnable onReadOnlyClick) {
@@ -89,7 +90,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.cursorPos = this.text.length();
         this.selectionAnchor = this.cursorPos;
         this.onReadOnlyClick = onReadOnlyClick;
-        this.cursorStyle(CursorStyle.HAND);
+        this.cursorStyle(CursorTypes.POINTING_HAND);
         clearHistory();
         clearTabCycle();
         markDirty();
@@ -107,9 +108,11 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         return this;
     }
 
+    /** 更新自动补全候选，候选内容相同时保留当前的 Tab 循环。 */
     public TextInputPaneComponent setSuggestions(List<String> suggestions) {
+        List<String> next;
         if (suggestions == null || suggestions.isEmpty()) {
-            this.suggestions = List.of();
+            next = List.of();
         } else {
             List<String> cleaned = new ArrayList<>(suggestions.size());
             for (String s : suggestions) {
@@ -117,9 +120,12 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                     cleaned.add(s);
                 }
             }
-            this.suggestions = List.copyOf(cleaned);
+            next = List.copyOf(cleaned);
         }
-        clearTabCycle();
+        if (!this.suggestions.equals(next)) {
+            this.suggestions = next;
+            clearTabCycle();
+        }
         return this;
     }
 
@@ -175,14 +181,14 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.selectionAnchor = this.cursorPos;
     }
 
-    private void deleteSelection() {
-        if (!hasSelection()) return;
+    /** 用一次编辑替换选区，避免更新回调看到中间的删除状态。 */
+    private void replaceSelection(String replacement) {
+        clampCursor();
         int start = getSelectionStart();
         int end = getSelectionEnd();
-        this.text = this.text.substring(0, start) + this.text.substring(end);
-        this.cursorPos = start;
+        this.text = this.text.substring(0, start) + replacement + this.text.substring(end);
+        this.cursorPos = start + replacement.length();
         this.selectionAnchor = this.cursorPos;
-        clampCursor();
         notifyTextChanged();
         resetCursorBlink();
     }
@@ -574,7 +580,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
     }
 
     @Override
-    protected void renderPaneContent(OwoUIGraphics graphics, Font font, float halfW, float halfH,
+    protected void renderPaneContent(GuiGraphicsExtractor graphics, Font font, float halfW, float halfH,
                                      float textStartY, float textScale, float delta) {
         int stableWidth = Math.max(154, this.width() - 16);
         updateLayoutCache(font, stableWidth);
@@ -595,7 +601,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             graphics.pose().pushMatrix();
             graphics.pose().translate(-halfW + 8.0f, textStartY);
             graphics.pose().scale(textScale, textScale);
-            graphics.drawText(this.styledPlaceholder, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textFaint()), OwoUIGraphics.TextAnchor.TOP_LEFT);
+            RenderUtil.drawText(graphics, this.styledPlaceholder, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textFaint()));
             graphics.pose().popMatrix();
         } else {
             int maxLineWidth = (int) (Math.max(154.0f, this.width() - 16.0f) / textScale);
@@ -625,7 +631,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                     }
                 }
 
-                graphics.drawText(line.styledText, 0, 0, 1.0f, textColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+                RenderUtil.drawText(graphics, line.styledText, 0, 0, 1.0f, textColor);
 
                 if (i == this.cachedLines.size() - 1 && !ghostText.isEmpty()) {
                     int lineWidth = line.text.isEmpty() ? 0 : font.width(line.styledText);
@@ -634,7 +640,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                     if (!fittedGhost.isEmpty()) {
                         Component styledGhost = FontManagerHelper.apply(fittedGhost);
                         int ghostColor = AnimationUtil.argb(GuiThemeService.textFaint(), 180);
-                        graphics.drawText(styledGhost, lineWidth, 0, 1.0f, ghostColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+                        RenderUtil.drawText(graphics, styledGhost, lineWidth, 0, 1.0f, ghostColor);
                     }
                 }
 
@@ -684,7 +690,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         drawRightHint(graphics, font, halfW, textStartY, textScale, this.width(), !ghostText.isEmpty(), delta);
     }
 
-    private void drawRightHint(OwoUIGraphics graphics, Font font, float halfW, float textStartY,
+    private void drawRightHint(GuiGraphicsExtractor graphics, Font font, float halfW, float textStartY,
                                float textScale, int width, boolean hasGhostText, float delta) {
         if (this.rightHint.isEmpty()) return;
 
@@ -706,7 +712,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             graphics.pose().pushMatrix();
             graphics.pose().translate(halfW - 8.0f, textStartY);
             graphics.pose().scale(textScale, textScale);
-            graphics.drawText(this.styledRightHint, 0, 0, 1.0f, color, OwoUIGraphics.TextAnchor.TOP_RIGHT);
+            RenderUtil.drawRightAlignedText(graphics, this.styledRightHint, 0, 0, 1.0f, color);
             graphics.pose().popMatrix();
         }
     }
@@ -729,8 +735,8 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             resetCursorBlink();
             updateImeFocus(true);
 
-            double localX = click.x() >= this.x() ? (click.x() - this.x()) : click.x();
-            double localY = click.y() >= this.y() ? (click.y() - this.y()) : click.y();
+            double localX = click.x() - this.x();
+            double localY = click.y() - this.y();
 
             var font = Minecraft.getInstance().font;
             int clickedIdx = getCharIndexAt(font, localX, localY);
@@ -751,8 +757,8 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
     public boolean onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
         if (this.isDraggingSelection && !this.readOnly && this.focused) {
             var font = Minecraft.getInstance().font;
-            double localX = click.x() >= this.x() ? (click.x() - this.x()) : click.x();
-            double localY = click.y() >= this.y() ? (click.y() - this.y()) : click.y();
+            double localX = click.x() - this.x();
+            double localY = click.y() - this.y();
 
             this.cursorPos = getCharIndexAt(font, localX, localY);
             clampCursor();
@@ -780,18 +786,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         if (codepoint >= 32 && codepoint != 127) {
             pushUndoState();
             clearTabCycle();
-            if (hasSelection()) {
-                deleteSelection();
-            }
-            clampCursor();
-
-            String inserted = new String(Character.toChars(codepoint));
-            this.text = this.text.substring(0, this.cursorPos) + inserted + this.text.substring(this.cursorPos);
-            this.cursorPos += inserted.length();
-            this.selectionAnchor = this.cursorPos;
-
-            notifyTextChanged();
-            resetCursorBlink();
+            replaceSelection(new String(Character.toChars(codepoint)));
             return true;
         }
         return super.onCharTyped(input);
@@ -962,7 +957,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
-                deleteSelection();
+                replaceSelection("");
                 return true;
             }
             clampCursor();
@@ -982,7 +977,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
-                deleteSelection();
+                replaceSelection("");
                 return true;
             }
             clampCursor();
@@ -1003,15 +998,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                 if (!cleanClip.isEmpty() || hasSelection()) {
                     pushUndoState();
                     clearTabCycle();
-                    if (hasSelection()) {
-                        deleteSelection();
-                    }
-                    clampCursor();
-                    this.text = this.text.substring(0, this.cursorPos) + cleanClip + this.text.substring(this.cursorPos);
-                    this.cursorPos += cleanClip.length();
-                    this.selectionAnchor = this.cursorPos;
-                    notifyTextChanged();
-                    resetCursorBlink();
+                    replaceSelection(cleanClip);
                 }
             }
             return true;
@@ -1031,7 +1018,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
                 pushUndoState();
                 clearTabCycle();
                 Minecraft.getInstance().keyboardHandler.setClipboard(getSelectedText());
-                deleteSelection();
+                replaceSelection("");
             }
             return true;
         }
