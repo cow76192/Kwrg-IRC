@@ -318,8 +318,9 @@ public final class RefillScreen extends OverlayScreen {
         }
         if (!revealed() || deletingRow != null) return;
 
+        boolean rightClick = click.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
         if (recording != null) {
-            if (click.button() == 1) recording = null;
+            if (rightClick) recording = null;
             else recordHotkey(KeyInputs.nameOf(KeyInputs.from(click)));
             return;
         }
@@ -334,29 +335,33 @@ public final class RefillScreen extends OverlayScreen {
         if (closeButton.contains(x, y)) {
             closeButton.press();
             closeOverlay();
-        } else if (addButton.contains(x, y)) {
+            return;
+        }
+        if (addButton.contains(x, y)) {
             addButton.press();
             var entry = new RefillModule.Entry();
             RefillManager.entries().add(entry);
             entrySnapshot.add(entry);
             rows.add(new Row(entry));
             save();
-        } else if (insideContent(x, y)) {
+            return;
+        }
+        if (insideContent(x, y)) {
             for (Row row : rows) {
                 if (!row.appearance.removing() && y >= row.y && y < row.y + ROW_HEIGHT
-                        && row.appearance.progress(frameTime) >= 0.95f) {
-                    clickRow(row, x, y);
+                        && row.appearance.progress(frameTime) >= 0.95f && clickRow(row, x, y)) {
                     return;
                 }
             }
         }
+        if (rightClick) onEscape();
     }
 
     private boolean insideContent(double x, double y) {
         return x >= contentX && x < contentX + contentW && y >= contentY && y < contentY + contentH;
     }
 
-    private void clickRow(Row row, double x, double y) {
+    private boolean clickRow(Row row, double x, double y) {
         var entry = row.entry;
         if (row.item.contains(x, y)) {
             row.item.press();
@@ -393,7 +398,10 @@ public final class RefillScreen extends OverlayScreen {
         } else if (!entry.auto && row.hotkey.contains(x, y)) {
             row.hotkey.press();
             recording = row;
+        } else {
+            return false;
         }
+        return true;
     }
 
     private void recordHotkey(String key) {
