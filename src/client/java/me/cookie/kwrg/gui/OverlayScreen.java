@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
 import me.cookie.kwrg.gui.component.route.SearchSelectionPane;
@@ -12,7 +13,6 @@ import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
-import org.lwjgl.glfw.GLFW;
 
 public abstract class OverlayScreen {
 
@@ -164,7 +164,7 @@ public abstract class OverlayScreen {
     public final void keyPressed(KeyEvent input) {
         if (closingAt >= 0 || handleModalKey(input)) return;
         if (selectionPane != null) selectionPane.keyPressed(input);
-        else if (input.key() == GLFW.GLFW_KEY_ESCAPE) onEscape();
+        else if (input.key() == InputConstants.KEY_ESCAPE) onEscape();
         else handleContentKey(input);
     }
 
@@ -175,11 +175,11 @@ public abstract class OverlayScreen {
     protected void handleContentKey(KeyEvent input) {}
 
     protected static boolean isConfirmKey(KeyEvent input) {
-        return input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER;
+        return input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER;
     }
 
     protected static void handleEditorKey(KeyEvent input, EditBox editor, Runnable commit, Runnable cancel) {
-        if (input.key() == GLFW.GLFW_KEY_ESCAPE) cancel.run();
+        if (input.key() == InputConstants.KEY_ESCAPE) cancel.run();
         else if (isConfirmKey(input)) commit.run();
         else editor.keyPressed(input);
     }

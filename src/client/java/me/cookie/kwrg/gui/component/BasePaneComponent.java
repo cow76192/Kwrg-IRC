@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -96,7 +97,7 @@ public abstract class BasePaneComponent extends UiComponent {
 
     @Override
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-        if (click.button() == 1 && this.onRightClick != null) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT && this.onRightClick != null) {
             this.onRightClick.run();
             return true;
         }

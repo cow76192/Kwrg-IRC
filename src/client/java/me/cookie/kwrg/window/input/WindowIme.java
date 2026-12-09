@@ -1,5 +1,6 @@
 package me.cookie.kwrg.window.input;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.sun.jna.*;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.win32.StdCallLibrary;
@@ -8,10 +9,13 @@ import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.Tlhelp32;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinDef;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.PreeditEvent;
 import me.cookie.kwrg.util.WindowThreadUtil;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.glfw.GLFWNativeWin32;
+import org.lwjgl.sdl.SDLKeyboard;
+import org.lwjgl.sdl.SDLScancode;
+import org.lwjgl.sdl.SDL_Rect;
+import org.lwjgl.system.MemoryStack;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -107,8 +111,8 @@ public final class WindowIme {
     private static final Procedure PROCEDURE = WindowIme::message;
     private static volatile Pointer game;
     private static Pointer candidate;
-    private static long glfwWindow, nextSearch;
-    private static int previousMode, caretX, caretY, anchorX = -1, anchorY = -1, anchorHeight = -1;
+    private static long sdlWindow, nextSearch;
+    private static int caretX, caretY, anchorX = -1, anchorY = -1, anchorHeight = -1;
     private static String preedit = "";
     private static PreeditEvent composition;
 
@@ -120,18 +124,16 @@ public final class WindowIme {
     }
 
     private static void startOnWindowThread(long window) {
-        glfwWindow = window;
-        game = new Pointer(GLFWNativeWin32.glfwGetWin32Window(window));
-        previousMode = GLFW.glfwGetInputMode(window, GLFW.GLFW_IME);
+        sdlWindow = window;
+        game = WindowInputFocus.gameHandle(window);
         if (!Subclass.API.SetWindowSubclass(game, PROCEDURE, SUBCLASS_ID, null))
             throw new IllegalStateException("System IME callback unavailable");
 
-        GLFW.glfwSetInputMode(window, GLFW.GLFW_IME, GLFW.GLFW_TRUE);
         Windows.API.DefWindowProcW(game, 0x281, new Pointer(1), new Pointer(0xC000000FL));
     }
 
     private static Pointer message(Pointer window, int message, Pointer w, Pointer l, Pointer id, Pointer data) {
-        // GLFW consumes candidate notifications for app-managed UI. Let Windows draw its original UI as well.
+        // Keep the Windows candidate popup available for the projected app.
         if (message == 0x281) return Windows.API.DefWindowProcW(window, message, w, l);
 
         Pointer result = Subclass.API.DefSubclassProc(window, message, w, l);
@@ -162,7 +164,7 @@ public final class WindowIme {
     }
 
     public static boolean consumes(int key, int action, int modifiers) {
-        if (action == GLFW.GLFW_RELEASE) return CONSUMED.remove(key);
+        if (action == InputConstants.RELEASE) return CONSUMED.remove(key);
 
         if (CONSUMED.contains(key) || consumes(key, modifiers, textInput(), !preedit.isEmpty())) {
             CONSUMED.add(key);
@@ -172,11 +174,15 @@ public final class WindowIme {
     }
 
     public static boolean consumes(int key, int modifiers, boolean nativeInput, boolean composing) {
-        if ((modifiers & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER)) != 0) return false;
-        return composing && (key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER
-                || key >= GLFW.GLFW_KEY_BACKSPACE && key <= GLFW.GLFW_KEY_END)
-                || nativeInput && (key >= GLFW.GLFW_KEY_SPACE && key <= GLFW.GLFW_KEY_GRAVE_ACCENT
-                || key >= GLFW.GLFW_KEY_KP_0 && key <= GLFW.GLFW_KEY_KP_EQUAL || key == GLFW.GLFW_KEY_UNKNOWN);
+        if ((modifiers & (InputConstants.MOD_CONTROL | InputConstants.MOD_ALT | InputConstants.MOD_SUPER)) != 0) return false;
+        boolean editing = key == InputConstants.KEY_ESCAPE || key == InputConstants.KEY_RETURN
+                || key == InputConstants.KEY_NUMPADENTER || key == InputConstants.KEY_BACKSPACE
+                || key >= InputConstants.KEY_INSERT && key <= InputConstants.KEY_UP;
+        boolean printable = key >= InputConstants.KEY_A && key <= InputConstants.KEY_0
+                || key >= InputConstants.KEY_SPACE && key <= InputConstants.KEY_SLASH
+                || key >= SDLScancode.SDL_SCANCODE_KP_DIVIDE && key <= SDLScancode.SDL_SCANCODE_KP_PERIOD
+                || key == InputConstants.KEY_NUMPADEQUALS || key == SDLScancode.SDL_SCANCODE_UNKNOWN;
+        return composing && editing || nativeInput && printable;
     }
 
     public static boolean candidateClass(String name) {
@@ -265,7 +271,13 @@ public final class WindowIme {
         int height = Math.clamp(lineHeight, 1, Math.max(1, client.bottom));
         int x = (int) Math.clamp(screenU * client.right, 0, client.right - 2), y = (int) Math.clamp(screenV * client.bottom, 0, Math.max(0, client.bottom - height));
         if (x != anchorX || y != anchorY || height != anchorHeight) {
-            GLFW.glfwSetPreeditCursorRectangle(glfwWindow, x, y, 2, height);
+            float density = Minecraft.getInstance().getWindow().getPixelDensity();
+            try (var stack = MemoryStack.stackPush()) {
+                var area = SDL_Rect.calloc(1, stack);
+                area.x(Math.round(x / density)).y(Math.round(y / density))
+                        .w(Math.max(1, Math.round(2 / density))).h(Math.max(1, Math.round(height / density)));
+                SDLKeyboard.SDL_SetTextInputArea(sdlWindow, area, 0);
+            }
             anchorX = x;
             anchorY = y;
             anchorHeight = height;
@@ -350,8 +362,7 @@ public final class WindowIme {
         clearCandidate();
         if (game != null) {
             try {
-                GLFW.glfwResetPreeditText(glfwWindow);
-                GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_IME, previousMode);
+                SDLKeyboard.SDL_ClearComposition(sdlWindow);
             } finally {
                 Subclass.API.RemoveWindowSubclass(game, PROCEDURE, SUBCLASS_ID);
                 Windows.API.SendMessageW(game, 0x281, game.equals(Windows.API.GetForegroundWindow()) ? new Pointer(1) : null, new Pointer(0xC000000FL));

@@ -1,10 +1,11 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
-#moj_import <kwrg:starfield.glsl>
+#include <kwrg:loading_scene.glsl>
+#include <kwrg:starfield.glsl>
 
-in vec2 screenUv;
-out vec4 fragColor;
+layout(location = 0) in vec2 screenUv;
+layout(location = 0) out vec4 fragColor;
 
 #ifdef PANORAMA_WARP
 uniform sampler2D PanoramaSampler;

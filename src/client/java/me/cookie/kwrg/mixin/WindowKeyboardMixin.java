@@ -20,7 +20,7 @@ public abstract class WindowKeyboardMixin {
     private void kwrg$windowCharacter(long window, CharacterEvent event, CallbackInfo ci) {
         if (WorldWindow.character(event.codepoint())) ci.cancel();
     }
-    @Inject(method = "preeditCallback", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "textEditing", at = @At("HEAD"), cancellable = true)
     private void kwrg$windowPreedit(long window, PreeditEvent event, CallbackInfo ci) {
         if (WorldWindow.preedit(event)) ci.cancel();
     }

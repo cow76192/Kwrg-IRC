@@ -1,6 +1,6 @@
-#moj_import <kwrg:voxel_geometry.glsl>
-#moj_import <kwrg:grass_palette.glsl>
-#moj_import <kwrg:portal_stage.glsl>
+#include <kwrg:voxel_geometry.glsl>
+#include <kwrg:grass_palette.glsl>
+#include <kwrg:portal_stage.glsl>
 
 layout(std140) uniform LoadingFrame {
     float Time;

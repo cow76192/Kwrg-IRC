@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.functions;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
@@ -15,7 +16,6 @@ import me.cookie.kwrg.util.ColorUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -182,8 +182,8 @@ public class ChatSuffixModule extends Module {
         }, rightHint) {
             @Override
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-                boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
-                if (click.button() == 0 && shift) {
+                boolean shift = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
+                if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && shift) {
                     setText("");
                     saver.accept("");
                     ChatNotifier.send("§e 已清空 " + label + " §7", NotificationType.INFO);

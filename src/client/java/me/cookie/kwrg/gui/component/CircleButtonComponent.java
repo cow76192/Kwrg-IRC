@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -115,7 +116,7 @@ public class CircleButtonComponent extends BaseGuiComponent {
 
     @Override
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-        if (this.visualAlpha > 0.8f && click.button() == 0) {
+        if (this.visualAlpha > 0.8f && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.clickFeedback = 1.0f;
             if (this.clickAction != null) {
                 this.clickAction.accept(this);

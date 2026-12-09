@@ -1,38 +1,41 @@
 package me.cookie.kwrg.render.utils;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.Std140Builder;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.DepthStencilState;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.CompareOp;
-import com.mojang.blaze3d.preprocessor.GlslPreprocessor;
-import com.mojang.blaze3d.shaders.ShaderSource;
-import com.mojang.blaze3d.shaders.ShaderType;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.blaze3d.pipeline.PipelineCache;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import me.cookie.kwrg.CookieMain;
 import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.resources.Identifier;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class LoadingOverlayRenderer {
     private static final int GRID_SIZE = 16;
@@ -65,7 +68,7 @@ public final class LoadingOverlayRenderer {
     private static final RenderPipeline TITLE_WARP = pipeline("title_warp", "loading_background")
             .withCull(false)
             .withShaderDefine("PANORAMA_WARP")
-            .withBindGroupLayout(BindGroupLayout.builder().withSampler("PanoramaSampler").build())
+            .withBindGroupLayout(BindGroupLayout.builder().withUniform("PanoramaSampler", UniformType.COMBINED_IMAGE_SAMPLER).build())
             .build();
     private static final DepthStencilState SOLID_DEPTH = new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true);
     private static final RenderPipeline VOXELS = pipeline("loading_voxels", "loading_voxels")
@@ -86,21 +89,33 @@ public final class LoadingOverlayRenderer {
             .build();
     private static final List<RenderPipeline> PIPELINES = List.of(BACKGROUND, VOXELS, SHELL, HOLOGRAM);
 
-    private static final GlslPreprocessor PREPROCESSOR = new GlslPreprocessor() {
+    private static final ShaderSource SHADERS = new ShaderSource() {
+        private final Map<Identifier, Optional<String>> sources = new ConcurrentHashMap<>();
+        private final Map<Identifier, CachedIncludeSource> includes = new ConcurrentHashMap<>();
+
         @Override
-        public String applyImport(boolean relative, String path) {
-            Identifier id = Identifier.tryParse(path);
-            if (relative || id == null || !CookieMain.MOD_ID.equals(id.getNamespace())) {
-                return null;
-            }
-            return readShader(id.withPath(name -> "shaders/include/" + name));
+        public String getShader(Identifier id, ShaderType type) {
+            return sources.computeIfAbsent(type.idConverter().idToFile(id),
+                    file -> Optional.ofNullable(readShader(file))).orElse(null);
+        }
+
+        @Override
+        public CachedIncludeSource getInclude(Identifier id) {
+            return includes.computeIfAbsent(id, key -> {
+                String source = readShader(key.withPath(name -> "shaders/include/" + name));
+                return source == null ? null : CachedIncludeSource.create(key, source);
+            });
+        }
+
+        @Override
+        public void close() {
+            includes.values().forEach(CachedIncludeSource::close);
+            includes.clear();
+            sources.clear();
         }
     };
-
-    private static final Map<Identifier, Optional<String>> SOURCES = new HashMap<>();
-    // The bundled sources are immutable, including across Blaze3D's resource-reload pipeline cache clear.
-    public static final ShaderSource SHADERS = (id, type) -> SOURCES.computeIfAbsent(type.idConverter().idToFile(id), file ->
-            Optional.ofNullable(readShader(file)).map(source -> String.join("", PREPROCESSOR.process(source)))).orElse(null);
+    private static PipelineCache pipelineCache;
+    private static final Set<RenderPipeline> FAILED_PIPELINES = new HashSet<>();
 
     private static String readShader(Identifier file) {
         String path = "/assets/" + file.getNamespace() + "/" + file.getPath();
@@ -148,10 +163,7 @@ public final class LoadingOverlayRenderer {
             return false;
         }
 
-        boolean ready = device.precompilePipeline(BACKGROUND, SHADERS).isValid()
-                && device.precompilePipeline(VOXELS, SHADERS).isValid()
-                && device.precompilePipeline(SHELL, SHADERS).isValid()
-                && device.precompilePipeline(HOLOGRAM, SHADERS).isValid();
+        boolean ready = PIPELINES.stream().allMatch(pipeline -> compiledPipeline(pipeline) != null);
 
         if (!ready && !shaderFailureLogged) {
             CookieMain.LOGGER.warn("Loading overlay shaders are unavailable. Using the vanilla overlay.");
@@ -161,40 +173,30 @@ public final class LoadingOverlayRenderer {
         return ready;
     }
 
-    static boolean isLoadingPipeline(RenderPipeline pipeline) {
-        return PIPELINES.contains(pipeline);
+    public static CompiledRenderPipeline compiledPipeline(RenderPipeline pipeline) {
+        if (FAILED_PIPELINES.contains(pipeline)) return null;
+        if (pipelineCache == null) {
+            pipelineCache = new PipelineCache(RenderSystem.getDevice(), SHADERS);
+        }
+        CompiledRenderPipeline compiled = pipelineCache.get(pipeline);
+        if (compiled == null) FAILED_PIPELINES.add(pipeline);
+        return compiled;
     }
 
     public static boolean prepareBrowser() {
-        return prepare() && RenderSystem.getDevice().precompilePipeline(TITLE_PROJECTION, SHADERS).isValid();
+        return prepare() && compiledPipeline(TITLE_PROJECTION) != null;
     }
 
     public static boolean prepareSwitch() {
-        return prepare() && RenderSystem.getDevice().precompilePipeline(TITLE_WARP, SHADERS).isValid();
+        return prepare() && compiledPipeline(TITLE_WARP) != null;
     }
 
     public static float panoramaOverlayAlpha() {
         return title == null ? 1.0f : 1.0f - smooth(0.0f, 0.38f, title.mode().collapse());
     }
 
-    public static void preload(RenderTarget target) {
-        for (RenderPipeline pipeline : PIPELINES) {
-            SHADERS.get(pipeline.getVertexShader(), ShaderType.VERTEX);
-            SHADERS.get(pipeline.getFragmentShader(), ShaderType.FRAGMENT);
-        }
-        SHADERS.get(TITLE_PROJECTION.getVertexShader(), ShaderType.VERTEX);
-        SHADERS.get(TITLE_PROJECTION.getFragmentShader(), ShaderType.FRAGMENT);
-
-        GpuDevice device = RenderSystem.tryGetDevice();
-        if (device == null) {
-            return;
-        }
-
+    public static void preload() {
         prepare();
-        if (target != null && target.width > 0 && target.height > 0) {
-            prepareBuffers(device, target.width, target.height);
-            RenderSystem.getSequentialBuffer(PrimitiveTopology.TRIANGLES).getBuffer(CUBE_INDICES);
-        }
     }
 
     public static void beginFrame() {
@@ -295,7 +297,7 @@ public final class LoadingOverlayRenderer {
         int boardLines = browser.camera() > 0.0f && !browser.network() && browser.model() == 0 ? BOARD_LINES : 0;
 
         GpuDevice device = RenderSystem.getDevice();
-        boolean drawProjection = browser.camera() > 0.0f && device.precompilePipeline(TITLE_PROJECTION, SHADERS).isValid();
+        boolean drawProjection = browser.camera() > 0.0f && compiledPipeline(TITLE_PROJECTION) != null;
         prepareBuffers(device, target.width, target.height);
 
         var encoder = device.createCommandEncoder();
@@ -334,7 +336,7 @@ public final class LoadingOverlayRenderer {
             if (menu != null || current.burst() < 0.69f) {
                 usePipeline(pass, warp ? TITLE_WARP : BACKGROUND, uniform);
                 if (warp) {
-                    pass.bindTexture("PanoramaSampler", panoramaView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                    pass.setUniform("PanoramaSampler", panoramaView, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
                 }
                 pass.draw(3, 1, 0, 0);
             }
@@ -368,7 +370,7 @@ public final class LoadingOverlayRenderer {
     }
 
     private static void usePipeline(RenderPass pass, RenderPipeline pipeline, GpuBuffer uniform) {
-        pass.setPipeline(pipeline);
+        pass.setPipeline(compiledPipeline(pipeline));
         pass.setUniform(FRAME_UNIFORM, uniform);
     }
 
@@ -420,6 +422,11 @@ public final class LoadingOverlayRenderer {
         frame = null;
         closeDepth();
         closePanorama();
+        if (pipelineCache != null) {
+            pipelineCache.close();
+            pipelineCache = null;
+        }
+        FAILED_PIPELINES.clear();
 
         if (uniforms != null) {
             uniforms.close();

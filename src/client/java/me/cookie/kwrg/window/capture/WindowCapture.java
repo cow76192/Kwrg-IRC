@@ -1,5 +1,6 @@
 package me.cookie.kwrg.window.capture;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.CookieMain;
 import me.cookie.kwrg.window.input.WindowInputFocus;
 import me.cookie.kwrg.window.input.WindowInputKeys;
@@ -540,13 +541,23 @@ public final class WindowCapture implements AutoCloseable {
     public void key(int key, int action) {
         if (!ready()) return;
         int vk = WindowInputKeys.virtualKey(key);
-        if (vk != 0) command("K\t" + vk + "\t" + (action == 0 ? 0 : 1) + "\t" + (action == 2 ? 1 : 0), false);
+        if (vk != 0) command("K\t" + vk + "\t" + (action == InputConstants.RELEASE ? 0 : 1)
+                + "\t" + (action == InputConstants.REPEAT ? 1 : 0), false);
     }
 
     public void key(int key, int action, int modifiers) {
         if (!ready()) return;
         int vk = WindowInputKeys.virtualKey(key);
-        if (vk != 0) command("K\t" + vk + "\t" + (action == 0 ? 0 : 1) + "\t" + (action == 2 ? 1 : 0) + "\t" + (modifiers & 63), false);
+        if (vk == 0) return;
+        int nativeModifiers = 0;
+        if ((modifiers & InputConstants.MOD_SHIFT) != 0) nativeModifiers |= 1;
+        if ((modifiers & InputConstants.MOD_CONTROL) != 0) nativeModifiers |= 2;
+        if ((modifiers & InputConstants.MOD_ALT) != 0) nativeModifiers |= 4;
+        if ((modifiers & InputConstants.MOD_SUPER) != 0) nativeModifiers |= 8;
+        if ((modifiers & InputConstants.MOD_CAPS_LOCK) != 0) nativeModifiers |= 16;
+        if ((modifiers & InputConstants.MOD_NUM_LOCK) != 0) nativeModifiers |= 32;
+        command("K\t" + vk + "\t" + (action == InputConstants.RELEASE ? 0 : 1)
+                + "\t" + (action == InputConstants.REPEAT ? 1 : 0) + "\t" + nativeModifiers, false);
     }
 
     public void character(int codepoint) {

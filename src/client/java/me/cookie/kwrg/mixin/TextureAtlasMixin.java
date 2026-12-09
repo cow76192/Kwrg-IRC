@@ -3,11 +3,11 @@ package me.cookie.kwrg.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.GpuFormat;
 import me.cookie.kwrg.duck.KwrgAtlasStaging;
 import me.cookie.kwrg.render.utils.LoadingAtlasUpload;
 import me.cookie.kwrg.render.utils.StagedAtlasAnimations;
@@ -84,14 +84,14 @@ public abstract class TextureAtlasMixin extends AbstractTexture implements KwrgA
     }
 
     @WrapOperation(method = "upload", at = @At(value = "INVOKE",
-            target = "Lcom/mojang/blaze3d/systems/GpuDevice;createBuffer(Ljava/util/function/Supplier;ILjava/nio/ByteBuffer;)Lcom/mojang/blaze3d/buffers/GpuBuffer;"))
+            target = "Lcom/mojang/renderpearl/api/device/GpuDevice;createBuffer(Ljava/util/function/Supplier;ILjava/nio/ByteBuffer;)Lcom/mojang/renderpearl/api/buffers/GpuBuffer;"))
     private GpuBuffer kwrg$reuseAnimationUniforms(GpuDevice device, Supplier<String> label, int usage, ByteBuffer data,
                                                   Operation<GpuBuffer> original) {
         return kwrg$stagedAnimations == null ? original.call(device, label, usage, data) : kwrg$stagedAnimations.uniforms();
     }
 
     @WrapOperation(method = "upload", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;createAnimationState(Lcom/mojang/blaze3d/buffers/GpuBufferSlice;I)Lnet/minecraft/client/renderer/texture/SpriteContents$AnimationState;"))
+            target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;createAnimationState(Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;I)Lnet/minecraft/client/renderer/texture/SpriteContents$AnimationState;"))
     private SpriteContents.AnimationState kwrg$reuseAnimationState(TextureAtlasSprite sprite, GpuBufferSlice uniforms,
                                                                  int stride, Operation<SpriteContents.AnimationState> original) {
         var staged = kwrg$stagedAnimations == null ? null : kwrg$stagedAnimations.state(sprite);
@@ -99,7 +99,7 @@ public abstract class TextureAtlasMixin extends AbstractTexture implements KwrgA
     }
 
     @WrapOperation(method = "createTexture", at = @At(value = "INVOKE",
-            target = "Lcom/mojang/blaze3d/systems/GpuDevice;createTexture(Ljava/util/function/Supplier;ILcom/mojang/blaze3d/GpuFormat;IIII)Lcom/mojang/blaze3d/textures/GpuTexture;"))
+            target = "Lcom/mojang/renderpearl/api/device/GpuDevice;createTexture(Ljava/util/function/Supplier;ILcom/mojang/renderpearl/api/GpuFormat;IIII)Lcom/mojang/renderpearl/api/textures/GpuTexture;"))
     private GpuTexture kwrg$reuseTexture(GpuDevice device, Supplier<String> label, int usage, GpuFormat format,
                                         int width, int height, int layers, int mipLevels, Operation<GpuTexture> original) {
         GpuTexture staged = kwrg$stagedTexture;

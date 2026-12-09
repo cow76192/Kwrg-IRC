@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.route;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -175,7 +176,7 @@ public final class RoutePointComponent {
 
     /** @return true when the caller should ask for deletion confirmation. */
     public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
-        if (click.button() != 0 || appearance.progress(System.currentTimeMillis()) < 0.95f) {
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || appearance.progress(System.currentTimeMillis()) < 0.95f) {
             return false;
         }
 

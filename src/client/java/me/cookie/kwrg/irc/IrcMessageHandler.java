@@ -405,7 +405,7 @@ public class IrcMessageHandler {
             mc.execute(() -> {
                 if (mc.player == null) return;
                 net.minecraft.world.item.ItemStack itemStack = me.cookie.kwrg.util.skyblock.SkyblockItemHelper.resolve(rawItemId);
-                mc.gameRenderer.displayItemActivation(itemStack);
+                if (mc.player != null) mc.player.displayItemActivation(itemStack);
                 mc.player.playSound(net.minecraft.sounds.SoundEvents.TOTEM_USE, 1.0F, 1.0F);
 
                 if (!Objects.equals(sender, "server ") && !Objects.equals(sender, "控制台管理员")) {
@@ -436,7 +436,7 @@ public class IrcMessageHandler {
             net.minecraft.world.item.Item item = optionalItem.get();
             net.minecraft.world.item.ItemStack itemStack = new net.minecraft.world.item.ItemStack(item);
 
-            mc.gameRenderer.displayItemActivation(itemStack);
+            if (mc.player != null) mc.player.displayItemActivation(itemStack);
             mc.player.playSound(net.minecraft.sounds.SoundEvents.TOTEM_USE, 1.0F, 1.0F);
             ChatNotifier.sendInChatScreen("§6[IRC] §e" + sender + " §a向你触发了图腾激活效果！(§f" + item.getName(itemStack).getString() + "§a)");
         });

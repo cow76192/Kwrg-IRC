@@ -57,7 +57,7 @@ public class WorldTextRenderer {
 
     static void pushBillboard(PoseStack pose, Camera camera, Vec3 anchor) {
         pushAt(pose, camera, anchor);
-        pose.mulPose(camera.rotation());
+        pose.rotate(camera.rotation());
     }
 
     /**
@@ -315,7 +315,8 @@ public class WorldTextRenderer {
         FormattedCharSequence wrappedSeq = NickManager.wrap(component.getVisualOrderText());
 
         pushBillboard(poseStack, camera, bottomLeft);
-        poseStack.scale(-scale, -scale, scale);
+        // RenderPearl text pipelines cull back faces.
+        poseStack.scale(scale, -scale, scale);
 
         Font.DisplayMode displayMode = seeThrough ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.NORMAL;
 
@@ -498,8 +499,8 @@ public class WorldTextRenderer {
         // 正面
         poseStack.pushPose();
         poseStack.translate(bottomLeft.x - camPos.x, bottomLeft.y - camPos.y, bottomLeft.z - camPos.z);
-        poseStack.mulPose(Axis.YP.rotation(yaw + Mth.PI));
-        poseStack.scale(-scaleX, -scaleY, scaleZ);
+        poseStack.rotate(Axis.YP.rotation(yaw));
+        poseStack.scale(scaleX, -scaleY, scaleZ);
 
         drawComponentInternal(font, wrappedSeq, 0.0F, -textHeight, finalColor, shadow, poseStack, bufferSource, displayMode, floating, floatAnimated, glow);
         poseStack.popPose();
@@ -507,8 +508,8 @@ public class WorldTextRenderer {
         // 背面
         poseStack.pushPose();
         poseStack.translate(topRight.x - camPos.x, bottomLeft.y - camPos.y, topRight.z - camPos.z);
-        poseStack.mulPose(Axis.YP.rotation(yaw));
-        poseStack.scale(-scaleX, -scaleY, scaleZ);
+        poseStack.rotate(Axis.YP.rotation(yaw + Mth.PI));
+        poseStack.scale(scaleX, -scaleY, scaleZ);
 
         drawComponentInternal(font, wrappedSeq, 0.0F, -textHeight, finalColor, shadow, poseStack, bufferSource, displayMode, floating, floatAnimated, glow);
         poseStack.popPose();

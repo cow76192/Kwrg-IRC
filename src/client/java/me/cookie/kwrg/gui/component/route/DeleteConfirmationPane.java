@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.route;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -9,7 +10,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 public final class DeleteConfirmationPane {
     private static final int DURATION = 250;
@@ -52,7 +52,7 @@ public final class DeleteConfirmationPane {
 
     public void mouseClicked(MouseButtonEvent click) {
         long now = System.currentTimeMillis();
-        if (closing || progress(now) < 0.999f || click.button() != 0) return;
+        if (closing || progress(now) < 0.999f || click.button() != InputConstants.MOUSE_BUTTON_LEFT) return;
         if (confirm.contains(click.x(), click.y())) close(true, now);
         else if (cancel.contains(click.x(), click.y())) close(false, now);
     }
@@ -60,8 +60,8 @@ public final class DeleteConfirmationPane {
     public void keyPressed(KeyEvent input) {
         if (closing) return;
         long now = System.currentTimeMillis();
-        if (input.key() == GLFW.GLFW_KEY_ESCAPE) close(false, now);
-        else if (progress(now) >= 0.999f && (input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER)) {
+        if (input.key() == InputConstants.KEY_ESCAPE) close(false, now);
+        else if (progress(now) >= 0.999f && (input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER)) {
             close(true, now);
         }
     }

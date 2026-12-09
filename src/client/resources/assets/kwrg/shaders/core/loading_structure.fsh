@@ -1,18 +1,19 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
+#include <kwrg:loading_scene.glsl>
 
-in vec2 faceUv;
+layout(location = 0) in vec2 faceUv;
 #ifdef HOLOGRAM
-in float depth;
-flat in int kind;
-flat in vec4 tint;
+layout(location = 1) in float depth;
+layout(location = 2) flat in int kind;
+layout(location = 3) flat in vec4 tint;
 #else
-in vec3 localPosition;
-in vec3 toEye;
-flat in int face;
+layout(location = 4) in vec3 localPosition;
+layout(location = 5) in vec3 toEye;
+layout(location = 6) flat in int face;
 #endif
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
 
 void main() {
 #ifdef HOLOGRAM

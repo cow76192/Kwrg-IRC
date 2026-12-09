@@ -2,6 +2,7 @@ package me.cookie.kwrg.mixin.freecam;
 
 import me.cookie.kwrg.irc.manager.FreecamManager;
 import net.minecraft.client.Camera;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.world.phys.Vec3;
@@ -29,7 +30,7 @@ public abstract class FreecamCameraMixin {
     }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void kwrg$allowCameraInsideTerrain(CameraRenderState state, float partialTick, CallbackInfo ci) {
+    private void kwrg$allowCameraInsideTerrain(CameraRenderState state, DeltaTracker delta, CallbackInfo ci) {
         if (FreecamManager.isActive()) state.smartCull = false;
     }
 }

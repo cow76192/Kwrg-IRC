@@ -1,5 +1,7 @@
 package me.cookie.kwrg.module.modules.style;
 
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
@@ -11,8 +13,6 @@ import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Util;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,14 +42,14 @@ public class FontModule extends Module {
         panel.clearChildren();
 
         panel.child(TextInfoPaneComponent.header("字体列表 (Shift+左键打开字体目录)", (pane, click) -> {
-            boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+            boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
             if (isShiftDown) {
                 Path fontDir = FontManagerHelper.ensureFontDir();
                 try {
                     if (!Files.exists(fontDir)) {
                         Files.createDirectories(fontDir);
                     }
-                    Util.getPlatform().openPath(fontDir);
+                    Blaze3D.openPath(fontDir);
                     ChatNotifier.send("§a[IRC] 已打开字体文件夹: §f" + fontDir.toAbsolutePath(), NotificationType.SUCCESS);
                 } catch (Exception e) {
                     ChatNotifier.send("§c[IRC] 打开文件夹失败: " + e.getMessage(), NotificationType.ERR);

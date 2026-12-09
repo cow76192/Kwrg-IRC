@@ -1,10 +1,10 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import me.cookie.kwrg.render.vertex.OverlayVertexConsumer;
 import me.cookie.kwrg.util.ServerPlayerList;
 import net.minecraft.client.renderer.BindGroupLayouts;
@@ -49,7 +49,8 @@ public final class EntityOutlineRenderer {
             .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/entity_outline"))
             .withVertexShader(Identifier.fromNamespaceAndPath("kwrg", "core/world_lines"))
             .withFragmentShader("core/position_color")
-            .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            .withBindGroupLayout(BindGroupLayouts.PROJECTION)
             .withBindGroupLayout(BindGroupLayouts.GLOBALS)
             .withVertexBinding(0, OverlayVertexConsumer.LINE_FORMAT)
             .withPrimitiveTopology(PrimitiveTopology.LINES)
@@ -61,7 +62,8 @@ public final class EntityOutlineRenderer {
             .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/entity_outline_fill"))
             .withVertexShader("core/position_color")
             .withFragmentShader("core/position_color")
-            .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            .withBindGroupLayout(BindGroupLayouts.PROJECTION)
             .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
             .withPrimitiveTopology(PrimitiveTopology.QUADS)
             .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))

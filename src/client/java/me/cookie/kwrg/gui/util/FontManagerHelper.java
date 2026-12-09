@@ -32,7 +32,6 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 public class FontManagerHelper {
@@ -240,8 +239,8 @@ public class FontManagerHelper {
 
             @Override public Set<String> getNamespaces() { return Set.of(); }
             @Override public List<Resource> getResourceStack(Identifier location) { return List.of(); }
-            @Override public Map<Identifier, Resource> listResources(String path, Predicate<Identifier> filter) { return Map.of(); }
-            @Override public Map<Identifier, List<Resource>> listResourceStacks(String path, Predicate<Identifier> filter) { return Map.of(); }
+            @Override public Map<Identifier, Resource> listResources(String path, Selector selector) { return Map.of(); }
+            @Override public Map<Identifier, List<Resource>> listResourceStacks(String path, Selector selector) { return Map.of(); }
             @Override public Stream<net.minecraft.server.packs.PackResources> listPacks() { return Stream.empty(); }
             @Override public Optional<Resource> getResource(Identifier location) { return Optional.empty(); }
         };

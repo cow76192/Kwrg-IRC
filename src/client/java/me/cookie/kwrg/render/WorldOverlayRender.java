@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.slf4j.Logger;
@@ -38,7 +39,7 @@ public enum WorldOverlayRender {
     }
 
     private static void submitInMainPass(LevelRenderContext context) {
-        if (!isShaderPackInUse()) {
+        if (!requiresPostComposite()) {
             submit(new Context(context.levelState().cameraRenderState, context.poseStack(), context.submitNodeCollector()));
         }
     }
@@ -54,7 +55,12 @@ public enum WorldOverlayRender {
         }
     }
 
-    public static boolean isShaderPackInUse() {
+    public static boolean requiresPostComposite() {
+        // Overlay pipelines use conventional alpha blending even when terrain uses OIT.
+        return Minecraft.getInstance().gameRenderer.useImprovedTransparency() || isShaderPackInUse();
+    }
+
+    private static boolean isShaderPackInUse() {
         if (shaderPackInUse == null) return false;
         try {
             return (boolean) shaderPackInUse.invokeExact();
