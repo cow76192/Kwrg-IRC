@@ -3,6 +3,7 @@ package me.cookie.kwrg.gui.util;
 import me.cookie.cookieGlib.CookieGui;
 import me.cookie.cookieGlib.CookieShapes;
 import me.cookie.cookieGlib.GuiColor;
+import me.cookie.kwrg.gui.theme.GuiThemeService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -22,6 +23,14 @@ public final class RenderUtil {
         graphics.pose().scale(scale, scale);
         graphics.pose().translate(-x - width / 2, -y - height / 2);
         return withOpacity(graphics, progress);
+    }
+
+    public static void drawPointRowBackground(GuiGraphicsExtractor graphics, int x, int y, int width, int height, boolean valid) {
+        GuiColor background = valid ? AnimationUtil.withAlpha(GuiThemeService.pointRowBg(), 0xA0)
+                : AnimationUtil.withAlpha(GuiThemeService.errorSurface(), 0xB0);
+        GuiColor border = valid ? AnimationUtil.withAlpha(GuiThemeService.pointRowBorder(), 0x35)
+                : AnimationUtil.withAlpha(GuiThemeService.errorBorder(), 0xAA);
+        drawSubpixelRoundedPanel(graphics, x, y + 2, width, height - 4, 7, background, border);
     }
 
     /** 根据可见高度和滚动量绘制滚动条滑块。 */

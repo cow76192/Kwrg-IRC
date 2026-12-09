@@ -231,14 +231,8 @@ public class ShareModule extends Module {
                     return;
                 }
                 try {
-                    var path = SafePaths.resolveUnder(IrcConfig.getKwrgDir(), state.payload + ".json");
-                    if (path == null) {
-                        ChatNotifier.send("§c[Share] 非法配置名: " + state.payload, NotificationType.WARN);
-                        return;
-                    }
-                    if (Files.exists(path)) {
-                        String jsonStr = Files.readString(path);
-                        JsonObject obj = JsonParser.parseString(jsonStr).getAsJsonObject();
+                    JsonObject obj = IrcConfig.readProfileBundle(state.payload);
+                    if (obj != null) {
                         obj.addProperty("__profileName", state.payload);
 
                         if (obj.has("guiFont")) {

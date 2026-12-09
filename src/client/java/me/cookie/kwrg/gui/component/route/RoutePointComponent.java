@@ -3,7 +3,6 @@ package me.cookie.kwrg.gui.component.route;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
-import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.util.PointEntry;
 import me.cookie.kwrg.gui.PointCollectionStore;
@@ -24,7 +23,7 @@ public final class RoutePointComponent {
     private final PointEntry entry;
     private final Runnable onChanged;
     private final EditBox[] inputs = new EditBox[3];
-    private EditBox nameInput;
+    private RouteTextInput nameInput;
     private final float[] focusProgress = new float[4];
     private final RouteButtonComponent visibleButton = new RouteButtonComponent();
     private final RouteButtonComponent deleteButton = new RouteButtonComponent();
@@ -86,10 +85,7 @@ public final class RoutePointComponent {
             return;
         }
 
-        nameInput = new EditBox(FontManagerHelper.getGuiInputFont(), 0, 0, 100, 16, Component.literal("点位名称"));
-        nameInput.setBordered(false);
-        nameInput.setTextShadow(false);
-        nameInput.setMaxLength(64);
+        nameInput = new RouteTextInput(100, 16, 64, Component.literal("点位名称"));
         nameInput.setValue(entry.name);
         nameInput.setHint(Component.literal("点位名称"));
         nameInput.setResponder(value -> {
@@ -103,9 +99,6 @@ public final class RoutePointComponent {
             int currentAxis = axis;
             DecimalInput input = new DecimalInput(Component.literal("XYZ".substring(axis, axis + 1)));
 
-            input.setBordered(false);
-            input.setTextShadow(false);
-            input.setMaxLength(24);
             input.setValue(values[axis]);
             input.onChanged = value -> {
                 switch (currentAxis) {
@@ -132,9 +125,7 @@ public final class RoutePointComponent {
         int inputW = Math.max(28, Math.min(64, (width - 150) / 3));
         int startX = x + width - 92 - (inputW + 12) * 3;
 
-        nameInput.setX(x + 28);
-        nameInput.setY(y + 16);
-        nameInput.setWidth(Math.max(12, startX - x - 40));
+        nameInput.layout(x + 28, y + 16, Math.max(12, startX - x - 40));
 
         for (int axis = 0; axis < 3; axis++) {
             inputs[axis].setX(startX + (inputW + 12) * axis);
@@ -160,8 +151,7 @@ public final class RoutePointComponent {
         lastFrame = now;
         boolean valid = entry.valid();
 
-        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, x, y + 2, width, HEIGHT - 4, 7,
-                GuiColor.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBg(), 0xA0) : AnimationUtil.argb(GuiThemeService.errorSurface(), 0xB0)), GuiColor.ofArgb(valid ? AnimationUtil.argb(GuiThemeService.pointRowBorder(), 0x35) : AnimationUtil.argb(GuiThemeService.errorBorder(), 0xAA)));
+        RenderUtil.drawPointRowBackground(panelGraphics, x, y, width, HEIGHT, valid);
         RenderUtil.drawSmoothText(panelGraphics, Component.literal((index + 1) + "."), x + 6, y + 17, 0.72f, AnimationUtil.opaqueArgb(GuiThemeService.routeFaint()));
 
         for (int field = 0; field < 4; field++) {
@@ -302,12 +292,12 @@ public final class RoutePointComponent {
         return nameInput != null && nameInput.isFocused() && nameInput.preeditUpdated(input);
     }
 
-    private static final class DecimalInput extends EditBox {
+    private static final class DecimalInput extends RouteTextInput {
         private Consumer<String> onChanged = value -> {};
         private boolean inserting;
 
         private DecimalInput(Component label) {
-            super(FontManagerHelper.getGuiInputFont(), 0, 0, 60, 16, label);
+            super(60, 16, 24, label);
             setResponder(value -> {
                 if (!inserting) {
                     onChanged.accept(value);

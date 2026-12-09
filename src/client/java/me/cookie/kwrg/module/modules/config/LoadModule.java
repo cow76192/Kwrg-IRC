@@ -206,14 +206,8 @@ public class LoadModule extends Module {
                             });
                         } else {
                             try {
-                                Path filePath = SafePaths.resolveUnder(IrcConfig.getKwrgDir(), profileName + ".json");
-                                if (filePath == null) {
-                                    ChatNotifier.send("§c[IRC] 非法配置文件名: " + profileName, NotificationType.ERR);
-                                    return;
-                                }
-                                String jsonContent = Files.exists(filePath) ? Files.readString(filePath) : "";
-                                if (!jsonContent.isEmpty()) {
-                                    com.google.gson.JsonObject jsonObject = com.google.gson.JsonParser.parseString(jsonContent).getAsJsonObject();
+                                JsonObject jsonObject = IrcConfig.readProfileBundle(profileName);
+                                if (jsonObject != null) {
                                     jsonObject.remove("currentChannel");
                                     jsonObject.remove("savedChannels");
 
