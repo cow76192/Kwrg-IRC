@@ -72,18 +72,21 @@ public final class EntityOutlineRenderer {
     private final DrawableGizmoPrimitives outlines = new DrawableGizmoPrimitives();
     private final DrawableGizmoPrimitives faces = new DrawableGizmoPrimitives();
 
-    public static void init(BooleanSupplier manualEsp, BooleanSupplier automaticEsp, IntSupplier color,
+    public static void init(BooleanSupplier manualEsp, BooleanSupplier automaticEsp, IntSupplier color, IntSupplier opacity,
                             Predicate<Target> showsTarget) {
-        WorldOverlayRender.BEFORE_GIZMOS.register(context -> render(context, manualEsp, automaticEsp, color, showsTarget));
+        WorldOverlayRender.BEFORE_GIZMOS.register(context -> render(context, manualEsp, automaticEsp, color, opacity, showsTarget));
     }
 
     private static void render(WorldOverlayRender.Context context, BooleanSupplier manualEsp, BooleanSupplier automaticEsp,
-                               IntSupplier color, Predicate<Target> showsTarget) {
+                               IntSupplier color, IntSupplier opacity, Predicate<Target> showsTarget) {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null || client.player == null || !context.camera().initialized) return;
 
         boolean mineshaft = automaticEsp.getAsBoolean();
         if (!mineshaft && !manualEsp.getAsBoolean()) return;
+
+        float outlineOpacity = opacity.getAsInt() / 100.0f;
+        if (outlineOpacity <= 0.0f) return;
 
         var targets = mineshaft ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
         targets.removeIf(showsTarget.negate());
@@ -100,7 +103,7 @@ public final class EntityOutlineRenderer {
             renderer.outline(entity, partialTick, outlineColor);
         }
         if (targets.contains(Target.OTHER)) renderer.outlineChests(client, outlineColor);
-        renderer.draw(context);
+        renderer.draw(context, outlineOpacity);
     }
 
     private void outlineChests(Minecraft client, int argb) {
@@ -133,11 +136,11 @@ public final class EntityOutlineRenderer {
         new CuboidGizmo(bounds, GizmoStyle.fill(ARGB.multiplyAlpha(argb, 0.25f)), false).emit(faces, 1.0f);
     }
 
-    public void draw(WorldOverlayRender.Context context) {
+    public void draw(WorldOverlayRender.Context context, float opacity) {
         var camera = context.camera();
         if (!camera.initialized) return;
-        OverlayGizmos.submit(context, faces, OutlineRenderType.FILL, 1.0f);
-        OverlayGizmos.submit(context, outlines, OutlineRenderType.TYPE, 1.0f);
+        OverlayGizmos.submit(context, faces, OutlineRenderType.FILL, opacity);
+        OverlayGizmos.submit(context, outlines, OutlineRenderType.TYPE, opacity);
     }
 
     private static final class OutlineRenderType {

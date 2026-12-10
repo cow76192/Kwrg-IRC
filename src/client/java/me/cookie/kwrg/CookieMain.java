@@ -53,7 +53,7 @@ public class CookieMain implements ClientModInitializer {
         IrcCommand.register();
         SkyblockLocation.init();
         WaypointManager.init();
-        EntityOutlineRenderer.init(ESPModule::isEnabled, GlaciteAdventurerManager::isActiveInMineshaft, ESPModule::entityOutlineColor, ESPModule::showsTarget);
+        EntityOutlineRenderer.init(ESPModule::isEnabled, GlaciteAdventurerManager::isActiveInMineshaft, ESPModule::entityOutlineColor, ESPModule::entityOutlineOpacity, ESPModule::showsTarget);
         GlaciteAdventurerManager.init();
         ChatWaypointManager.init();
         RouteManager.init();
