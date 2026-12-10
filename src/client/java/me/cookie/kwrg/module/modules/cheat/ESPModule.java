@@ -5,9 +5,9 @@ import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
 import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.irc.config.ModuleConfig;
+import me.cookie.kwrg.irc.manager.ESPManager.Target;
 import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
-import me.cookie.kwrg.render.EntityOutlineRenderer.Target;
 import me.cookie.kwrg.util.ColorUtil;
 
 import java.util.LinkedHashSet;
@@ -67,6 +67,7 @@ public final class ESPModule extends Module {
                 case MONSTER -> "怪物";
                 case ANIMAL -> "动物";
                 case NPC -> "NPC";
+                case SLAYER -> "Slayer ESP";
                 case OTHER -> "其他";
             };
             panel.child(new PanelItemComponent(label, PanelItemComponent.ItemType.TOGGLE,
@@ -74,7 +75,7 @@ public final class ESPModule extends Module {
                         if (!settings.espHiddenTargets.remove(target)) settings.espHiddenTargets.add(target);
                     }), null, () -> showsTarget(target)));
         }
-        panel.child(SliderPaneComponent.ofInt("ESP 不透明度", 0, 100, DEFAULT_ENTITY_OUTLINE_OPACITY,
+        panel.child(SliderPaneComponent.ofInt("ESP 填充不透明度", 0, 100, DEFAULT_ENTITY_OUTLINE_OPACITY,
                 ESPModule::entityOutlineOpacity, value -> CONFIG.get().espEntityOutlineOpacity = value,
                 value -> value + "%"));
         panel.child(new ColorSettingComponent(CONFIG.get().espEntityOutlineColor,
