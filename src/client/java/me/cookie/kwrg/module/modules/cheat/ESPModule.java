@@ -66,6 +66,7 @@ public final class ESPModule extends Module {
                 case PLAYER -> "其他玩家";
                 case MONSTER -> "怪物";
                 case ANIMAL -> "动物";
+                case NPC -> "NPC";
                 case OTHER -> "其他";
             };
             panel.child(new PanelItemComponent(label, PanelItemComponent.ItemType.TOGGLE,

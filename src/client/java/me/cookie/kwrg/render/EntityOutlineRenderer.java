@@ -17,6 +17,8 @@ import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.Mannequin;
+import net.minecraft.world.entity.npc.Npc;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.phys.AABB;
@@ -30,13 +32,15 @@ import java.util.function.Predicate;
 /** Draws a frame-local batch of colored, depth-independent entity bounds. */
 public final class EntityOutlineRenderer {
     public enum Target {
-        PLAYER, MONSTER, ANIMAL, OTHER;
+        PLAYER, MONSTER, ANIMAL, NPC, OTHER;
 
         static Target forEntity(Entity entity) {
             if (entity instanceof Player player) {
                 var profile = player.getGameProfile();
+                if (ServerPlayerList.isNpcUuid(profile.id())) return NPC;
                 return ServerPlayerList.isRealPlayer(profile.id(), profile.name()) ? PLAYER : MONSTER;
             }
+            if (entity instanceof Npc || entity instanceof Mannequin) return NPC;
             return switch (entity.getType().getCategory()) {
                 case MONSTER -> MONSTER;
                 case MISC -> OTHER;
