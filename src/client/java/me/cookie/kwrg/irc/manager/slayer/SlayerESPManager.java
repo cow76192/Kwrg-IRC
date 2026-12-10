@@ -16,6 +16,8 @@ import net.minecraft.world.entity.monster.EnderMan;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.scores.DisplaySlot;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public final class SlayerESPManager {
@@ -61,8 +63,19 @@ public final class SlayerESPManager {
         if (enderman != null) beacon.update(client.level, enderman, client.player.tickCount);
     }
 
-    public static Highlight highlight(Minecraft client) {
-        if (!currentSession(client)) return null;
+    public static List<Highlight> highlights(Minecraft client) {
+        if (!currentSession(client)) return List.of();
+        var minibosses = bosses.minibosses();
+        var highlights = new ArrayList<Highlight>(minibosses.size() + 1);
+        Highlight boss = bossHighlight(client);
+        if (boss != null) highlights.add(boss);
+        for (LivingEntity miniboss : minibosses) {
+            if (SlayerBossTracker.alive(client.level, miniboss)) highlights.add(new Highlight(miniboss, null, null));
+        }
+        return highlights;
+    }
+
+    private static Highlight bossHighlight(Minecraft client) {
         LivingEntity mob = bosses.active();
         if (mob != null && SlayerBossTracker.alive(client.level, mob)) {
             if (mob == beaconBoss) return new Highlight(mob, beacon.flying(), beacon.placed());

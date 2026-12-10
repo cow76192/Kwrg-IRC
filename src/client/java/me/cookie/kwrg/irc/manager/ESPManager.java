@@ -18,6 +18,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
+import java.util.List;
 
 public final class ESPManager {
     public enum Target { PLAYER, MONSTER, ANIMAL, NPC, OTHER, SLAYER }
@@ -41,8 +42,8 @@ public final class ESPManager {
         var targets = mineshaft ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
         targets.removeIf(target -> !ESPModule.showsTarget(target));
         boolean showSlayer = targets.remove(Target.SLAYER);
-        var slayer = showSlayer ? SlayerESPManager.highlight(client) : null;
-        if (targets.isEmpty() && slayer == null) return;
+        List<SlayerESPManager.Highlight> slayers = showSlayer ? SlayerESPManager.highlights(client) : List.of();
+        if (targets.isEmpty() && slayers.isEmpty()) return;
 
         var outlines = new EntityOutlineRenderer();
         int color = ESPModule.entityOutlineColor();
@@ -53,12 +54,15 @@ public final class ESPManager {
                 outlines.outline(renderBounds(client, entity), color);
             }
         }
+
         if (targets.contains(Target.OTHER)) outlineChests(client, outlines, color);
-        if (slayer != null) {
-            AABB bounds = renderBounds(client, slayer.mob());
-            outlines.outline(bounds, color);
+        if (!slayers.isEmpty()) {
             var tracer = new WaypointRenderer(context, 0.0f);
-            tracer.tracer(slayerTracer(client, slayer, bounds.getCenter()), color);
+            for (var slayer : slayers) {
+                AABB bounds = renderBounds(client, slayer.mob());
+                outlines.outline(bounds, color);
+                tracer.tracer(slayerTracer(client, slayer, bounds.getCenter()), color);
+            }
             tracer.draw();
         }
         outlines.draw(context, fillOpacity);

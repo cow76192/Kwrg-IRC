@@ -4,8 +4,10 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.entity.monster.spider.Spider;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -27,6 +29,9 @@ final class SlayerBossTracker {
     private static final Pattern IMMUNE = Pattern.compile("\\b(?:IMMUNE|INVULNERABLE)\\b");
     private static final Pattern SHIELD = Pattern.compile("\\b(?:ASHEN|AURIC|CRYSTAL|SPIRIT)\\b");
     private static final Pattern BLAZE_TIER_ONE = Pattern.compile("\\bINFERNO DEMONLORD\\s+I\\b");
+    private static final Pattern MINIBOSS_LABEL = Pattern.compile(
+            "^(?:[^\\p{L}\\p{N}\\[]*\\[LV\\s*\\d+\\]\\s*)?[^\\p{L}\\p{N}]*"
+                    + "(?:(?:RUNIC|CORRUPTED)\\s+)*(?<name>[A-Z ]+?)(?:\\s+\\d.*)?$");
     private static final double SPLIT_RANGE_SQUARED = 12.0 * 12.0;
     private static final int PHASE_GRACE_TICKS = 20;
 
@@ -37,17 +42,36 @@ final class SlayerBossTracker {
         VOIDGLOOM(EnderMan.class, "VOIDGLOOM SERAPH"),
         INFERNO(Blaze.class, "INFERNO DEMONLORD"),
         QUAZII(WitherSkeleton.class, "QUAZII"),
-        TYPHOEUS(ZombifiedPiglin.class, "TYPHOEUS");
+        TYPHOEUS(ZombifiedPiglin.class, "TYPHOEUS"),
+        ZOMBIE_MINIBOSS(Zombie.class, true, "REVENANT SYCOPHANT", "REVENANT CHAMPION", "DEFORMED REVENANT",
+                "ATONED CHAMPION", "ATONED REVENANT"),
+        SPIDER_MINIBOSS(Spider.class, true, "TARANTULA VERMIN", "TARANTULA BEAST", "MUTANT TARANTULA", "PRIMORDIAL VISCOUNT"),
+        PRIMORDIAL_JOCKEY(Spider.class, true, "PRIMORDIAL JOCKEY"),
+        WOLF_MINIBOSS(Wolf.class, true, "PACK ENFORCER", "SVEN FOLLOWER", "SVEN ALPHA"),
+        ENDERMAN_MINIBOSS(EnderMan.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
+        BLAZE_MINIBOSS(Blaze.class, true, "FLARE DEMON", "KINDLEHEART DEMON", "BURNINGSOUL DEMON");
 
         private final Class<? extends LivingEntity> type;
+        private final boolean miniboss;
         private final List<String> names;
 
         Kind(Class<? extends LivingEntity> type, String... names) {
+            this(type, false, names);
+        }
+
+        Kind(Class<? extends LivingEntity> type, boolean miniboss, String... names) {
             this.type = type;
+            this.miniboss = miniboss;
             this.names = List.of(names);
         }
 
         boolean demon() { return this == QUAZII || this == TYPHOEUS; }
+
+        boolean questBoss() { return !demon() && !miniboss; }
+
+        boolean matchesBody(LivingEntity entity) {
+            return type.isInstance(entity) || this == PRIMORDIAL_JOCKEY && entity instanceof AbstractSkeleton;
+        }
     }
 
     private static final Kind[] KINDS = Kind.values();
@@ -70,6 +94,7 @@ final class SlayerBossTracker {
     private final Set<LivingEntity> retired = Collections.newSetFromMap(new IdentityHashMap<>());
     private Mark boss;
     private LivingEntity active;
+    private List<LivingEntity> minibosses = List.of();
     private Spawn spawn;
     private Vec3 blazeAnchor;
     private int blazeSeenAt;
@@ -77,9 +102,12 @@ final class SlayerBossTracker {
 
     LivingEntity active() { return active; }
 
+    List<LivingEntity> minibosses() { return minibosses; }
+
     boolean contains(Entity entity) {
         if (entity == active || boss != null && entity == boss.body()) return true;
         for (Mark demon : demons.values()) if (entity == demon.body()) return true;
+        for (LivingEntity miniboss : minibosses) if (entity == miniboss) return true;
         return false;
     }
 
@@ -87,7 +115,7 @@ final class SlayerBossTracker {
         if (text.startsWith("SLAYER BOSS!") && text.endsWith("spawned!")) {
             clear();
             Kind kind = kind(text);
-            if (kind != null && !kind.demon()) spawn = new Spawn(kind, player.position(), player.tickCount);
+            if (kind != null && kind.questBoss()) spawn = new Spawn(kind, player.position(), player.tickCount);
         } else if (text.equals("SLAYER QUEST COMPLETE!") || text.equals("SLAYER QUEST FAILED!")
                 || text.equals("SLAYER QUEST CANCELLED!") || text.equals("YOU COCOONED YOUR SLAYER BOSS")) {
             if (boss != null) retired.add(boss.body());
@@ -120,7 +148,9 @@ final class SlayerBossTracker {
             }
         });
 
-        List<Mark> marks = matchMobs(living, labels);
+        List<Mark> matched = matchMobs(living, labels);
+        minibosses = matched.stream().filter(mark -> mark.kind().miniboss).map(Mark::body).toList();
+        List<Mark> marks = matched.stream().filter(mark -> !mark.kind().miniboss).toList();
         Map<LivingEntity, Boolean> owners = owners(marks, labels, player.getGameProfile().name());
         if (spawn != null && tick - spawn.tick() > 160) spawn = null;
         if (boss != null && (!alive(level, boss.body()) || !area.contains(boss.body().position()))
@@ -241,7 +271,14 @@ final class SlayerBossTracker {
     static Kind kind(String text) {
         String normalized = normalized(text);
         for (Kind kind : KINDS) {
+            if (kind.miniboss) continue;
             for (String name : kind.names) if (normalized.contains(name)) return kind;
+        }
+        var display = MINIBOSS_LABEL.matcher(normalized.strip());
+        if (!display.matches()) return null;
+        String name = display.group("name");
+        for (Kind kind : KINDS) {
+            if (kind.miniboss && kind.names.contains(name)) return kind;
         }
         return null;
     }
@@ -257,7 +294,7 @@ final class SlayerBossTracker {
     }
 
     private static boolean supported(LivingEntity entity) {
-        for (Kind kind : KINDS) if (kind.type.isInstance(entity)) return true;
+        for (Kind kind : KINDS) if (kind.matchesBody(entity)) return true;
         return false;
     }
 
@@ -267,7 +304,7 @@ final class SlayerBossTracker {
         for (Label label : labels) {
             Kind kind = label.kind();
             if (kind == null) continue;
-            var candidates = byKind.computeIfAbsent(kind, ignored -> mobs.stream().filter(kind.type::isInstance).toList());
+            var candidates = byKind.computeIfAbsent(kind, ignored -> mobs.stream().filter(kind::matchesBody).toList());
             LivingEntity body = SlayerNames.body(label.entity(), candidates);
             if (body != null && (label.entity() != body || !found.containsKey(body))) found.put(body, new Mark(body, label));
         }
