@@ -5,6 +5,7 @@ import me.cookie.kwrg.module.modules.config.LoadModule;
 import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.debug.*;
 import me.cookie.kwrg.module.modules.functions.*;
+import me.cookie.kwrg.module.modules.play.AutoLModule;
 import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.*;
 import me.cookie.kwrg.module.modules.style.dynamic.*;
@@ -67,6 +68,7 @@ public class ModuleManager {
         register(new ParticleLyricsModule());
         // --- PLAY 模块 ---
         register(new PlayModule());
+        register(new AutoLModule());
 
         // --- CHEAT 模块 ---
         register(new DanceRoomModule());

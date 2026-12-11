@@ -83,6 +83,7 @@ public class CookieMain implements ClientModInitializer {
             HarpManager.onTick(client);
             AntiNickManager.onTick(client);
             RefillManager.onTick(client);
+            AutoLManager.onTick(client);
             ParticleLyricsModule.tick();
         });
 
@@ -103,6 +104,7 @@ public class CookieMain implements ClientModInitializer {
             GreetingManager.onSessionDisconnect();
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
+            AutoLManager.reset();
             IrcClient.disconnect();
             GemstoneESPManager.onDisconnect();
             WormLavaESPManager.onDisconnect();
