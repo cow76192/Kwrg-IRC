@@ -356,11 +356,11 @@ public class IrcClient {
         }
     }
 
-    public static void sendMessageToPublic(String content) {
-        if (content == null || content.isBlank()) return;
+    public static boolean sendMessageToPublic(String content) {
+        if (content == null || content.isBlank()) return false;
 
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return;
+        if (mc.player == null) return false;
 
         String username = mc.getUser().getName();
         String senderId = mc.player.getStringUUID();
@@ -391,12 +391,13 @@ public class IrcClient {
         IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle,
                 decoration.content(), decoration.prefix(), decoration.suffix());
 
-        if (isRunning) {
-            sendRaw(GSON.toJson(json));
-        } else {
+        if (!isRunning) {
             ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
             connect();
+            return false;
         }
+        sendRaw(GSON.toJson(json));
+        return true;
     }
 
     public static void sendPlayFail(String targetPlayer, String rawItem, String reason) {

@@ -5,6 +5,7 @@ import me.cookie.kwrg.irc.IrcMessageHandler;
 import me.cookie.kwrg.module.modules.debug.NavigatorWeightModule;
 import me.cookie.kwrg.render.WaypointRenderer;
 import me.cookie.kwrg.render.WorldOverlayRender;
+import me.cookie.kwrg.util.ChatButton;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.Navigator;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -13,9 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.network.chat.ClickEvent;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
@@ -113,12 +111,7 @@ public final class ChatWaypointManager {
 
         String label = label(rank, username);
         String command = "/irc waypoint chat " + coord[0] + " " + coord[1] + " " + coord[2] + " " + label;
-        Style style = Style.EMPTY
-                .withColor(COLOR)
-                .withBold(true)
-                .withUnderlined(true)
-                .withClickEvent(new ClickEvent.RunCommand(command))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("§a标记 §f" + label + " §a的坐标")));
+        Style style = ChatButton.style(COLOR, command, "§a标记 §f" + label + " §a的坐标");
         segments.add(new ChatNotifier.AnimatedSegment(" ", "", true));
         segments.add(new ChatNotifier.AnimatedSegment(BUTTON_TEXT, "", true, style));
     }
