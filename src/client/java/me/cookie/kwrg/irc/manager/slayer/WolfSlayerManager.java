@@ -20,7 +20,9 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** Finds the local player's T5 Wolf Slayer and tracks its visible form. */
+/**
+ * Finds the local player's T5 Wolf Slayer and tracks its visible form.
+ */
 final class WolfSlayerManager {
     private static final Pattern BOSS_NAME = Pattern.compile("\\b(?:Packmaster\\s+Soul|Sven\\s+Packmaster\\s+V)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern SPAWN_MESSAGE = Pattern.compile("SLAYER BOSS! The (?:\\S\\s*)?Packmaster Soul spawned!");
@@ -32,25 +34,26 @@ final class WolfSlayerManager {
     private static final double PACK_RANGE_SQUARED = 24.0 * 24.0;
     private static final float FIRST_PHASE_HEALTH = 40_000_000.0f;
 
-    private enum Role { WARRIOR, RANGER, HOWLING, EXPLOSIVE }
+    private enum Role {WARRIOR, RANGER, HOWLING, EXPLOSIVE}
 
     private static final Role[] ROLES = Role.values();
 
-    private record Tag(Entity entity, String text, String owner) {}
-    private record NamedBoss(Wolf wolf, Entity nameplate) {}
-    private record Chief(Wolf wolf, Role role) {}
-    private record BossEnd(Wolf wolf, Vec3 position, int tick) {}
+    private record Tag(Entity entity, String text, String owner) {
+    }
 
-    private record Spawn(Vec3 position, int tick, boolean cocoon, Set<Wolf> preexisting) {
-        int opensAt() { return cocoon ? 100 : 0; }
-        int expiresAt() { return cocoon ? 260 : 160; }
+    private record NamedBoss(Wolf wolf, Entity nameplate) {
+    }
 
-        boolean matches(Wolf wolf, LocalPlayer player, int now) {
-            int elapsed = now - tick;
-            if (elapsed < opensAt() || elapsed > expiresAt() || preexisting.contains(wolf)
-                    || wolf.tickCount > elapsed - opensAt() + (cocoon ? 12 : 4)) return false;
-            return wolf.distanceToSqr(position) <= (cocoon ? 64.0 : 144.0)
-                    || !cocoon && wolf.distanceToSqr(player.position()) <= 256.0;
+    private record Chief(Wolf wolf, Role role) {
+    }
+
+    private record Spawn(int tick, boolean cocoon) {
+        int opensAt() {
+            return cocoon ? 100 : 0;
+        }
+
+        int expiresAt() {
+            return cocoon ? 260 : 160;
         }
     }
 
@@ -58,18 +61,18 @@ final class WolfSlayerManager {
     private static final Set<Wolf> retiredBosses = new HashSet<>();
     private static final Set<Wolf> knownChiefs = Collections.newSetFromMap(new IdentityHashMap<>());
     private static Spawn spawn;
-    private static BossEnd recentBossEnd;
+    private static int recentBossEndTick = -1;
     private static Wolf boss;
     private static Wolf host;
-    private static boolean confirmedOwner;
     private static List<Chief> pack = List.of();
     private static WolfSlayerTarget tracker = new WolfSlayerTarget();
 
-    private WolfSlayerManager() {}
+    private WolfSlayerManager() {
+    }
 
     static void reset() {
         clearEncounter();
-        recentBossEnd = null;
+        recentBossEndTick = -1;
         observedBosses.clear();
         retiredBosses.clear();
     }
@@ -77,23 +80,22 @@ final class WolfSlayerManager {
     static void onGameMessage(Minecraft client, String text) {
         boolean spawned = SPAWN_MESSAGE.matcher(text).matches();
         if (!spawned && !text.startsWith("SLAYER QUEST ") && !text.equals("YOU COCOONED YOUR SLAYER BOSS")) return;
+
         int now = client.player.tickCount;
         if (spawned) {
             clearEncounter();
-            recentBossEnd = null;
-            spawn = new Spawn(client.player.position(), now, false, Set.copyOf(observedBosses));
+            recentBossEndTick = -1;
+            spawn = new Spawn(now, false);
         } else if (text.equals("YOU COCOONED YOUR SLAYER BOSS")) {
             if (boss != null) retire(now, true);
-            if (spawn == null && recentBossEnd != null && now - recentBossEnd.tick() <= 40) {
-                Set<Wolf> preexisting = new HashSet<>(observedBosses);
-                preexisting.add(recentBossEnd.wolf());
-                spawn = new Spawn(recentBossEnd.position(), now, true, preexisting);
+            if (spawn == null && recentBossEndTick >= 0 && now - recentBossEndTick <= 40) {
+                spawn = new Spawn(now, true);
             }
         } else if (text.equals("SLAYER QUEST COMPLETE!")) {
             if (boss != null || spawn == null || !spawn.cocoon()) retire(now, true);
         } else if (text.equals("SLAYER QUEST FAILED!") || text.equals("SLAYER QUEST CANCELLED!")) {
             retire(now, true);
-            recentBossEnd = null;
+            recentBossEndTick = -1;
         }
     }
 
@@ -106,26 +108,27 @@ final class WolfSlayerManager {
             boolean gone = !present(boss, level) || !alive(boss);
             if (gone || !area.contains(boss.position())) retire(now, gone);
         }
+
         if (spawn != null && now - spawn.tick() > spawn.expiresAt()) spawn = null;
 
         if (boss == null || pack.size() != ROLES.length || pack.stream().anyMatch(chief -> !present(chief.wolf(), level))) {
             observedBosses.removeIf(wolf -> !present(wolf, level));
             retiredBosses.removeIf(wolf -> !present(wolf, level));
+
             var wolves = level.getEntitiesOfClass(Wolf.class, area, WolfSlayerManager::alive);
             if (wolves.isEmpty() && boss == null) return;
+
             var tags = tags(level, area, wolves);
             var namedBosses = namedBosses(wolves, tags);
             if (boss == null) {
                 if (spawn != null && now - spawn.tick() < spawn.opensAt()) return;
-                selectBoss(player, now, namedBosses, tags);
+                selectBoss(player, namedBosses, tags);
                 if (boss == null) return;
             }
 
             var found = findPack(wolves, tags);
-            if (confirmedOwner || found.size() == ROLES.length) {
-                knownChiefs.removeIf(wolf -> !present(wolf, level));
-                for (Chief chief : found) knownChiefs.add(chief.wolf());
-            }
+            knownChiefs.removeIf(wolf -> !present(wolf, level));
+            for (Chief chief : found) knownChiefs.add(chief.wolf());
             if (found.size() == ROLES.length) {
                 if (!pack.isEmpty()) tracker = new WolfSlayerTarget();
                 pack = found;
@@ -139,7 +142,9 @@ final class WolfSlayerManager {
                 candidates.add(new WolfSlayerTarget.Candidate(wolf.getId(), wolf.trackingPosition(), alive(wolf) && !wolf.isInvisible()));
             }
         }
+
         if (candidates.size() != ROLES.length) candidates.clear();
+
         Entity vehicle = boss.getVehicle();
         int id = tracker.update(candidates, boss.trackingPosition(), boss.isInvisible(),
                 vehicle == null ? -1 : vehicle.getId(), boss.getHealth() > FIRST_PHASE_HEALTH);
@@ -159,7 +164,6 @@ final class WolfSlayerManager {
     private static void clearEncounter() {
         boss = host = null;
         spawn = null;
-        confirmedOwner = false;
         pack = List.of();
         knownChiefs.clear();
         tracker = new WolfSlayerTarget();
@@ -167,7 +171,7 @@ final class WolfSlayerManager {
 
     private static void retire(int now, boolean finished) {
         if (boss != null) {
-            recentBossEnd = new BossEnd(boss, boss.trackingPosition(), now);
+            recentBossEndTick = now;
             if (finished) retiredBosses.add(boss);
         }
         clearEncounter();
@@ -205,7 +209,7 @@ final class WolfSlayerManager {
         return result;
     }
 
-    private static void selectBoss(LocalPlayer player, int now, List<NamedBoss> named, List<Tag> tags) {
+    private static void selectBoss(LocalPlayer player, List<NamedBoss> named, List<Tag> tags) {
         var ownership = new IdentityHashMap<Wolf, Boolean>();
         String localName = player.getGameProfile().name();
         for (Tag tag : tags) {
@@ -214,28 +218,13 @@ final class WolfSlayerManager {
             if (wolf != null) ownership.merge(wolf, tag.owner().equalsIgnoreCase(localName), (a, b) -> a && b);
         }
 
-        int best = 0;
         Wolf selected = null;
-        boolean tied = false;
-        for (NamedBoss candidate : named) {
-            Wolf wolf = candidate.wolf();
-            Boolean own = ownership.get(wolf);
-            if (Boolean.FALSE.equals(own)) continue;
-            boolean verified = Boolean.TRUE.equals(own) || spawn != null && spawn.matches(wolf, player, now);
-            if (!verified && spawn != null && spawn.cocoon()) continue;
-            int rank = Boolean.TRUE.equals(own) ? 3 : verified ? 2 : wolf.isCurrentlyGlowing() ? 1 : 0;
-            if (rank > best) {
-                best = rank;
-                selected = wolf;
-                tied = false;
-            } else if (rank == best && rank != 0 && selected != wolf) {
-                tied = true;
-            }
+        for (var entry : ownership.entrySet()) {
+            if (!entry.getValue()) continue;
+            if (selected != null) return;
+            selected = entry.getKey();
         }
-        if (selected != null && !tied) {
-            boss = selected;
-            confirmedOwner = best >= 2;
-        }
+        boss = selected;
     }
 
     private static Wolf ownerBody(Entity owner, List<NamedBoss> named) {
@@ -245,7 +234,9 @@ final class WolfSlayerManager {
             double score = SlayerNames.ownerScore(owner, candidate.nameplate(), wolf);
             if (score < Double.POSITIVE_INFINITY) scores.merge(wolf, score, Math::min);
         }
+
         Wolf best = null;
+
         double first = Double.POSITIVE_INFINITY;
         double second = Double.POSITIVE_INFINITY;
         for (var entry : scores.entrySet()) {
@@ -267,9 +258,11 @@ final class WolfSlayerManager {
         for (Wolf other : observedBosses) {
             if (other.getId() > boss.getId()) nextBossId = Math.min(nextBossId, other.getId());
         }
+
         var candidates = chiefCandidates(wolves, tags, Math.min(nextBossId, (long) boss.getId() + 19));
         var regular = regularPack(candidates);
-        if (regular.size() == ROLES.length || !confirmedOwner) return regular;
+        if (regular.size() == ROLES.length) return regular;
+
         var extended = contiguousPack(chiefCandidates(wolves, tags, Math.min(nextBossId, (long) boss.getId() + 23)), 16);
         return extended.isEmpty() ? regular : extended;
     }
@@ -279,9 +272,12 @@ final class WolfSlayerManager {
         Vec3 center = boss.trackingPosition();
         for (Tag tag : tags) {
             if (!isChiefName(tag.text()) || tag.entity().distanceToSqr(center) > PACK_RANGE_SQUARED) continue;
+
             Wolf wolf = SlayerNames.body(tag.entity(), wolves);
             if (wolf == null || wolf.getId() <= boss.getId() || wolf.getId() >= endId) continue;
-            if (!wolf.isCurrentlyGlowing() && (!confirmedOwner || wolf.tickCount > boss.tickCount + 12)) continue;
+
+            if (!wolf.isCurrentlyGlowing() && wolf.tickCount > boss.tickCount + 12) continue;
+
             var roleName = ROLE_NAME.matcher(tag.text());
             Role role = roleName.find() ? Role.valueOf(roleName.group(1).toUpperCase(Locale.ROOT)) : null;
             Chief previous = result.get(wolf.getId());
@@ -296,7 +292,9 @@ final class WolfSlayerManager {
 
     private static List<Chief> regularPack(TreeMap<Integer, Chief> chiefs) {
         if (chiefs.isEmpty() || (long) chiefs.firstKey() - boss.getId() > 12) return List.of();
+
         if (chiefs.size() > ROLES.length) return contiguousPack(chiefs, 12);
+
         var roles = EnumSet.noneOf(Role.class);
         for (Chief chief : chiefs.values()) {
             if (chief.role() != null && !roles.add(chief.role())) return List.of();

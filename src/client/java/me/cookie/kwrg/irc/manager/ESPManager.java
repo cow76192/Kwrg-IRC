@@ -2,10 +2,12 @@ package me.cookie.kwrg.irc.manager;
 
 import me.cookie.kwrg.irc.manager.slayer.SlayerESPManager;
 import me.cookie.kwrg.module.modules.cheat.ESPModule;
+import me.cookie.kwrg.module.modules.cheat.GlaciteAdventurerModule;
 import me.cookie.kwrg.render.EntityOutlineRenderer;
 import me.cookie.kwrg.render.WaypointRenderer;
 import me.cookie.kwrg.render.WorldOverlayRender;
 import me.cookie.kwrg.util.ServerPlayerList;
+import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
@@ -34,12 +36,16 @@ public final class ESPManager {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null || client.player == null || !context.camera().initialized) return;
 
-        boolean mineshaft = GlaciteAdventurerManager.isActiveInMineshaft();
-        if (!mineshaft && !ESPModule.isEnabled()) return;
+        boolean manual = ESPModule.isEnabled();
+        boolean adventurer = GlaciteAdventurerModule.isEnabled();
+        if (!manual && !adventurer) return;
+        boolean mineshaft = SkyblockLocation.inMineshaft(client);
+        boolean automatic = mineshaft && adventurer;
+        if (!manual && !automatic) return;
 
         float fillOpacity = ESPModule.entityOutlineOpacity() / 100.0f;
 
-        var targets = mineshaft ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
+        var targets = automatic ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
         targets.removeIf(target -> !ESPModule.showsTarget(target));
         boolean showSlayer = targets.remove(Target.SLAYER);
         List<SlayerESPManager.Highlight> slayers = showSlayer ? SlayerESPManager.highlights(client) : List.of();
@@ -49,7 +55,7 @@ public final class ESPManager {
         int color = ESPModule.entityOutlineColor();
         if (!targets.isEmpty()) {
             for (var entity : client.level.entitiesForRendering()) {
-                if (entity == client.player || entity.isRemoved() || !targets.contains(category(entity))) continue;
+                if (entity == client.player || entity.isRemoved() || !targets.contains(category(entity, mineshaft))) continue;
                 if (showSlayer && SlayerESPManager.isEncounterEntity(client, entity)) continue;
                 outlines.outline(renderBounds(client, entity), color);
             }
@@ -68,13 +74,14 @@ public final class ESPManager {
         outlines.draw(context, fillOpacity);
     }
 
-    static Target category(Entity entity) {
+    static Target category(Entity entity, boolean mineshaft) {
         if (entity instanceof Player player) {
             var profile = player.getGameProfile();
-            if (ServerPlayerList.isNpcUuid(profile.id())) return Target.NPC;
+            if (ServerPlayerList.isNpcUuid(profile.id())) return mineshaft ? Target.MONSTER : Target.NPC;
             return ServerPlayerList.isRealPlayer(profile.id(), profile.name()) ? Target.PLAYER : Target.MONSTER;
         }
-        if (entity instanceof Npc || entity instanceof Mannequin) return Target.NPC;
+        if (entity instanceof Mannequin) return mineshaft ? Target.MONSTER : Target.NPC;
+        if (entity instanceof Npc) return Target.NPC;
         return switch (entity.getType().getCategory()) {
             case MONSTER -> Target.MONSTER;
             case MISC -> Target.OTHER;

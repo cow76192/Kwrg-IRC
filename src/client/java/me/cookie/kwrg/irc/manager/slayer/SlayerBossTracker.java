@@ -31,7 +31,8 @@ final class SlayerBossTracker {
     private static final Pattern BLAZE_TIER_ONE = Pattern.compile("\\bINFERNO DEMONLORD\\s+I\\b");
     private static final Pattern MINIBOSS_LABEL = Pattern.compile(
             "^(?:[^\\p{L}\\p{N}\\[]*\\[LV\\s*\\d+\\]\\s*)?[^\\p{L}\\p{N}]*"
-                    + "(?:(?:RUNIC|CORRUPTED)\\s+)*(?<name>[A-Z ]+?)(?:\\s+\\d.*)?$");
+                    + "(?:(?:RUNIC|CORRUPTED)\\s+[^\\p{L}\\p{N}]*)*(?<name>[A-Z ]+?)"
+                    + "(?:\\s*[ᛤ✯]+)?(?:\\s+\\d.*)?$");
     private static final double SPLIT_RANGE_SQUARED = 12.0 * 12.0;
     private static final int PHASE_GRACE_TICKS = 20;
 
@@ -47,7 +48,7 @@ final class SlayerBossTracker {
                 "ATONED CHAMPION", "ATONED REVENANT"),
         SPIDER_MINIBOSS(Spider.class, true, "TARANTULA VERMIN", "TARANTULA BEAST", "MUTANT TARANTULA", "PRIMORDIAL VISCOUNT"),
         PRIMORDIAL_JOCKEY(Spider.class, true, "PRIMORDIAL JOCKEY"),
-        WOLF_MINIBOSS(Wolf.class, true, "PACK ENFORCER", "SVEN FOLLOWER", "SVEN ALPHA"),
+        WOLF_MINIBOSS(Wolf.class, true, "PACK ENFORCER", "SVEN FOLLOWER", "SVEN ALPHA", "FOLLOWER SOUL", "PRIMAL SOUL"),
         ENDERMAN_MINIBOSS(EnderMan.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
         BLAZE_MINIBOSS(Blaze.class, true, "FLARE DEMON", "KINDLEHEART DEMON", "BURNINGSOUL DEMON");
 
@@ -305,7 +306,7 @@ final class SlayerBossTracker {
             Kind kind = label.kind();
             if (kind == null) continue;
             var candidates = byKind.computeIfAbsent(kind, ignored -> mobs.stream().filter(kind::matchesBody).toList());
-            LivingEntity body = SlayerNames.body(label.entity(), candidates);
+            LivingEntity body = SlayerNames.body(label.entity(), candidates, kind.miniboss);
             if (body != null && (label.entity() != body || !found.containsKey(body))) found.put(body, new Mark(body, label));
         }
         return List.copyOf(found.values());
