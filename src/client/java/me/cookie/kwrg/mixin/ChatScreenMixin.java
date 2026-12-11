@@ -38,6 +38,11 @@ public class ChatScreenMixin {
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void kwrg$onKeyPressed(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
         if (event.key() == GLFW.GLFW_KEY_V && (event.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0) {
+            Minecraft mc = Minecraft.getInstance();
+            String clipboard = mc.keyboardHandler.getClipboard();
+            if (!SvgImage.Draft.looksLikeSvg(clipboard)) {
+                return;
+            }
             if (!me.cookie.kwrg.module.modules.functions.SvgInChatModule.enabled()) {
                 ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已在功能面板关闭", NotificationType.ERR);
                 return;
@@ -47,8 +52,7 @@ public class ChatScreenMixin {
                 cir.setReturnValue(true);
                 return;
             }
-            Minecraft mc = Minecraft.getInstance();
-            SvgImage image = SvgImage.Draft.fromClipboard(mc.keyboardHandler.getClipboard());
+            SvgImage image = SvgImage.Draft.fromClipboard(clipboard);
             if (image != null) {
                 SvgImage.Draft.put(image);
                 String existing = this.input.getValue();

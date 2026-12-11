@@ -70,6 +70,21 @@ public final class SvgImage {
             pending = null;
         }
 
+        public static boolean looksLikeSvg(String text) {
+            if (text == null) {
+                return false;
+            }
+            String value = text.trim();
+            if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {
+                return false;
+            }
+            String lower = value.toLowerCase(java.util.Locale.ROOT);
+            return lower.startsWith("data:image/svg+xml;base64,")
+                    || lower.startsWith("data:image/svg+xml,")
+                    || lower.contains("<svg")
+                    || value.startsWith("v1:");
+        }
+
         public static SvgImage fromClipboard(String text) {
             if (text == null) {
                 return null;

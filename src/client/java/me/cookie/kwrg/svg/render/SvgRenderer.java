@@ -29,7 +29,9 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -315,7 +317,7 @@ public final class SvgRenderer {
             return;
         }
         if ("text".equals(tag)) {
-            drawText(g, node, style);
+            drawText(g, document, node, style);
             return;
         }
         if ("image".equals(tag)) {
@@ -480,37 +482,90 @@ public final class SvgRenderer {
         }
     }
 
-    private static void drawText(Graphics2D g, SvgNode node, SvgStyle style) {
-        String content = node.text();
-        if (content == null || content.isEmpty()) {
+    private static void collectTextParts(SvgNode node, List<SvgNode> parts, int depth) {
+        if (node == null || depth > 8) {
             return;
         }
+        String text = node.text();
+        if (text != null && !text.isEmpty()) {
+            parts.add(node);
+        }
+        for (SvgNode child : node.children()) {
+            String childTag = child.tag().toLowerCase(Locale.ROOT);
+            if ("tspan".equals(childTag) || "textpath".equals(childTag) || "text".equals(childTag)) {
+                collectTextParts(child, parts, depth + 1);
+            }
+        }
+    }
+
+    private static Font textFont(SvgStyle style) {
         float size = style.number("font-size", 12.0f);
         if (size <= 0.0f) {
-            return;
+            return null;
         }
         int fontStyle = Font.PLAIN;
-        if ("bold".equals(style.get("font-weight"))) {
+        String weight = style.get("font-weight");
+        if ("bold".equals(weight) || "700".equals(weight) || "800".equals(weight) || "900".equals(weight)) {
             fontStyle |= Font.BOLD;
         }
         if ("italic".equals(style.get("font-style"))) {
             fontStyle |= Font.ITALIC;
         }
-        Font font = new Font(style.get("font-family", "SansSerif"), fontStyle, Math.max(1, Math.round(size)));
-        g.setFont(font);
-        float x = SvgStyle.parseNumber(node.attribute("x"), 0.0f);
-        float y = SvgStyle.parseNumber(node.attribute("y"), 0.0f);
-        FontMetrics metrics = g.getFontMetrics(font);
-        String anchor = style.get("text-anchor", "start");
-        if ("middle".equals(anchor)) {
-            x -= metrics.stringWidth(content) / 2.0f;
-        } else if ("end".equals(anchor)) {
-            x -= metrics.stringWidth(content);
+        return new Font(style.get("font-family", "SansSerif"), fontStyle, Math.max(1, Math.round(size)));
+    }
+
+    private static void drawText(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style) {
+        List<SvgNode> parts = new ArrayList<>();
+        collectTextParts(node, parts, 0);
+        if (parts.isEmpty()) {
+            return;
         }
-        Paint paint = SvgPaint.of(node, style, style.get("fill", "black"), new Rectangle2D.Float(x, y - size, metrics.stringWidth(content), size));
-        if (paint != null) {
-            g.setPaint(paint);
-            g.drawString(content, x, y);
+        Font font = textFont(style);
+        if (font == null) {
+            return;
+        }
+        g.setFont(font);
+        FontMetrics metrics = g.getFontMetrics(font);
+        float cursorX = SvgStyle.parseNumber(node.attribute("x"), 0.0f);
+        float cursorY = SvgStyle.parseNumber(node.attribute("y"), 0.0f);
+        String anchor = style.get("text-anchor", "start");
+        if (!"start".equals(anchor)) {
+            float total = 0.0f;
+            for (SvgNode part : parts) {
+                total += metrics.stringWidth(part.text());
+            }
+            if ("middle".equals(anchor)) {
+                cursorX -= total / 2.0f;
+            } else if ("end".equals(anchor)) {
+                cursorX -= total;
+            }
+        }
+        for (SvgNode part : parts) {
+            SvgStyle partStyle = part == node ? style
+                    : SvgStyle.of(style, part, document.rules(), java.util.Collections.emptyMap());
+            Font partFont = part == node ? font : textFont(partStyle);
+            if (partFont == null) {
+                continue;
+            }
+            g.setFont(partFont);
+            FontMetrics partMetrics = g.getFontMetrics(partFont);
+            float size = partStyle.number("font-size", 12.0f);
+            String rawX = part.attribute("x");
+            String rawY = part.attribute("y");
+            float x = rawX == null || rawX.isBlank() ? cursorX : SvgStyle.parseNumber(rawX, cursorX);
+            float y = rawY == null || rawY.isBlank() ? cursorY : SvgStyle.parseNumber(rawY, cursorY);
+            x += SvgStyle.parseNumber(part.attribute("dx"), 0.0f);
+            y += SvgStyle.parseNumber(part.attribute("dy"), 0.0f);
+            String content = part.text();
+            float width = partMetrics.stringWidth(content);
+            Paint paint = SvgPaint.of(part, partStyle, partStyle.get("fill", "black"),
+                    new Rectangle2D.Float(x, y - size, width, size));
+            if (paint != null) {
+                g.setPaint(paint);
+                g.drawString(content, x, y);
+            }
+            cursorX = x + width;
+            cursorY = y;
         }
     }
 
