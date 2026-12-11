@@ -1,6 +1,7 @@
 package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.irc.IrcClient;
+import me.cookie.kwrg.irc.manager.AutoLManager;
 import me.cookie.kwrg.irc.manager.PlayerFinderManager;
 import me.cookie.kwrg.module.modules.functions.AutoPurchasePassModule;
 import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
@@ -70,6 +71,7 @@ public abstract class ClientPacketListenerMixin {
         if (packet == null || packet.content() == null) return;
 
         AutoPurchasePassModule.onSystemChat((ClientPacketListener) (Object) this, packet.content());
+        AutoLManager.onSystemChat(packet.content().getString());
 
         if (PlayerFinderManager.processSystemChat(packet.content().getString())) {
             ci.cancel();
