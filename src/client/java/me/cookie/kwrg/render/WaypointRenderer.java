@@ -90,15 +90,20 @@ public final class WaypointRenderer {
     public void waypoint(BlockPos pos, int color, boolean showBeam, boolean showTracer) {
         if (showTracer) {
             Vec3 base = projectionBase(pos);
-            drawTracer(projectionOffset.add(base.add(0, 0.5, 0).scale(projectionScale(base))), color);
+            drawTracer(projectionOffset.add(base.add(0, 0.5, 0).scale(projectionScale(projectionDistance(base)))), color);
         }
         if (showBeam) beam(pos, color);
+    }
+
+    public void tracer(Vec3 position, int color) {
+        Vec3 offset = position.subtract(projectionOrigin);
+        drawTracer(projectionOffset.add(offset.scale(projectionScale(offset.length()))), color);
     }
 
     public void beam(BlockPos pos, int color) {
         Vec3 base = projectionBase(pos);
         double distance = projectionDistance(base);
-        double scale = projectionScale(base);
+        double scale = projectionScale(distance);
         float radius = (float) Math.max(1.0, distance / 96.0);
         beams.add(new Beam(projectionOffset.add(base.scale(scale)), (float) scale, radius, color));
     }
@@ -111,8 +116,8 @@ public final class WaypointRenderer {
         return Math.max(base.length(), base.add(0, 0.5, 0).length());
     }
 
-    private double projectionScale(Vec3 base) {
-        return Math.min(1.0, OVERLAY_DISTANCE / Math.max(1.0, projectionDistance(base)));
+    private static double projectionScale(double distance) {
+        return Math.min(1.0, OVERLAY_DISTANCE / Math.max(1.0, distance));
     }
 
     public void path(List<Vec3> points, int color) {
