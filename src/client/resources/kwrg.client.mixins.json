@@ -9,6 +9,7 @@
 		"PackRepositoryMixin",
 		"GuiGreetingMixin",
 		"ClientPacketListenerMixin",
+		"ClientLevelSlayerMixin",
 		"LivingEntityMixin",
 		"EntityGlowMixin",
 		"MinecraftGlowMixin",
