@@ -10,8 +10,6 @@ import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
@@ -22,7 +20,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,41 +35,6 @@ public class SkyblockItemHelper {
     private static final Set<String> KNOWN_IDS = ConcurrentHashMap.newKeySet();
 
     private static final List<String> PET_TIER_PRIORITY = List.of("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC");
-
-    private static final Map<String, Identifier> LOCAL_MODELS = new ConcurrentHashMap<>();
-
-    // Snapshot of the base item IDs from items.min.json. A newer local repo takes priority.
-    private static final Map<String, Identifier> BUNDLED_MODELS = loadBundledModels();
-
-    private static Map<String, Identifier> loadBundledModels() {
-        Map<String, Identifier> models = new HashMap<>();
-        try (var input = SkyblockItemHelper.class.getResourceAsStream("/kwrg-skyblock-models.tsv")) {
-            if (input == null) return Map.of();
-            try (var reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
-                for (String line; (line = reader.readLine()) != null;) {
-                    int split = line.indexOf('\t');
-                    if (split < 1) continue;
-                    Identifier base = Identifier.withDefaultNamespace(line.substring(split + 1));
-                    if (BuiltInRegistries.ITEM.containsKey(base)) models.put(line.substring(0, split), base);
-                }
-            }
-        } catch (java.io.IOException | RuntimeException e) {
-            LOGGER.warn("[Kwrg] 无法读取内置物品映射", e);
-        }
-        return Map.copyOf(models);
-    }
-
-    public static Identifier localModel(String id) {
-        Identifier local = LOCAL_MODELS.get(id);
-        return local != null ? local : BUNDLED_MODELS.get(id);
-    }
-
-    private static void indexModel(String id, JsonObject obj) {
-        if (!obj.has("id") || !obj.get("id").isJsonPrimitive()) return;
-        Identifier base = Identifier.tryParse(obj.get("id").getAsString());
-        if (base == null || !"minecraft".equals(base.getNamespace())) return;
-        if (BuiltInRegistries.ITEM.containsKey(base)) LOCAL_MODELS.put(id, base);
-    }
 
     private static volatile boolean isIndexed = false;
     private static volatile boolean repoMissing = false;
@@ -157,7 +119,6 @@ public class SkyblockItemHelper {
             return false;
         }
 
-        LOCAL_MODELS.clear();
         RAW_ITEM_INDEX.clear();
         KNOWN_IDS.clear();
         ITEM_CACHE.clear();
@@ -194,7 +155,6 @@ public class SkyblockItemHelper {
                     if (sbId != null && !sbId.isBlank()) {
                         String upper = sbId.toUpperCase(Locale.ROOT);
                         RAW_ITEM_INDEX.put(upper, obj);
-                        indexModel(upper, obj);
                         KNOWN_IDS.add("skyblock:" + upper);
                         count++;
                     }
@@ -490,7 +450,6 @@ public class SkyblockItemHelper {
 
     public static void invalidateCache() {
         ITEM_CACHE.clear();
-        LOCAL_MODELS.clear();
         RAW_ITEM_INDEX.clear();
         KNOWN_IDS.clear();
         isIndexed = false;
