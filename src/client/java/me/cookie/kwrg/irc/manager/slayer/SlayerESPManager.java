@@ -86,8 +86,7 @@ public final class SlayerESPManager {
     }
 
     public static boolean isEncounterEntity(Minecraft client, Entity entity) {
-        return entity instanceof LivingEntity && currentSession(client)
-                && (bosses.contains(entity) || WolfSlayerManager.isEncounterWolf(entity));
+        return entity instanceof LivingEntity && currentSession(client) && bosses.contains(entity);
     }
 
     public static void onServerBlockChange(ClientLevel level, BlockPos pos, BlockState state) {
