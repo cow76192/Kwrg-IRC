@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.notification;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
@@ -264,7 +265,7 @@ public class NotificationManager {
     }
 
     public static boolean onMouseDown(MouseButtonEvent click) {
-        if (click.button() != 0 || TOASTS.isEmpty()) return false;
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || TOASTS.isEmpty()) return false;
 
         HudElement.State state = HudElementRegistry.state(HudElementRegistry.NOTIFICATIONS);
         if (!state.enabled) return false;

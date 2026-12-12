@@ -87,22 +87,18 @@ public abstract class SkyHanniScoreboardDirectRenderMixin {
             }
 
             if (kwrg$getWidthMethod == null) {
-                Class<?> rClass = renderable.getClass();
-                kwrg$getWidthMethod = rClass.getMethod("getWidth");
-                kwrg$getHeightMethod = rClass.getMethod("getHeight");
-                for (Method m : rClass.getMethods()) {
-                    if (m.getName().equals("render") && m.getParameterCount() == 2) {
-                        kwrg$renderMethod = m;
-                        break;
-                    }
-                }
+                Class<?> renderableType = Class.forName("at.hannibal2.skyhanni.utils.renderables.Renderable");
+                kwrg$renderMethod = renderableType.getMethod("render", int.class, int.class);
+                kwrg$getHeightMethod = renderableType.getMethod("getHeight");
+                kwrg$getWidthMethod = renderableType.getMethod("getWidth");
             }
             if (kwrg$renderMethod == null) return;
 
             Object config = null;
             if (kwrg$getConfigMethod == null) {
                 for (Method m : csClass.getDeclaredMethods()) {
-                    if (m.getName().startsWith("getConfig") && m.getParameterCount() == 0) {
+                    if ((m.getName().equals("getConfig") || m.getName().startsWith("getConfig$"))
+                            && m.getParameterCount() == 0) {
                         m.setAccessible(true);
                         kwrg$getConfigMethod = m;
                         break;
@@ -116,8 +112,8 @@ public abstract class SkyHanniScoreboardDirectRenderMixin {
             if (config == null) {
                 try {
                     Class<?> modClass = Class.forName("at.hannibal2.skyhanni.SkyHanniMod");
-                    Object feature = modClass.getMethod("getFeature").invoke(null);
-                    Object gui = feature.getClass().getMethod("getGui").invoke(feature);
+                    Object feature = modClass.getField("feature").get(null);
+                    Object gui = feature.getClass().getField("gui").get(feature);
                     config = gui.getClass().getMethod("getCustomScoreboard").invoke(gui);
                 } catch (Throwable ignored) {}
             }
@@ -125,13 +121,7 @@ public abstract class SkyHanniScoreboardDirectRenderMixin {
             Object position = null;
             if (config != null) {
                 if (kwrg$getPositionMethod == null) {
-                    for (Method m : config.getClass().getMethods()) {
-                        if (m.getName().startsWith("getPosition") && m.getParameterCount() == 0) {
-                            m.setAccessible(true);
-                            kwrg$getPositionMethod = m;
-                            break;
-                        }
-                    }
+                    kwrg$getPositionMethod = config.getClass().getMethod("getPosition");
                 }
                 if (kwrg$getPositionMethod != null) {
                     position = kwrg$getPositionMethod.invoke(config);

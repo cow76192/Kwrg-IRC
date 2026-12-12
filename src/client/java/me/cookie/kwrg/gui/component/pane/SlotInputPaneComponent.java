@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.pane;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
@@ -15,7 +16,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -488,7 +488,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
     @Override
     public boolean onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-        if (click.button() == 0 && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             this.dragAccumulator += deltaX;
 
             if (!this.isDraggingSlot && Math.abs(this.dragAccumulator) >= 2.0) {
@@ -568,7 +568,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
     @Override
     public boolean onMouseUp(MouseButtonEvent click) {
-        if (click.button() == 0 && this.isDraggingSlot) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && this.isDraggingSlot) {
             this.isDraggingSlot = false;
             this.dragAccumulator = 0.0;
             this.selectAll = false;
@@ -581,7 +581,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
         if (super.onMouseDown(click, doubled)) return true;
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.focused = true;
             resetCursorBlink();
 
@@ -721,7 +721,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     private boolean handleLeftKey(KeyEvent input) {
         clampLeftCursor();
 
-        if (input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER) {
+        if (input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER) {
             if (this.onValuesSubmit != null) {
                 this.onValuesSubmit.accept(this.slotValues);
             }
@@ -729,7 +729,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_TAB) {
+        if (input.key() == InputConstants.KEY_TAB) {
             this.leftFocused = false;
             this.activeSlot = input.hasShiftDown() ? this.slotCount - 1 : 0;
             this.cursorPos = this.slotValues[this.activeSlot].length();
@@ -738,40 +738,40 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_A) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_A) {
             this.leftSelectAll = !this.leftValue.isEmpty();
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_LEFT) {
+        if (input.key() == InputConstants.KEY_LEFT) {
             this.leftSelectAll = false;
             if (this.leftCursor > 0) this.leftCursor--;
             resetCursorBlink();
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_RIGHT) {
+        if (input.key() == InputConstants.KEY_RIGHT) {
             this.leftSelectAll = false;
             if (this.leftCursor < this.leftValue.length()) this.leftCursor++;
             resetCursorBlink();
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_HOME) {
+        if (input.key() == InputConstants.KEY_HOME) {
             this.leftSelectAll = false;
             this.leftCursor = 0;
             resetCursorBlink();
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_END) {
+        if (input.key() == InputConstants.KEY_END) {
             this.leftSelectAll = false;
             this.leftCursor = this.leftValue.length();
             resetCursorBlink();
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_BACKSPACE) {
+        if (input.key() == InputConstants.KEY_BACKSPACE) {
             if (this.leftSelectAll) {
                 this.leftValue = "";
                 this.leftCursor = 0;
@@ -785,7 +785,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_DELETE) {
+        if (input.key() == InputConstants.KEY_DELETE) {
             if (this.leftSelectAll) {
                 this.leftValue = "";
                 this.leftCursor = 0;
@@ -798,7 +798,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_V) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_V) {
             String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
             if (clip != null && !clip.isEmpty()) {
                 if (this.leftSelectAll) {
@@ -815,12 +815,12 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_C) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_C) {
             Minecraft.getInstance().keyboardHandler.setClipboard(this.leftValue);
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_X) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_X) {
             Minecraft.getInstance().keyboardHandler.setClipboard(this.leftValue);
             this.leftValue = "";
             this.leftCursor = 0;
@@ -839,7 +839,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         if (this.leftEditable && this.leftFocused) return handleLeftKey(input);
 
         // 回车提交
-        if (input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER) {
+        if (input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER) {
             if (this.onValuesSubmit != null) {
                 this.onValuesSubmit.accept(this.slotValues);
             }
@@ -848,7 +848,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // Tab / Shift+Tab 跨槽切换
-        if (input.key() == GLFW.GLFW_KEY_TAB && this.slotCount > 1) {
+        if (input.key() == InputConstants.KEY_TAB && this.slotCount > 1) {
             if (input.hasShiftDown()) {
                 this.activeSlot = (this.activeSlot - 1 + this.slotCount) % this.slotCount;
             } else {
@@ -861,7 +861,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // 全选 Ctrl+A
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_A) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_A) {
             if (this.activeSlot >= 0 && this.activeSlot < this.slotCount && !this.slotValues[this.activeSlot].isEmpty()) {
                 this.selectAll = true;
             }
@@ -869,7 +869,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // 左右移动
-        if (input.key() == GLFW.GLFW_KEY_LEFT) {
+        if (input.key() == InputConstants.KEY_LEFT) {
             if (this.selectAll) {
                 this.selectAll = false;
                 this.cursorPos = 0;
@@ -883,7 +883,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_RIGHT) {
+        if (input.key() == InputConstants.KEY_RIGHT) {
             if (this.selectAll) {
                 this.selectAll = false;
                 this.cursorPos = this.slotValues[this.activeSlot].length();
@@ -898,7 +898,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // Backspace
-        if (input.key() == GLFW.GLFW_KEY_BACKSPACE && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (input.key() == InputConstants.KEY_BACKSPACE && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             if (this.selectAll) {
                 this.slotValues[this.activeSlot] = "";
                 this.cursorPos = 0;
@@ -924,7 +924,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // Delete
-        if (input.key() == GLFW.GLFW_KEY_DELETE && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (input.key() == InputConstants.KEY_DELETE && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             if (this.selectAll) {
                 this.slotValues[this.activeSlot] = "";
                 this.cursorPos = 0;
@@ -945,7 +945,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         // 剪贴板支持
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_V && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_V && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
             if (clip != null && !clip.isEmpty()) {
                 String cleanClip = clip.replaceAll("[\r\n]", "");
@@ -965,12 +965,12 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_C && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_C && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             Minecraft.getInstance().keyboardHandler.setClipboard(this.slotValues[this.activeSlot]);
             return true;
         }
 
-        if (input.hasControlDown() && input.key() == GLFW.GLFW_KEY_X && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
+        if (input.hasControlDown() && input.shortcutKey() == InputConstants.KEYCODE_X && this.activeSlot >= 0 && this.activeSlot < this.slotCount) {
             if (!this.slotValues[this.activeSlot].isEmpty()) {
                 Minecraft.getInstance().keyboardHandler.setClipboard(this.slotValues[this.activeSlot]);
                 this.slotValues[this.activeSlot] = "";

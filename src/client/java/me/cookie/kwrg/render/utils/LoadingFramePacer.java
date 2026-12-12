@@ -12,14 +12,14 @@ public final class LoadingFramePacer {
     private static final long MILLIS = 1_000_000L;
     private static final int MAX_LOADING_FPS = 60;
     private static final int MAX_JOBS_PER_FRAME = 24;
-    private static final int RELOAD_TASKS = 3;
-    private static final String[] WORK_ZONES = {"kwrgAtlasBatch", "kwrgFontStep", "kwrgShaderPipeline", "kwrgReloadTask"};
+    private static final int RELOAD_TASKS = 2;
+    private static final String[] WORK_ZONES = {"kwrgAtlasBatch", "kwrgFontStep", "kwrgReloadTask"};
 
     // The shader clock follows the presentation cadence even when frame extraction moves around within a slot.
     private static Overlay animationOverlay;
     private static long animationPeriod;
 
-    private final long[] jobCosts = {MILLIS, 2 * MILLIS, 2 * MILLIS, MILLIS};
+    private final long[] jobCosts = {MILLIS, 2 * MILLIS, MILLIS};
     private Overlay overlay;
     private long lastPresentation;
     private long renderCost;
@@ -39,7 +39,8 @@ public final class LoadingFramePacer {
         }
 
         if (vsync != vsyncRequested || refreshCountdown-- <= 0) {
-            int refresh = window.getRefreshRate();
+            var videoMode = window.getActiveVideoMode();
+            int refresh = videoMode == null ? 0 : Math.round(videoMode.getRefreshRate());
             if (vsync != vsyncRequested || refresh != displayRefresh) {
                 lastPresentation = 0L;
                 shortIntervals = 0;
@@ -53,7 +54,7 @@ public final class LoadingFramePacer {
 
         renderCost = Math.max(Math.min(renderNanos, 50 * MILLIS), renderCost * 9 / 10);
         period = periodFor(vanillaLimit);
-        if (lastPresentation == 0L || window.isMinimized()) {
+        if (lastPresentation == 0L || window.isIconified()) {
             return;
         }
 
@@ -94,8 +95,8 @@ public final class LoadingFramePacer {
         return current == animationOverlay ? Math.min(SECOND / 15, animationPeriod) : Math.min(50L, elapsedMillis) * MILLIS;
     }
 
-    public void runWork(BooleanSupplier atlas, BooleanSupplier fonts, BooleanSupplier shaders, BooleanSupplier tasks) {
-        BooleanSupplier[] lanes = {atlas, fonts, shaders, tasks};
+    public void runWork(BooleanSupplier atlas, BooleanSupplier fonts, BooleanSupplier tasks) {
+        BooleanSupplier[] lanes = {atlas, fonts, tasks};
         long deadline = lastPresentation + period - renderCost - 3 * MILLIS - workReserve;
         var profiler = Profiler.get();
         int idleLanes = 0;

@@ -560,12 +560,8 @@ public class DynamicIslandRenderer {
             int screenH = (int) (mc.getWindow().getGuiScaledHeight() / scale);
 
             if (skyblockerExtractMethod == null) {
-                for (Method m : tabLayer.getClass().getMethods()) {
-                    if (m.getName().equals("extractRenderStates") && m.getParameterCount() == 4) {
-                        skyblockerExtractMethod = m;
-                        break;
-                    }
-                }
+                skyblockerExtractMethod = tabLayer.getClass().getMethod(
+                        "extractRenderStates", GuiGraphicsExtractor.class, int.class, int.class, boolean.class);
             }
 
             graphics.pose().pushMatrix();

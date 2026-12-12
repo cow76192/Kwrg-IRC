@@ -24,7 +24,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,8 +35,8 @@ public class CookieMain implements ClientModInitializer {
 
     public static final KeyMapping openIrcKey = new KeyMapping(
             "key.kwrg.open_irc_screen",
-            InputConstants.Type.KEYSYM,
-            GLFW.GLFW_KEY_RIGHT_SHIFT,
+            InputConstants.Type.KEYBOARD,
+            InputConstants.KEY_RSHIFT,
             KeyMapping.Category.MISC
     );
 

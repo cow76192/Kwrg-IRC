@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.route;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -11,7 +12,6 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.List;
@@ -162,12 +162,12 @@ public abstract class SearchSelectionPane<T> {
 
     public final void mouseClicked(MouseButtonEvent click, boolean doubled) {
         dragging = false;
-        if (click.button() == 1) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
             close();
             return;
         }
 
-        if (click.button() != 0 || !ready()) return;
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || !ready()) return;
 
         if (done.contains(click.x(), click.y())) {
             done.press();
@@ -196,7 +196,7 @@ public abstract class SearchSelectionPane<T> {
     }
 
     public final void mouseReleased(MouseButtonEvent click) {
-        if (click.button() != 0) return;
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT) return;
         search.mouseReleased(click);
         dragging = false;
     }
@@ -208,7 +208,7 @@ public abstract class SearchSelectionPane<T> {
     }
 
     public final void keyPressed(KeyEvent input) {
-        if (input.key() == GLFW.GLFW_KEY_ESCAPE) close();
+        if (input.key() == InputConstants.KEY_ESCAPE) close();
         else if (ready()) search.keyPressed(input);
     }
 

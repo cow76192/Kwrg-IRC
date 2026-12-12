@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.pane;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorType;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
@@ -193,13 +194,13 @@ public class TextInfoPaneComponent extends BasePaneComponent {
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
         if (super.onMouseDown(click, doubled)) return true;
 
-        if (click.button() == 0 && this.clickAction != null) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && this.clickAction != null) {
             this.clickFeedback = 1.0f;
             this.clickAction.accept(this, click);
             return true;
         }
 
-        if (this.copyable && click.button() == 0) {
+        if (this.copyable && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.clickFeedback = 1.0f;
             String val = this.componentSupplier != null ? this.componentSupplier.get().getString() : (this.valueSupplier != null ? this.valueSupplier.get() : "");
             if (!val.isEmpty()) {

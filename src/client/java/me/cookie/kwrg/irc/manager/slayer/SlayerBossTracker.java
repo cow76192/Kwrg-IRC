@@ -6,7 +6,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.monster.Blaze;
-import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.entity.monster.spider.Spider;
@@ -40,7 +40,7 @@ final class SlayerBossTracker {
         REVENANT(Zombie.class, "REVENANT HORROR", "ATONED HORROR"),
         TARANTULA(Spider.class, "TARANTULA BROODFATHER"),
         CONJOINED(Spider.class, "CONJOINED BROOD"),
-        VOIDGLOOM(EnderMan.class, "VOIDGLOOM SERAPH"),
+        VOIDGLOOM(Enderman.class, "VOIDGLOOM SERAPH"),
         INFERNO(Blaze.class, "INFERNO DEMONLORD"),
         QUAZII(WitherSkeleton.class, "QUAZII"),
         TYPHOEUS(ZombifiedPiglin.class, "TYPHOEUS"),
@@ -49,7 +49,7 @@ final class SlayerBossTracker {
         SPIDER_MINIBOSS(Spider.class, true, "TARANTULA VERMIN", "TARANTULA BEAST", "MUTANT TARANTULA", "PRIMORDIAL VISCOUNT"),
         PRIMORDIAL_JOCKEY(Spider.class, true, "PRIMORDIAL JOCKEY"),
         WOLF_MINIBOSS(Wolf.class, true, "PACK ENFORCER", "SVEN FOLLOWER", "SVEN ALPHA", "FOLLOWER SOUL", "PRIMAL SOUL"),
-        ENDERMAN_MINIBOSS(EnderMan.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
+        ENDERMAN_MINIBOSS(Enderman.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
         BLAZE_MINIBOSS(Blaze.class, true, "FLARE DEMON", "KINDLEHEART DEMON", "BURNINGSOUL DEMON");
 
         private final Class<? extends LivingEntity> type;
@@ -106,10 +106,15 @@ final class SlayerBossTracker {
     List<LivingEntity> minibosses() { return minibosses; }
 
     boolean contains(Entity entity) {
-        if (entity == active || boss != null && entity == boss.body()) return true;
-        for (Mark demon : demons.values()) if (entity == demon.body()) return true;
+        if (isBossEntity(entity)) return true;
         for (LivingEntity miniboss : minibosses) if (entity == miniboss) return true;
         return false;
+    }
+
+    private boolean isBossEntity(Entity entity) {
+        if (entity == active || boss != null && entity == boss.body()) return true;
+        for (Mark demon : demons.values()) if (entity == demon.body()) return true;
+        return WolfSlayerManager.isEncounterWolf(entity);
     }
 
     void message(LocalPlayer player, String text) {
@@ -299,17 +304,48 @@ final class SlayerBossTracker {
         return false;
     }
 
-    private static List<Mark> matchMobs(List<LivingEntity> mobs, List<Label> labels) {
-        var byKind = new EnumMap<Kind, List<LivingEntity>>(Kind.class);
+    private List<Mark> matchMobs(List<LivingEntity> mobs, List<Label> labels) {
         var found = new IdentityHashMap<LivingEntity, Mark>();
+        var nameplates = new ArrayList<Label>();
         for (Label label : labels) {
             Kind kind = label.kind();
             if (kind == null) continue;
-            var candidates = byKind.computeIfAbsent(kind, ignored -> mobs.stream().filter(kind::matchesBody).toList());
-            LivingEntity body = SlayerNames.body(label.entity(), candidates, kind.miniboss);
-            if (body != null && (label.entity() != body || !found.containsKey(body))) found.put(body, new Mark(body, label));
+            if (label.entity() instanceof LivingEntity body && kind.matchesBody(body)) {
+                if (!kind.miniboss || !isBossEntity(body)) found.putIfAbsent(body, new Mark(body, label));
+            } else {
+                nameplates.add(label);
+            }
         }
+
+        nameplates.removeIf(label -> {
+            if (!(label.entity().getVehicle() instanceof LivingEntity body) || !label.kind().matchesBody(body)) return false;
+            Mark existing = found.get(body);
+            boolean miniboss = label.kind().miniboss;
+            if (mobs.contains(body) && (existing == null || existing.kind().miniboss == miniboss)
+                    && (!miniboss || !isBossEntity(body))) {
+                found.put(body, new Mark(body, label));
+            }
+            return true;
+        });
+
+        // Nearby nameplates can point to the same body when a boss and miniboss overlap.
+        matchNameplates(mobs, nameplates, found, false);
+        matchNameplates(mobs, nameplates, found, true);
         return List.copyOf(found.values());
+    }
+
+    private void matchNameplates(List<LivingEntity> mobs, List<Label> nameplates, Map<LivingEntity, Mark> found,
+                                 boolean miniboss) {
+        for (Label label : nameplates) {
+            Kind kind = label.kind();
+            if (kind.miniboss != miniboss) continue;
+            var candidates = mobs.stream().filter(kind::matchesBody).filter(body -> {
+                Mark existing = found.get(body);
+                return (existing == null || existing.kind().miniboss == miniboss) && (!miniboss || !isBossEntity(body));
+            }).toList();
+            LivingEntity body = SlayerNames.body(label.entity(), candidates, kind.miniboss);
+            if (body != null) found.put(body, new Mark(body, label));
+        }
     }
 
     private static Map<LivingEntity, Boolean> owners(List<Mark> marks, List<Label> labels, String playerName) {

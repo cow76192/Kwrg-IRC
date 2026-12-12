@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.waypoint;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -13,7 +14,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 import java.util.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
@@ -206,12 +206,12 @@ public final class RouteUpdatePane {
             return;
         }
 
-        if (click.button() == 1) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
             close();
             return;
         }
 
-        if (click.button() != 0 || progress() < 0.999f) {
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || progress() < 0.999f) {
             return;
         }
 
@@ -267,7 +267,7 @@ public final class RouteUpdatePane {
     }
 
     public void keyPressed(KeyEvent input) {
-        if (input.key() == GLFW.GLFW_KEY_ESCAPE) {
+        if (input.key() == InputConstants.KEY_ESCAPE) {
             close();
         }
     }

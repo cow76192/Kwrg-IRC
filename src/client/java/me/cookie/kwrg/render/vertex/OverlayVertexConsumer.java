@@ -1,8 +1,8 @@
 package me.cookie.kwrg.render.vertex;
 
-import com.mojang.blaze3d.GpuFormat;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.vertex.VertexFormat;
 import net.minecraft.util.ARGB;
 
 public record OverlayVertexConsumer(VertexConsumer delegate, float opacity) implements VertexConsumer {
@@ -46,6 +46,12 @@ public record OverlayVertexConsumer(VertexConsumer delegate, float opacity) impl
     @Override
     public VertexConsumer setUv2(int u, int v) {
         delegate.setUv2(u, v);
+        return this;
+    }
+
+    @Override
+    public VertexConsumer setUv3(float u, float v) {
+        delegate.setUv3(u, v);
         return this;
     }
 

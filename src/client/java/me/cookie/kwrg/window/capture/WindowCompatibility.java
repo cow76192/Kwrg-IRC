@@ -1,20 +1,13 @@
 package me.cookie.kwrg.window.capture;
 
-import org.lwjgl.glfw.GLFW;
+import org.lwjgl.sdl.SDLVideo;
 
 import java.util.Locale;
 
 /**
  * Keeps a captured Chromium window from being treated as fully covered by Minecraft.
- * Only Minecraft's own window is changed, through GLFW's public opacity API.
- *
- * GLFW implements this API for its Win32 OpenGL windows:
- * https://github.com/glfw/glfw/blob/3.4/src/win32_window.c
- * Chromium excludes layered windows with alpha below 255 from opaque occluders:
- * https://chromium.googlesource.com/chromium/src/+/main/ui/gfx/win/hwnd_util.cc
- * This is a compatibility workaround, not a guarantee that every source app renders
- * in the background. No source window, foreground state, or browser setting changes.
- * Call both methods only on Minecraft's main thread, before GLFW is terminated.
+ * Chromium excludes layered windows with alpha below 255 from opaque occluders.
+ * Call on Minecraft's main thread while the SDL window is alive.
  */
 public final class WindowCompatibility {
     private static final boolean WINDOWS = System.getProperty("os.name", "")
@@ -25,6 +18,11 @@ public final class WindowCompatibility {
     private static float originalOpacity, appliedOpacity;
 
     private WindowCompatibility() { }
+
+    public static boolean isExclusiveFullscreen(long window) {
+        return (SDLVideo.SDL_GetWindowFlags(window) & SDLVideo.SDL_WINDOW_FULLSCREEN) != 0
+                && SDLVideo.SDL_GetWindowFullscreenMode(window) != null;
+    }
 
     public static void update(long window, boolean requested) {
         if (!WINDOWS) return;
@@ -37,7 +35,7 @@ public final class WindowCompatibility {
         if (attemptedWindow == window && ownedWindow == 0) return;
 
         try {
-            if (GLFW.glfwGetWindowMonitor(window) != 0) {
+            if (isExclusiveFullscreen(window)) {
                 release(window);
                 return;
             }
@@ -46,24 +44,24 @@ public final class WindowCompatibility {
 
             if (attemptedWindow == window) {
                 if (ownedWindow != window) return;
-                float current = GLFW.glfwGetWindowOpacity(window);
+                float current = SDLVideo.SDL_GetWindowOpacity(window);
                 if (!Float.isFinite(current) || Math.abs(current - appliedOpacity) <= EPSILON) return;
-                // F11 can recreate/reset Win32 styles on the same GLFW window.
+                // F11 can reset Win32 styles on the same SDL window.
                 // Repair a reset to opaque, but respect another mod's opacity.
                 if (Math.abs(current - 1f) > EPSILON) { ownedWindow = 0; return; }
                 ownedWindow = 0;
             }
 
             attemptedWindow = window;
-            float previous = GLFW.glfwGetWindowOpacity(window);
+            float previous = SDLVideo.SDL_GetWindowOpacity(window);
             if (!Float.isFinite(previous) || Math.abs(previous - 1f) > EPSILON) return;
 
             originalOpacity = previous;
             ownedWindow = window;
             appliedOpacity = COMPATIBLE_OPACITY;
-            GLFW.glfwSetWindowOpacity(window, COMPATIBLE_OPACITY);
+            SDLVideo.SDL_SetWindowOpacity(window, COMPATIBLE_OPACITY);
 
-            float actual = GLFW.glfwGetWindowOpacity(window);
+            float actual = SDLVideo.SDL_GetWindowOpacity(window);
             if (!Float.isFinite(actual) || Math.abs(actual - COMPATIBLE_OPACITY) > EPSILON) {
                 restoreFailedAttempt(window);
                 return;
@@ -71,7 +69,6 @@ public final class WindowCompatibility {
 
             appliedOpacity = actual;
         } catch (LinkageError | RuntimeException unsupported) {
-            // GLFW may report platform failures through Minecraft's error callback.
             // Roll back once and do not retry or log on every render/tick.
             restoreFailedAttempt(window);
             attemptedWindow = window;
@@ -86,16 +83,16 @@ public final class WindowCompatibility {
 
         try {
             // Respect an opacity change another mod made after our adjustment.
-            float current = GLFW.glfwGetWindowOpacity(window);
+            float current = SDLVideo.SDL_GetWindowOpacity(window);
             if (Float.isFinite(current) && Math.abs(current - appliedOpacity) <= EPSILON)
-                GLFW.glfwSetWindowOpacity(window, originalOpacity);
+                SDLVideo.SDL_SetWindowOpacity(window, originalOpacity);
         } catch (LinkageError | RuntimeException ignored) { }
     }
 
     private static void restoreFailedAttempt(long window) {
         if (ownedWindow != window || window == 0) return;
         ownedWindow = 0;
-        try { GLFW.glfwSetWindowOpacity(window, originalOpacity); }
+        try { SDLVideo.SDL_SetWindowOpacity(window, originalOpacity); }
         catch (LinkageError | RuntimeException ignored) { }
     }
 

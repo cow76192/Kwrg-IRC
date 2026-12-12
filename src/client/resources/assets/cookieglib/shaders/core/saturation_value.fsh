@@ -1,9 +1,10 @@
 #version 330
+#extension GL_ARB_separate_shader_objects : require
 
-in vec2 localUv;
-flat in vec4 settings;
+layout(location = 0) in vec2 localUv;
+layout(location = 1) flat in vec4 settings;
 
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
 
 void main() {
     // 色相经过饱和度和明度计算后，再与面板背景混合。

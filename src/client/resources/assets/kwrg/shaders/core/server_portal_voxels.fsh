@@ -1,19 +1,20 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
 #define GRID_SIZE 16
-#moj_import <kwrg:server_portal.glsl>
-#moj_import <kwrg:voxel_geometry.glsl>
-#moj_import <kwrg:grass_palette.glsl>
-#moj_import <kwrg:portal_stage.glsl>
+#include <kwrg:server_portal.glsl>
+#include <kwrg:voxel_geometry.glsl>
+#include <kwrg:grass_palette.glsl>
+#include <kwrg:portal_stage.glsl>
 
-in vec2 faceUv;
-in vec3 localPosition;
-flat in vec4 tint;
-flat in int material;
-flat in int faceIndex;
-flat in float facet;
-flat in uvec4 contactFootprints;
-out vec4 fragColor;
+layout(location = 0) in vec2 faceUv;
+layout(location = 1) in vec3 localPosition;
+layout(location = 2) flat in vec4 tint;
+layout(location = 3) flat in int material;
+layout(location = 4) flat in int faceIndex;
+layout(location = 5) flat in float facet;
+layout(location = 6) flat in uvec4 contactFootprints;
+layout(location = 0) out vec4 fragColor;
 
 #ifdef PORTAL_CLOUDS
 void main() {

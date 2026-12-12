@@ -1,6 +1,6 @@
 package me.cookie.cookieGlib;
 
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.cursor.CursorType;
 import me.cookie.cookieGlib.internal.mixin.GuiExtractorAccessor;
 import net.minecraft.client.Minecraft;

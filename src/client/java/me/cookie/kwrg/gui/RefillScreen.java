@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.refill.ItemSelectionPane;
 import me.cookie.kwrg.gui.component.route.DeleteConfirmationPane;
@@ -25,7 +26,6 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -318,7 +318,7 @@ public final class RefillScreen extends OverlayScreen {
         }
         if (!revealed() || deletingRow != null) return;
 
-        boolean rightClick = click.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
+        boolean rightClick = click.button() == InputConstants.MOUSE_BUTTON_RIGHT;
         if (recording != null) {
             if (rightClick) recording = null;
             else recordHotkey(KeyInputs.nameOf(KeyInputs.from(click)));
@@ -418,7 +418,7 @@ public final class RefillScreen extends OverlayScreen {
         }
         if (deletingRow != null) return true;
         if (recording != null) {
-            recordHotkey(input.key() == GLFW.GLFW_KEY_ESCAPE ? "" : KeyInputs.nameOf(KeyInputs.from(input)));
+            recordHotkey(input.key() == InputConstants.KEY_ESCAPE ? "" : KeyInputs.nameOf(KeyInputs.from(input)));
             return true;
         }
         if (editor == null) return false;
@@ -430,7 +430,7 @@ public final class RefillScreen extends OverlayScreen {
     public void mouseReleased(MouseButtonEvent click) {
         if (selectionPane != null) selectionPane.mouseReleased(click);
         else if (editor != null) editor.mouseReleased(click);
-        if (click.button() == 0) draggingEditor = false;
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) draggingEditor = false;
     }
 
     @Override

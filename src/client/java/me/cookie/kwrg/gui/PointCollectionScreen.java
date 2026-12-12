@@ -1,5 +1,7 @@
 package me.cookie.kwrg.gui;
 
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.PointListDrag;
@@ -26,7 +28,6 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -639,7 +640,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             return;
         }
         pointDrag.clear();
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             scrollbarDrag.cancel();
         }
         draggedInput = null;
@@ -648,12 +649,12 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         }
 
         if (pendingNavigation != null) {
-            if (click.button() == 1) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
                 pendingNavigation = null;
                 return;
             }
 
-            if (click.button() != 0 || System.currentTimeMillis() - saveFailureAt < ANIMATION_MS) {
+            if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || System.currentTimeMillis() - saveFailureAt < ANIMATION_MS) {
                 return;
             }
 
@@ -681,7 +682,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             return;
         }
 
-        if (click.button() == 1 && pageTarget > 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT && pageTarget > 0) {
             clearDeleteConfirmation();
             back();
             return;
@@ -691,7 +692,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             if (namingClosing) {
                 return;
             }
-            if (click.button() == 1) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
                 closeRouteNaming();
                 return;
             }
@@ -699,11 +700,11 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             if (namingProgress() < 0.999f) {
                 return;
             }
-            if (click.button() == 0 && cancelRouteButton.contains(click.x(), click.y())) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && cancelRouteButton.contains(click.x(), click.y())) {
                 closeRouteNaming();
-            } else if (click.button() == 0 && saveRouteButton.contains(click.x(), click.y())) {
+            } else if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && saveRouteButton.contains(click.x(), click.y())) {
                 saveRouteName();
-            } else if (click.button() == 0) {
+            } else if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                 routeNameInput.setFocused(routeNameInput.isMouseOver(click.x(), click.y()));
                 if (routeNameInput.mouseClicked(click, doubled)) {
                     draggedInput = routeNameInput;
@@ -728,25 +729,25 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         }
 
         if (!insidePanel(click.x(), click.y())) {
-            if (click.button() == 1 || (pageTarget > 0 && click.button() == 0)) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT || (pageTarget > 0 && click.button() == InputConstants.MOUSE_BUTTON_LEFT)) {
                 closeOverlay();
             }
             return;
         }
 
-        if (click.button() == 0 && closeButton.contains(click.x(), click.y())) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && closeButton.contains(click.x(), click.y())) {
             closeButton.press();
             closeOverlay();
             return;
         }
 
         if (pageTarget > 0) {
-            if (click.button() == 0 && backButton.contains(click.x(), click.y())) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && backButton.contains(click.x(), click.y())) {
                 backButton.press();
                 back();
                 return;
             }
-            if (click.button() == 0 && addButton.contains(click.x(), click.y())) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && addButton.contains(click.x(), click.y())) {
                 if (!flush()) {
                     return;
                 }
@@ -797,7 +798,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
                     String name = pendingDelete.name == null || pendingDelete.name.isBlank() ? "未命名点位" : pendingDelete.name;
                     deleteConfirmation = new DeleteConfirmationPane(deleteSourcePoint.deleteButton(), "确认删除这个点位？", name);
                     deleteSourcePoint.hideDeleteButton(true);
-                } else if (click.button() == 0 && index >= 0 && index < points.size()) {
+                } else if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && index >= 0 && index < points.size()) {
                     RoutePointComponent point = points.get(index);
                     draggedInput = point.clickedInput(click.x(), click.y());
                     if (point.canDrag(click.x(), click.y())) {
@@ -809,13 +810,13 @@ public abstract class PointCollectionScreen extends OverlayScreen {
                 blurPoints();
             }
         } else {
-            if (click.button() == 0 && newRouteButton.contains(click.x(), click.y())) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && newRouteButton.contains(click.x(), click.y())) {
                 newRouteButton.press();
                 startRouteNaming(null, newRouteButton);
                 return;
             }
 
-            if (click.button() == 0 && directoryButton.contains(click.x(), click.y())) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && directoryButton.contains(click.x(), click.y())) {
                 directoryButton.press();
                 openDirectory();
                 return;
@@ -836,7 +837,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             }
 
             if (store.externalFile(row.path)) {
-                if (click.button() == 0 && row.importButton.contains(click.x(), click.y())) {
+                if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && row.importButton.contains(click.x(), click.y())) {
                     row.importButton.press();
                     try {
                         if (row.externalAction.equals("更新")) {
@@ -861,7 +862,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
                 return;
             }
 
-            if (click.button() == 1) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
                 row.surface.press();
                 if (store.importFile(row.path)) {
                     rebuildPoints();
@@ -871,7 +872,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
                     pageStartedAt = System.currentTimeMillis();
                 }
 
-            } else if (click.button() == 0) {
+            } else if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                 if (!store.supportsLines() && row.region.contains(click.x(), click.y())) {
                     row.region.press();
                     selectionPane = new RegionSelectionPane(row.region, store.regions(row.path), selected -> store.setRegions(row.path, selected));
@@ -912,7 +913,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     }
 
     public void mouseDragged(MouseButtonEvent click, double deltaX, double deltaY) {
-        if (click.button() == 0 && pointDrag.item() != null) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && pointDrag.item() != null) {
             updatePointDrag(click.x(), click.y(), System.currentTimeMillis());
             if (pointDrag.item() != null) return;
         }
@@ -938,7 +939,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             return;
         }
 
-        if (!interactive() || click.button() != 0 || draggedInput == null || pendingDelete != null || namingClosing && routeNameInput != null) {
+        if (!interactive() || click.button() != InputConstants.MOUSE_BUTTON_LEFT || draggedInput == null || pendingDelete != null || namingClosing && routeNameInput != null) {
             return;
         }
         // Keep forwarding to the pressed input even when the pointer leaves its bounds.
@@ -946,7 +947,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     }
 
     public void mouseReleased(MouseButtonEvent click) {
-        if (click.button() == 0 && pointDrag.item() != null) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && pointDrag.item() != null) {
             if (pointDrag.holding()) updatePointDrag(click.x(), click.y(), System.currentTimeMillis());
             dropPoint();
         }
@@ -961,7 +962,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
             return;
         }
 
-        if (click.button() != 0) {
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return;
         }
 
@@ -1019,15 +1020,15 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     @Override
     protected boolean handleModalKey(KeyEvent input) {
         if (pointDrag.holding()) {
-            if (input.key() == GLFW.GLFW_KEY_ESCAPE) cancelPointDrag();
+            if (input.key() == InputConstants.KEY_ESCAPE) cancelPointDrag();
             return true;
         }
 
         pointDrag.clear();
         if (pendingNavigation != null) {
-            if (input.key() == GLFW.GLFW_KEY_ESCAPE) {
+            if (input.key() == InputConstants.KEY_ESCAPE) {
                 pendingNavigation = null;
-            } else if (input.key() == GLFW.GLFW_KEY_ENTER && System.currentTimeMillis() - saveFailureAt >= ANIMATION_MS) {
+            } else if (input.key() == InputConstants.KEY_RETURN && System.currentTimeMillis() - saveFailureAt >= ANIMATION_MS) {
                 resolveSaveFailure(false);
             }
             return true;
@@ -1042,7 +1043,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         if (deletingPoint != null || deletingFile != null) return true;
 
         if (routeNameInput != null) {
-            if (!namingClosing && (input.key() == GLFW.GLFW_KEY_ESCAPE || namingProgress() >= 0.999f)) {
+            if (!namingClosing && (input.key() == InputConstants.KEY_ESCAPE || namingProgress() >= 0.999f)) {
                 handleEditorKey(input, routeNameInput, this::saveRouteName, this::closeRouteNaming);
             }
             return true;
@@ -1069,7 +1070,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
         if (isConfirmKey(input)) {
             flush();
             blurPoints();
-        } else if (input.key() == GLFW.GLFW_KEY_TAB && !points.isEmpty()) {
+        } else if (input.key() == InputConstants.KEY_TAB && !points.isEmpty()) {
             int focused = -1;
             for (int i = 0; i < points.size(); i++) {
                 if (points.get(i).focusedField() >= 0) {
@@ -1346,7 +1347,7 @@ public abstract class PointCollectionScreen extends OverlayScreen {
     private void openDirectory() {
         try {
             Files.createDirectories(store.getDir());
-            net.minecraft.util.Util.getPlatform().openPath(store.getDir());
+            Blaze3D.openPath(store.getDir());
         } catch (Exception e) { ChatNotifier.send("§c[Route] 打开目录失败 | " + e.getMessage(), NotificationType.ERR); }
     }
 

@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -426,7 +427,7 @@ public final class Navigator {
         BlockState state = stateAt(level, x, y, z);
         if (state.getBlock() instanceof DoorBlock) return !state.getValue(DoorBlock.OPEN);
         if (state.getBlock() instanceof FenceGateBlock) return !state.getValue(FenceGateBlock.OPEN);
-        return state.blocksMotion();
+        return !state.is(Blocks.COBWEB) && !state.is(Blocks.BAMBOO_SAPLING) && state.isSolid();
     }
 
     private static boolean fluid(Level level, BlockPos pos) {

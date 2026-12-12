@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.functions;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
@@ -14,7 +15,6 @@ import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 import me.cookie.kwrg.util.ServerPlayerList;
 import net.minecraft.client.Minecraft;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -166,8 +166,8 @@ public class PlayerFinderModule extends Module {
                         label.toString(),
                         PanelItemComponent.ItemType.TOGGLE,
                         (btn, click) -> {
-                            boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
-                            boolean isCtrlDown = (click.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0 || click.hasControlDown();
+                            boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
+                            boolean isCtrlDown = (click.modifiers() & InputConstants.MOD_CONTROL) != 0 || click.hasControlDown();
 
                             if (isShiftDown) {
                                 btn.dismiss(() -> {

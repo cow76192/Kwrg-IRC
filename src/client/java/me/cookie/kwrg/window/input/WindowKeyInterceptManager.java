@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
 import com.sun.jna.Platform;
 import me.cookie.kwrg.CookieMain;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.Map;
 import java.util.Set;
@@ -13,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Coordinates passive Win32 keyboard interceptors on top of {@link WindowKeyboardInput},
- * with automatic fallback to GLFW polling on non-Windows platforms or when native hooking fails.
+ * with SDL key-state polling when native interception is unavailable.
  */
 public final class WindowKeyInterceptManager {
     private static final CopyOnWriteArrayList<WindowKeyboardInput.KeyInterceptor> INTERCEPTORS = new CopyOnWriteArrayList<>();
@@ -24,7 +23,7 @@ public final class WindowKeyInterceptManager {
     private static final WindowKeyboardInput.KeyInterceptor DISPATCHER = new WindowKeyboardInput.KeyInterceptor() {
         @Override
         public boolean key(int key, int action, int modifiers) {
-            if (action == GLFW.GLFW_PRESS) {
+            if (action == InputConstants.PRESS) {
                 for (WindowKeyboardInput.KeyInterceptor interceptor : INTERCEPTORS) {
                     if (interceptor.key(key, action, modifiers)) {
                         OWNERS.put(key, interceptor);
@@ -34,7 +33,7 @@ public final class WindowKeyInterceptManager {
                 return false;
             }
 
-            WindowKeyboardInput.KeyInterceptor owner = action == GLFW.GLFW_RELEASE
+            WindowKeyboardInput.KeyInterceptor owner = action == InputConstants.RELEASE
                     ? OWNERS.remove(key)
                     : OWNERS.get(key);
             if (owner != null) {
@@ -108,12 +107,12 @@ public final class WindowKeyInterceptManager {
             @Override
             public boolean key(int key, int action, int modifiers) {
                 if (!matches(key)) return false;
-                if (action == GLFW.GLFW_PRESS) {
+                if (action == InputConstants.PRESS) {
                     if (!active) return false;
                     downKeys.add(key);
                     return true;
                 }
-                if (action == GLFW.GLFW_RELEASE) {
+                if (action == InputConstants.RELEASE) {
                     downKeys.remove(key);
                     return true;
                 }
@@ -159,7 +158,7 @@ public final class WindowKeyInterceptManager {
             if (nativeIntercepted) return !downKeys.isEmpty();
             if (window == null) return false;
             for (int key : keys) {
-                if (InputConstants.isKeyDown(window, key)) return true;
+                if (InputConstants.isKeyDown(key)) return true;
             }
             return false;
         }

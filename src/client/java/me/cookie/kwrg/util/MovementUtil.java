@@ -87,8 +87,8 @@ public final class MovementUtil {
     public static boolean isPhysicallyDown(KeyMapping key) {
         if (key == null || MC.getWindow() == null) return false;
         InputConstants.Key boundKey = InputConstants.getKey(key.saveString());
-        if (boundKey.getType() == InputConstants.Type.KEYSYM && boundKey.getValue() != InputConstants.UNKNOWN.getValue()) {
-            return InputConstants.isKeyDown(MC.getWindow(), boundKey.getValue());
+        if (boundKey.getType() == InputConstants.Type.KEYBOARD && boundKey.getValue() != InputConstants.UNKNOWN.getValue()) {
+            return InputConstants.isKeyDown(boundKey.getValue());
         }
         return false;
     }

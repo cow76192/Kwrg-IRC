@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -288,7 +289,7 @@ public class PanelItemComponent extends BaseGuiComponent {
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
         if (this.spawnProgress < 0.7f || this.isDismissing) return false;
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.clickFeedback = 1.0f;
             if (this.type == ItemType.TOGGLE) {
                 this.localToggled = !this.localToggled;
@@ -304,7 +305,7 @@ public class PanelItemComponent extends BaseGuiComponent {
                 }
             }
             return true;
-        } else if (click.button() == 1) {
+        } else if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
 //            System.out.println("[KWRG UI] >>> 右键打开三级配置菜单: " + this.title);
             if (this.rightClickAction != null) {
                 try {

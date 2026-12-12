@@ -1,5 +1,6 @@
 package me.cookie.kwrg.irc.manager;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.module.modules.cheat.FreecamModule;
 import me.cookie.kwrg.window.input.WindowKeyInterceptManager;
 import net.minecraft.client.Camera;
@@ -11,7 +12,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
-import org.lwjgl.glfw.GLFW;
 
 public final class FreecamManager {
     private static final ClientInput CAMERA_INPUT = new ClientInput() {
@@ -28,7 +28,7 @@ public final class FreecamManager {
     };
 
     private static final WindowKeyInterceptManager.KeyHoldGuard CTRL_GUARD =
-            WindowKeyInterceptManager.holdGuard(GLFW.GLFW_KEY_LEFT_CONTROL, GLFW.GLFW_KEY_RIGHT_CONTROL);
+            WindowKeyInterceptManager.holdGuard(InputConstants.KEY_LCONTROL, InputConstants.KEY_RCONTROL);
 
     private static LocalPlayer player;
     private static ClientLevel level;

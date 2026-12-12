@@ -1,16 +1,17 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
+#include <kwrg:loading_scene.glsl>
 
-out vec2 faceUv;
+layout(location = 0) out vec2 faceUv;
 #ifdef HOLOGRAM
-out float depth;
-flat out int kind;
-flat out vec4 tint;
+layout(location = 1) out float depth;
+layout(location = 2) flat out int kind;
+layout(location = 3) flat out vec4 tint;
 #else
-out vec3 localPosition;
-out vec3 toEye;
-flat out int face;
+layout(location = 4) out vec3 localPosition;
+layout(location = 5) out vec3 toEye;
+layout(location = 6) flat out int face;
 #endif
 
 vec3 facePoint(int faceIndex, vec2 corner) {
@@ -78,13 +79,13 @@ vec4 gridLine(Camera camera, int index) {
 
 void main() {
     Camera camera = sceneCamera();
-    faceUv = FACE_CORNERS[gl_VertexID % 6];
+    faceUv = FACE_CORNERS[gl_VertexIndex % 6];
     vec2 corner = faceUv * 2.0 - 1.0;
 #ifdef HOLOGRAM
-    int index = gl_InstanceID - Groups.w;
+    int index = gl_InstanceIndex - Groups.w;
     if (index < 0) {
         kind = 0;
-        gl_Position = gridLine(camera, gl_InstanceID);
+        gl_Position = gridLine(camera, gl_InstanceIndex);
         depth = gl_Position.w;
         return;
     }
@@ -132,7 +133,7 @@ void main() {
     gl_Position = project(camera, position);
     depth = gl_Position.w;
 #else
-    face = gl_VertexID / 6;
+    face = gl_VertexIndex / 6;
     localPosition = facePoint(face, corner) * HALF_EDGE;
     localPosition.y = -HALF_EDGE + (localPosition.y + HALF_EDGE) * (float(Groups.x) / float(GRID_SIZE));
     vec3 position = localPosition * blockScale();

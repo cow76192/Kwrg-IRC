@@ -3,15 +3,14 @@ package me.cookie.kwrg.mixin;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mojang.blaze3d.systems.GpuSurface;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.device.GpuSurface;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import me.cookie.kwrg.CookieMain;
 import me.cookie.kwrg.irc.manager.DanceRoomManager;
 import me.cookie.kwrg.render.utils.LoadingAtlasUpload;
 import me.cookie.kwrg.render.utils.LoadingAudio;
 import me.cookie.kwrg.render.utils.LoadingFontSets;
 import me.cookie.kwrg.render.utils.LoadingFramePacer;
-import me.cookie.kwrg.render.utils.LoadingShaderPipelines;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
 import net.minecraft.client.renderer.texture.TextureAtlas;
@@ -76,7 +75,6 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
         kwrg$loadingPacer.reset();
         LoadingAtlasUpload.step(client);
         LoadingFontSets.step(client);
-        LoadingShaderPipelines.step(client);
         original.call(client);
     }
 
@@ -94,7 +92,7 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
     }
 
     @WrapOperation(method = "renderFrame", at = @At(value = "INVOKE",
-            target = "Lcom/mojang/blaze3d/systems/GpuSurface;present()V"))
+            target = "Lcom/mojang/renderpearl/api/device/GpuSurface;present()V"))
     private void kwrg$pacePresent(GpuSurface surface, Operation<Void> original) {
         if (!kwrg$presentLoadingFrame) {
             original.call(surface);
@@ -109,7 +107,7 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
                 kwrg$loadingPacer.beforePresent(client.gui.overlay(), window, client.options.enableVsync().get(),
                         vanillaLimit, renderNanos);
             }
-            kwrg$usedLoadingLimiter = !window.isMinimized();
+            kwrg$usedLoadingLimiter = !window.isIconified();
         }
         original.call(surface);
         if (kwrg$usedLoadingLimiter) kwrg$loadingPacer.presented(System.nanoTime(), vanillaLimit);
@@ -124,13 +122,12 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
         if (LoadingAtlasUpload.isLoadingWithoutWorld(client)) {
             try (var ignored = Profiler.get().zone("kwrgLoadingWork")) {
                 kwrg$loadingPacer.runWork(() -> LoadingAtlasUpload.step(client),
-                        () -> LoadingFontSets.step(client), () -> LoadingShaderPipelines.step(client), this::pollTask);
+                        () -> LoadingFontSets.step(client), this::pollTask);
             }
         } else {
             kwrg$loadingPacer.reset();
             LoadingAtlasUpload.step(client);
             LoadingFontSets.step(client);
-            LoadingShaderPipelines.step(client);
             runAllTasks();
         }
     }
@@ -146,7 +143,6 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
         kwrg$loadingPacer.reset();
         LoadingAtlasUpload.close();
         LoadingAudio.close();
-        LoadingShaderPipelines.close();
     }
 
     @Inject(method = "tick", at = @At("HEAD"))

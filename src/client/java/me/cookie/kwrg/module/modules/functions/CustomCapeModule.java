@@ -1,5 +1,7 @@
 package me.cookie.kwrg.module.modules.functions;
 
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
@@ -10,8 +12,6 @@ import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
 import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
-import net.minecraft.util.Util;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -160,7 +160,7 @@ public class CustomCapeModule extends Module {
         ).bounds(new int[][]{{1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT}}));
 
         panel.child(TextInfoPaneComponent.header("披风文件 (建议 PNG/JPG, 比例 5:8)\n@数字 = 图片总帧数\n#数字 = 预设帧率\nShift+左键打开目录", (pane, click) -> {
-            boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+            boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
             if (isShiftDown) openCapeDir();
         }));
 
@@ -200,7 +200,7 @@ public class CustomCapeModule extends Module {
         Path dir = PlayerCustomizationManager.getCapeDir();
         try {
             if (!Files.exists(dir)) Files.createDirectories(dir);
-            Util.getPlatform().openPath(dir);
+            Blaze3D.openPath(dir);
             ChatNotifier.send("§a[Cape] 已打开目录: §f" + dir.toAbsolutePath(), NotificationType.SUCCESS);
         } catch (Exception e) {
             ChatNotifier.send("§c[Cape] 打开失败: " + e.getMessage(), NotificationType.ERR);
