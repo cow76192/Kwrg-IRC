@@ -16,7 +16,7 @@ public final class ServerPlayerList {
         return name != null && VALID_NAME.matcher(name).matches();
     }
 
-    private static boolean isNpcUuid(UUID id) {
+    public static boolean isNpcUuid(UUID id) {
         return id.version() == 2;
     }
 
