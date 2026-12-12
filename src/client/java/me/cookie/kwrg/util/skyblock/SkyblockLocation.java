@@ -1,6 +1,7 @@
 package me.cookie.kwrg.util.skyblock;
 
 import me.cookie.kwrg.irc.manager.ChatWaypointManager;
+import me.cookie.kwrg.util.ServerPackManager;
 import net.hypixel.modapi.HypixelModAPI;
 import net.hypixel.modapi.packet.impl.clientbound.event.ClientboundLocationPacket;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -37,6 +38,7 @@ public final class SkyblockLocation {
             String name = packet.getServerName();
             server = name == null ? "" : name;
             boolean skyblock = packet.getServerType().map(type -> type.name().equals("SKYBLOCK")).orElse(false);
+            if (!skyblock && !previousIsland.isEmpty()) ServerPackManager.leave();
             island = skyblock ? packet.getMode().orElse("") : "";
             if (!server.equals(previousServer) || !island.equals(previousIsland)) {
                 ChatWaypointManager.clear();
