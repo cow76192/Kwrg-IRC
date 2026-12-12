@@ -4,6 +4,8 @@
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"ServerResourceBypass",
+		"SkyblockItemModelMixin",
+		"accessor.CustomDataAccessor",
 		"PackRepositoryMixin",
 		"GuiGreetingMixin",
 		"ClientPacketListenerMixin",
