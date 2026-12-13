@@ -5,6 +5,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import com.mojang.authlib.properties.PropertyMap;
 import me.cookie.kwrg.mixin.accessor.CustomDataAccessor;
+import me.cookie.kwrg.module.modules.functions.PackDisablerModule;
 import me.cookie.kwrg.util.ServerPackManager;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.Minecraft;
@@ -95,10 +96,13 @@ public final class SkyblockItemModels {
         return skin != null && skin.texture != null ? skin.texture : item.texture;
     }
 
-    // The resolver has already given custom packs their turn. A loaded SkyBlock
-    // item icon is more specific than a legacy player-head mapping.
-    private static boolean hasItemIcon(Identifier original) {
-        return original.getPath().startsWith("item/")
+    // Check the ID, since actual hoppers share the legacy Tuba model.
+    private static boolean preferIcon(Identifier original, CompoundTag tag, Appearance item) {
+        boolean enabled = switch (tag.getStringOr("id", "")) {
+            case "WEIRD_TUBA", "WEIRDER_TUBA" -> PackDisablerModule.CONFIG.get().packDisablerTubaIcons;
+            default -> "player_head".equals(item.model.getPath()) && PackDisablerModule.CONFIG.get().packDisablerHeadIcons;
+        };
+        return enabled && original.getPath().startsWith("item/")
                 && !(Minecraft.getInstance().getModelManager().getItemModel(original) instanceof MissingItemModel);
     }
 
@@ -108,8 +112,8 @@ public final class SkyblockItemModels {
         if (tag == null) return original;
         Appearance item = lookup(tag, "id");
         if (item == null) return !tag.contains("id") && tag.contains("quiver_arrow") ? ARROW : original;
+        if (preferIcon(original, tag, item)) return original;
         if ("player_head".equals(item.model.getPath())) {
-            if (hasItemIcon(original)) return original;
             if (!stack.has(DataComponents.PROFILE) && texture(tag, item) == null) return original;
         }
         return item.model;
@@ -121,7 +125,7 @@ public final class SkyblockItemModels {
         CompoundTag tag = data(stack);
         if (tag == null) return null;
         Appearance item = lookup(tag, "id");
-        if (item == null || !"player_head".equals(item.model.getPath()) || hasItemIcon(original)) return null;
+        if (item == null || !"player_head".equals(item.model.getPath()) || preferIcon(original, tag, item)) return null;
         String hash = texture(tag, item);
         return hash == null ? null : PROFILES.computeIfAbsent(hash, SkyblockItemModels::createProfile);
     }
