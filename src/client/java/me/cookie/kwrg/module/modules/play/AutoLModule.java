@@ -39,7 +39,7 @@ public class AutoLModule extends Module {
     @Override
     public void onExecute() {
         CONFIG.update(config -> config.autoLEnabled = !config.autoLEnabled);
-        ChatNotifier.send(CONFIG.get().autoLEnabled ? "\u00a7a autoL 已开启" : "\u00a7e autoL 已关闭", NotificationType.SUCCESS);
+        ChatNotifier.send(CONFIG.get().autoLEnabled ? "§a autoL 已开启" : "§e autoL 已关闭", NotificationType.SUCCESS);
     }
 
     @Override
@@ -51,7 +51,7 @@ public class AutoLModule extends Module {
         panel.clearChildren();
 
         panel.child(new PanelItemComponent(
-                "\u5f00\u542f autoL",
+                "§a 开启 autoL",
                 PanelItemComponent.ItemType.TOGGLE,
                 (btn, click) -> {
                     CONFIG.update(config -> config.autoLEnabled = !config.autoLEnabled);
@@ -66,8 +66,8 @@ public class AutoLModule extends Module {
         TextInputPaneComponent textPane = new TextInputPaneComponent("Enter\u4fdd\u5b58|Shift\u70b9\u51fb\u6e05\u7a7a|\u53f3\u952e\u590d\u5236", submitted -> {
             CONFIG.update(config -> config.autoLText = submitted);
             editing[0] = submitted;
-            ChatNotifier.send("\u00a7a \u5df2\u4fdd\u5b58 autoL \u6587\u672c: \u00a7f" + submitted, NotificationType.SUCCESS);
-        }, "autoL\u6587\u672c") {
+            ChatNotifier.send("§a 已保存 autoL 文本: §f" + submitted, NotificationType.SUCCESS);
+        }, "autoL文本") {
             @Override
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
                 boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
@@ -75,7 +75,7 @@ public class AutoLModule extends Module {
                     setText("");
                     CONFIG.update(config -> config.autoLText = "");
                     editing[0] = "";
-                    ChatNotifier.send("\u00a7e \u5df2\u6e05\u7a7a autoL \u6587\u672c \u00a77", NotificationType.INFO);
+                    ChatNotifier.send("§e 已清空 autoL 文本 §7", NotificationType.INFO);
                     return true;
                 }
                 return super.onMouseDown(click, doubled);
@@ -86,18 +86,16 @@ public class AutoLModule extends Module {
             textPane.setText(editing[0]);
         }
         textPane.onTextChanged(value -> editing[0] = value);
-        textPane.onRightClick(() -> copyValue("autoL\u6587\u672c", textPane.getText()));
+        textPane.onRightClick(() -> copyValue("autoL文本", textPane.getText()));
         panel.child(textPane);
 
         panel.child(new TextInfoPaneComponent(
-                "\u6548\u679c\u9884\u89c8 (\u70b9\u51fb\u590d\u5236)",
+                "§a 效果预览 (点击复制)",
                 () -> Component.literal(ColorUtil.styledLegacyText(EmojiUtil.replaceShortcodes(editing[0]))),
-                () -> copyValue("\u6548\u679c\u9884\u89c8", editing[0])
+                () -> copyValue("效果预览", editing[0])
         ));
 
-        panel.child(new PanelItemComponent("\u53d1\u9001\u6d4b\u8bd5", AutoLManager::sendTest));
-
-        panel.child(TextInfoPaneComponent.header("\u4ec5\u526f\u672c\u5185\u3001\u4ec5\u961f\u53cb\u6b7b\u4ea1\u89e6\u53d1\n\u516c\u5c4f\u540e\u7f00\u4f1a\u8ffd\u52a0\u5230 autoL \u6d88\u606f\u540e"));
+        panel.child(new PanelItemComponent("§b 发送测试", AutoLManager::sendTest));
     }
 
     private static String getConfiguredText() {
@@ -108,6 +106,6 @@ public class AutoLModule extends Module {
     private static void copyValue(String label, String value) {
         String text = value != null ? value : "";
         Minecraft.getInstance().keyboardHandler.setClipboard(text);
-        ChatNotifier.send("\u00a7a \u5df2\u590d\u5236 " + label + ": \u00a7f" + text, NotificationType.SUCCESS);
+        ChatNotifier.send("§a 已复制 " + label + ": §f" + text, NotificationType.SUCCESS);
     }
 }

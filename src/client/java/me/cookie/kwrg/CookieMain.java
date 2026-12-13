@@ -83,7 +83,6 @@ public class CookieMain implements ClientModInitializer {
             HarpManager.onTick(client);
             AntiNickManager.onTick(client);
             RefillManager.onTick(client);
-            AutoLManager.onTick(client);
             ParticleLyricsModule.tick();
         });
 

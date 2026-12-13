@@ -25,7 +25,6 @@ public final class AutoLManager {
 
     private static final Map<String, Long> LAST_FIRED = new ConcurrentHashMap<>();
 
-    private static volatile String pendingText = null;
     private static volatile long lastSentAt = 0L;
 
     private AutoLManager() {}
@@ -35,21 +34,11 @@ public final class AutoLManager {
         Minecraft.getInstance().execute(() -> handleSystemChat(message));
     }
 
-    public static void onTick(Minecraft client) {
-        String text = pendingText;
-        if (text == null) return;
-        pendingText = null;
-
-        if (client == null || client.player == null || client.player.connection == null) return;
-
-        String command = PARTY_CHAT_PREFIX + text;
-        if (command.length() > MAX_COMMAND_LENGTH) return;
-        client.player.connection.sendCommand(command);
+    public static void sendTest() {
+        sendPartyMessage(buildText(settings()));
     }
 
-    public static void sendTest() {
-        AutoLModule.Settings settings = settings();
-        String text = buildText(settings);
+    private static void sendPartyMessage(String text) {
         if (text.isEmpty()) return;
 
         Minecraft client = Minecraft.getInstance();
@@ -61,7 +50,6 @@ public final class AutoLManager {
     }
 
     public static void reset() {
-        pendingText = null;
         lastSentAt = 0L;
         LAST_FIRED.clear();
     }
@@ -90,7 +78,8 @@ public final class AutoLManager {
             if (!isPartyMember(name)) continue;
             if (!accept(name, cooldownMs(settings))) continue;
 
-            pendingText = text;
+            sendPartyMessage(text);
+            return;
         }
     }
 
