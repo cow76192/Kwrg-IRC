@@ -1,6 +1,8 @@
 package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
+import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.module.Category;
@@ -17,6 +19,8 @@ public final class PackDisablerModule extends Module {
 
     public static final class Settings {
         public boolean packDisablerEnabled = true;
+        public boolean packDisablerHeadIcons = true;
+        public boolean packDisablerTubaIcons = true;
     }
 
     public PackDisablerModule() {
@@ -33,6 +37,19 @@ public final class PackDisablerModule extends Module {
     public void onExecute() {
         CONFIG.update(settings -> settings.packDisablerEnabled = !settings.packDisablerEnabled);
         sync();
+    }
+
+    @Override
+    public void buildTertiaryUI(TertiaryPanelComponent panel) {
+        panel.clearChildren();
+        panel.setPanelWidth(222);
+        panel.child(TextInfoPaneComponent.header("自定义材质未覆盖时"));
+        panel.child(new PanelItemComponent("头颅类优先用官方图标", PanelItemComponent.ItemType.TOGGLE,
+                () -> CONFIG.update(s -> s.packDisablerHeadIcons = !s.packDisablerHeadIcons),
+                null, () -> CONFIG.get().packDisablerHeadIcons));
+        panel.child(new PanelItemComponent("Tuba 系列优先用官方图标", PanelItemComponent.ItemType.TOGGLE,
+                () -> CONFIG.update(s -> s.packDisablerTubaIcons = !s.packDisablerTubaIcons),
+                null, () -> CONFIG.get().packDisablerTubaIcons));
     }
 
     @Override
