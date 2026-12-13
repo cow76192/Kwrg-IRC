@@ -11,6 +11,11 @@ import org.spongepowered.asm.mixin.Unique;
 public class AvatarRenderStateMixin implements KwrgAvatarState {
     @Unique private RenderType kwrg$customCape = null;
     @Unique private Identifier kwrg$customElytra = null;
+    @Unique private boolean kwrg$spin = false;
+    @Unique private float kwrg$spinX = 0.0f;
+    @Unique private float kwrg$spinY = 0.0f;
+    @Unique private float kwrg$spinZ = 0.0f;
+    @Unique private boolean kwrg$wine = false;
 
     @Override
     public RenderType kwrg$getCustomCape() {
@@ -30,5 +35,55 @@ public class AvatarRenderStateMixin implements KwrgAvatarState {
     @Override
     public void kwrg$setCustomElytra(Identifier texture) {
         this.kwrg$customElytra = texture;
+    }
+
+    @Override
+    public boolean kwrg$isSpin() {
+        return kwrg$spin;
+    }
+
+    @Override
+    public void kwrg$setSpin(boolean spin) {
+        this.kwrg$spin = spin;
+    }
+
+    @Override
+    public float kwrg$getSpinX() {
+        return kwrg$spinX;
+    }
+
+    @Override
+    public void kwrg$setSpinX(float spinX) {
+        this.kwrg$spinX = spinX;
+    }
+
+    @Override
+    public float kwrg$getSpinY() {
+        return kwrg$spinY;
+    }
+
+    @Override
+    public void kwrg$setSpinY(float spinY) {
+        this.kwrg$spinY = spinY;
+    }
+
+    @Override
+    public float kwrg$getSpinZ() {
+        return kwrg$spinZ;
+    }
+
+    @Override
+    public void kwrg$setSpinZ(float spinZ) {
+        this.kwrg$spinZ = spinZ;
+    }
+
+    @Override
+    public boolean kwrg$isWine() {
+        return kwrg$wine;
+    }
+
+    @Override
+    public void kwrg$setWine(boolean wine) {
+        this.kwrg$wine = wine;
     }
 }
