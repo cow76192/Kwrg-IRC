@@ -105,6 +105,10 @@ public class PlayerFinderManager {
         return new ArrayList<>(all.values());
     }
 
+    public static List<String> getPartyMembers() {
+        return new ArrayList<>(TEMP_TARGETS.values());
+    }
+
     public static void toggleStarred(String username) {
         if (username == null || username.isBlank()) return;
         String clean = username.trim().toLowerCase(Locale.ROOT);

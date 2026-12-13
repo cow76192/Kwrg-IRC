@@ -113,7 +113,7 @@ public final class AutoLManager {
     }
 
     private static boolean isPartyMember(String name) {
-        List<String> players = PlayerFinderManager.getPlayers();
+        List<String> players = PlayerFinderManager.getPartyMembers();
         if (players == null || players.isEmpty()) return true;
         for (String player : players) {
             if (player != null && player.equalsIgnoreCase(name)) return true;
@@ -125,7 +125,7 @@ public final class AutoLManager {
         if (settings == null) return "";
         String raw = settings.autoLText;
         if (raw == null || raw.isBlank()) return "";
-        return ColorUtil.styledLegacyText(EmojiUtil.replaceShortcodes(raw)).trim();
+        return ColorUtil.convertLegacyCodes(EmojiUtil.replaceShortcodes(raw), false).trim();
     }
 
     private static int cooldownMs(AutoLModule.Settings settings) {
