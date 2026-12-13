@@ -45,6 +45,10 @@ public final class ServerPackManager {
     private static long session;
     private static boolean localModels;
 
+    public static boolean isManaged(String id) {
+        return id.startsWith("file/server_") && MANAGED.matcher(id).matches();
+    }
+
     public static boolean useLocalModels() {
         return localModels;
     }
@@ -53,7 +57,7 @@ public final class ServerPackManager {
         localModels = false;
         Minecraft mc = Minecraft.getInstance();
         // Keep the current official assets available until the server pops them or we disconnect.
-        if (mc.options.resourcePacks.removeIf(name -> MANAGED.matcher(name).matches())) mc.options.save();
+        if (mc.options.resourcePacks.removeIf(ServerPackManager::isManaged)) mc.options.save();
         if (currentPack == null) deselect(mc);
         mc.reloadResourcePacks();
     }
@@ -61,7 +65,7 @@ public final class ServerPackManager {
     private static boolean deselect(Minecraft mc) {
         var repository = mc.getResourcePackRepository();
         var selected = new ArrayList<>(repository.getSelectedIds());
-        if (!selected.removeIf(name -> MANAGED.matcher(name).matches())) return false;
+        if (!selected.removeIf(ServerPackManager::isManaged)) return false;
         repository.setSelected(selected);
         return true;
     }
@@ -202,7 +206,7 @@ public final class ServerPackManager {
         if (!repository.isAvailable(id)) return CompletableFuture.completedFuture(Action.FAILED_RELOAD);
         var previous = new ArrayList<>(repository.getSelectedIds());
         var selected = new ArrayList<>(previous);
-        selected.removeIf(name -> MANAGED.matcher(name).matches());
+        selected.removeIf(ServerPackManager::isManaged);
         selected.add(id);
         repository.setSelected(selected);
         return mc.reloadResourcePacks().handleAsync((ignored, error) -> {
@@ -212,8 +216,8 @@ public final class ServerPackManager {
                 return Action.FAILED_RELOAD;
             }
             if (localModels || (currentPack == null && PackDisablerModule.enabled())) {
-                mc.options.resourcePacks.removeIf(name -> MANAGED.matcher(name).matches());
-                mc.options.resourcePacks.add(id);
+                mc.options.resourcePacks.removeIf(ServerPackManager::isManaged);
+                mc.options.resourcePacks.add(mc.options.resourcePacks.indexOf("vanilla") + 1, id);
                 mc.options.save();
             }
             for (String old : previous) {

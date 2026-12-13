@@ -7,6 +7,7 @@ import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ServerPackManager;
+import me.cookie.kwrg.util.skyblock.SkyblockItemModels;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 
@@ -20,6 +21,7 @@ public final class PackDisablerModule extends Module {
 
     public PackDisablerModule() {
         super("packDisabler", Category.FUNCTIONS, PanelItemComponent.ItemType.TOGGLE, PackDisablerModule::enabled, CONFIG);
+        SkyblockItemModels.init();
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ServerPackManager.leave());
     }
 
