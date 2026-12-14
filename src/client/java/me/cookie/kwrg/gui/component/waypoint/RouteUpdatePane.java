@@ -1,7 +1,6 @@
 package me.cookie.kwrg.gui.component.waypoint;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -16,12 +15,13 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 import java.util.*;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Batch or per-node decisions; grows from the source update button and shrinks back into it. */
 public final class RouteUpdatePane {
     private final RouteButtonComponent source;
     private final RouteButtonComponent.Bounds origin;
-    private final Color originColor;
+    private final GuiColor originColor;
     private final WaypointRouteUpdate plan;
     private final List<WaypointRouteUpdate.Issue> issues;
     private final Runnable applied;
@@ -84,7 +84,7 @@ public final class RouteUpdatePane {
         apply();
     }
 
-    public void render(OwoUIGraphics graphics, int mouseX, int mouseY, int panelX, int panelY, int panelW, int panelH) {
+    public void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, int panelX, int panelY, int panelW, int panelH) {
         width = Math.min(460, panelW - 24);
         height = Math.min(320, panelH - 24);
         x = panelX + (panelW - width) / 2;
@@ -111,7 +111,7 @@ public final class RouteUpdatePane {
                 graphics,
                 currentX, currentY, currentW, currentH,
                 AnimationUtil.lerp(p, 5, 10),
-                AnimationUtil.lerpColor(p, originColor, Color.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
+                AnimationUtil.lerpColor(p, originColor, GuiColor.ofArgb(AnimationUtil.opaqueArgb(GuiThemeService.dialogBg()))),
                 AnimationUtil.withAlpha(GuiThemeService.regionBorder(), 0x88)
         );
 
@@ -136,7 +136,7 @@ public final class RouteUpdatePane {
         graphics.pose().translate(-x, -y);
         graphics.enableScissor(x, y, x + width, y + height);
 
-        OwoUIGraphics content = RenderUtil.withOpacity(graphics, alpha);
+        GuiGraphicsExtractor content = RenderUtil.withOpacity(graphics, alpha);
         RenderUtil.drawSmoothText(content, "更新点位集 · " + (perNode ? "逐个决定" : "确认变更"), x + 16, y + 15, AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
         long deletions = issues.stream().filter(issue -> issue.kind() == WaypointRouteUpdate.Kind.DELETED).count();
 

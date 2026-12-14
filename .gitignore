@@ -109,17 +109,17 @@ __pycache__/
 # 本地窗口回归测试与任务入口
 /src/windowTest/
 /gradle/window-checks.gradle
-/docs/svg-chat-render.docx
 /test.svg
 /test_svg1.svg
 /test_svg2.svg
+/docs/svg-chat-render.docx
 
 # ---------------------------------------------------------------------------
-# Codex / DSH 工作流插件包：本地未完成的原型，只在本机运行，不入远端
-# （tools/dsh 是本地 prototype，与模组功能无关）
+# DSH / Codex 审查插件本地工作副本：仅本机使用，不进远端
+# （tools/dsh 为未完成的插件原型，AGENTS.md 与 docs/dsh-*.md 为本地协作说明）
 # ---------------------------------------------------------------------------
-
 /tools/dsh/
+/.github/workflows/dsh-review.yml
 /AGENTS.md
 /docs/dsh-codex.md
-/.github/workflows/dsh-review.yml
+/docs/pr256-failure-report.md

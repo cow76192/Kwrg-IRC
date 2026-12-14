@@ -1,7 +1,6 @@
 package me.cookie.kwrg.render;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -167,8 +166,8 @@ public class DynamicIslandRenderer {
     private static float curRenderW = 0;
     private static float curRenderH = 0;
     private static float curCornerRadius = 10.0f;
-    private static Color curBgColor = Color.ofRgb(0x11161F);
-    private static Color curBorderColor = Color.ofRgb(0x5498B2);
+    private static GuiColor curBgColor = GuiColor.ofRgb(0x11161F);
+    private static GuiColor curBorderColor = GuiColor.ofRgb(0x5498B2);
 
     private static boolean isScissorActive = false;
     private static GuiGraphicsExtractor currentFrameExtractor = null;
@@ -527,8 +526,8 @@ public class DynamicIslandRenderer {
 
         int bgAlpha = (int) (Mth.lerp(tabEase, 230f, 245f) * currentAlpha);
         int borderAlpha = (int) ((210.0f + tabEase * 35.0f) * currentAlpha);
-        curBgColor = Color.ofArgb(ARGB.color(bgAlpha, bgR, bgG, bgB));
-        curBorderColor = Color.ofArgb(ARGB.color(borderAlpha, borderR, borderG, borderB));
+        curBgColor = GuiColor.ofArgb(ARGB.color(bgAlpha, bgR, bgG, bgB));
+        curBorderColor = GuiColor.ofArgb(ARGB.color(borderAlpha, borderR, borderG, borderB));
     }
 
     public static void markSkyblockerTabRendered() {
@@ -639,7 +638,7 @@ public class DynamicIslandRenderer {
     public static void renderTabBackgroundDirect() {
         if (!isTabFeatureOn()) return;
         if (currentFrameExtractor != null && tabProgress > 0.005f && curRenderW > 0) {
-            OwoUIGraphics graphics = OwoUIGraphics.of(currentFrameExtractor);
+            GuiGraphicsExtractor graphics = currentFrameExtractor;
             if (isShadowEnabled()) {
                 RenderUtil.drawSoftDropShadow(graphics, curRenderX, curRenderY, curRenderW, curRenderH, curCornerRadius,
                         shadowBlur * 1.5f, shadowOffsetY * 1.5f, shadowBaseAlpha, currentAlpha);
@@ -667,7 +666,7 @@ public class DynamicIslandRenderer {
     public static void beginTabScissorDirect() {
         if (!isTabFeatureOn()) return;
         if (currentFrameExtractor != null && curRenderW > 0) {
-            OwoUIGraphics graphics = OwoUIGraphics.of(currentFrameExtractor);
+            GuiGraphicsExtractor graphics = currentFrameExtractor;
             int sX1 = (int) Math.floor(curRenderX + 1.0f);
             int sY1 = (int) Math.floor(curRenderY + 1.0f);
             int sX2 = (int) Math.ceil(curRenderX + curRenderW - 1.0f);
@@ -681,7 +680,7 @@ public class DynamicIslandRenderer {
 
     public static void endTabScissorDirect() {
         if (isScissorActive && currentFrameExtractor != null) {
-            OwoUIGraphics graphics = OwoUIGraphics.of(currentFrameExtractor);
+            GuiGraphicsExtractor graphics = currentFrameExtractor;
             graphics.disableScissor();
             isScissorActive = false;
         }
@@ -759,7 +758,7 @@ public class DynamicIslandRenderer {
             HardwareMetricsTracker.onRenderFrame(mc);
         }
 
-        OwoUIGraphics graphics = OwoUIGraphics.of(extractor);
+        GuiGraphicsExtractor graphics = extractor;
 
         long nowTime = System.currentTimeMillis();
         float dt = (nowTime - lastFrameTime) / 1000.0f;

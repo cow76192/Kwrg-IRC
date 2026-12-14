@@ -1,25 +1,18 @@
 package me.cookie.kwrg.gui.component.pane;
 
-import io.wispforest.owo.ui.component.ColorPickerComponent;
-import io.wispforest.owo.ui.container.FlowLayout;
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.Insets;
-import io.wispforest.owo.ui.core.Sizing;
-import io.wispforest.owo.ui.core.Surface;
-import io.wispforest.owo.ui.core.UIComponent;
+import me.cookie.cookieGlib.ui.UiColorPicker;
+import me.cookie.cookieGlib.ui.UiComponent;
+import me.cookie.cookieGlib.ui.UiContainer;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.util.ColorUtil;
 
 import java.util.function.Consumer;
 
-public class ColorSettingComponent extends FlowLayout {
+public class ColorSettingComponent extends UiContainer {
 
-    private final ColorPickerComponent picker;
-    private TextInfoPaneComponent hexPane;
-    private TextInfoPaneComponent rgbPane;
+    private final UiColorPicker picker;
 
     private int currentRgbInt = GuiThemeService.pickerDefault();
-    private boolean updatingFromCode = false;
 
     public ColorSettingComponent(String initialColorStr, Consumer<String> onColorChanged) {
         this(initialColorStr, onColorChanged, true);
@@ -38,67 +31,50 @@ public class ColorSettingComponent extends FlowLayout {
      * @param customPanes     自定义 Pane 列表
      */
     public ColorSettingComponent(String initialColorStr, Consumer<String> onColorChanged,
-                                 Consumer<String> onPickerUpdated, UIComponent... customPanes) {
+                                 Consumer<String> onPickerUpdated, UiComponent... customPanes) {
         this(initialColorStr, onColorChanged, false, onPickerUpdated, customPanes);
     }
 
     private ColorSettingComponent(String initialColorStr, Consumer<String> onColorChanged,
-                                  boolean showInfoPanes, Consumer<String> onPickerUpdated, UIComponent... customPanes) {
-        super(Sizing.fill(100), Sizing.content(), Algorithm.VERTICAL);
-        this.margins(Insets.of(2, 0, 0, 0));
-        this.surface(Surface.BLANK);
+                                  boolean showInfoPanes, Consumer<String> onPickerUpdated, UiComponent... customPanes) {
+        super(FILL, CONTENT);
+        this.verticalMargins(2, 0);
 
         boolean hasCustom = customPanes != null && customPanes.length > 0;
         boolean effectiveShowInfo = !hasCustom && showInfoPanes;
 
-        this.picker = new ColorPickerComponent();
-        this.picker.sizing(Sizing.fill(100), Sizing.fixed(120));
-        this.picker.selectorWidth(12);
-        this.picker.selectorPadding(6);
-        this.picker.showAlpha(false);
-        this.picker.margins(Insets.bottom(effectiveShowInfo || hasCustom ? 6 : 2));
-
         java.awt.Color currentColor = ColorUtil.parseSingleColor(initialColorStr);
         if (currentColor != null) {
             this.currentRgbInt = currentColor.getRGB() & 0xFFFFFF;
-            this.picker.selectedColor(Color.ofRgb(this.currentRgbInt));
-        } else {
-            this.picker.selectedColor(Color.ofRgb(GuiThemeService.pickerDefault()));
         }
 
+        this.picker = new UiColorPicker(this.currentRgbInt, rgb -> {
+            this.currentRgbInt = rgb;
+            String hex = getHex();
+            if (onPickerUpdated != null) {
+                onPickerUpdated.accept(hex);
+            }
+            if (onColorChanged != null) {
+                onColorChanged.accept(hex);
+            }
+        });
+        this.picker.verticalMargins(0, effectiveShowInfo || hasCustom ? 6 : 2);
         this.child(this.picker);
 
         // 挂载自定义 Pane
         if (hasCustom) {
-            for (UIComponent pane : customPanes) {
+            for (UiComponent pane : customPanes) {
                 if (pane != null) {
                     this.child(pane);
                 }
             }
         } else if (effectiveShowInfo) {
-            this.hexPane = new TextInfoPaneComponent("HEX", this::getHex);
-            this.rgbPane = new TextInfoPaneComponent("RGB", this::getRgb);
-            this.child(this.hexPane);
-            this.child(this.rgbPane);
+            this.child(new TextInfoPaneComponent("HEX", this::getHex));
+            this.child(new TextInfoPaneComponent("RGB", this::getRgb));
         }
-
-        // 调色盘滑动监听
-        this.picker.onChanged().subscribe(newColor -> {
-            if (this.updatingFromCode) return;
-
-            this.currentRgbInt = newColor.rgb() & 0xFFFFFF;
-            String hex = getHex();
-
-            if (onPickerUpdated != null) {
-                onPickerUpdated.accept(hex);
-            }
-
-            if (onColorChanged != null) {
-                onColorChanged.accept(hex);
-            }
-        });
     }
 
+    /** 同步外部颜色，保留独立的设置保存回调。 */
     public void setColorFromExternal(String colorStr, Consumer<String> onColorChanged) {
         java.awt.Color c = ColorUtil.parseSingleColor(colorStr);
         if (c == null) return;
@@ -107,9 +83,7 @@ public class ColorSettingComponent extends FlowLayout {
         if (this.currentRgbInt == newRgb) return;
 
         this.currentRgbInt = newRgb;
-        this.updatingFromCode = true;
-        this.picker.selectedColor(Color.ofRgb(this.currentRgbInt));
-        this.updatingFromCode = false;
+        this.picker.setColor(this.currentRgbInt);
 
         String hex = getHex();
         if (onColorChanged != null) {
@@ -132,7 +106,4 @@ public class ColorSettingComponent extends FlowLayout {
         return this.currentRgbInt;
     }
 
-    public ColorPickerComponent getPicker() {
-        return this.picker;
-    }
 }

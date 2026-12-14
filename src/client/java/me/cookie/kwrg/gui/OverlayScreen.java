@@ -1,15 +1,18 @@
 package me.cookie.kwrg.gui;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
+import me.cookie.kwrg.gui.component.route.RouteButtonComponent;
+import me.cookie.kwrg.gui.component.route.SearchSelectionPane;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.PreeditEvent;
+import org.lwjgl.glfw.GLFW;
 
 public abstract class OverlayScreen {
 
@@ -24,7 +27,10 @@ public abstract class OverlayScreen {
     protected float closingFrom;
 
     protected int panelX, panelY, panelW, panelH;
-    protected float morphOriginX, morphOriginY, morphScaleX, morphScaleY;
+    protected int contentX, contentY, contentW, contentH;
+    protected final RouteButtonComponent closeButton = new RouteButtonComponent();
+    protected SearchSelectionPane<?> selectionPane;
+    private float morphOriginX, morphOriginY, morphScaleX, morphScaleY;
 
     protected OverlayScreen(IrcScreen host, PanelItemComponent originComponent, float originX, float originY) {
         this.host = host;
@@ -58,6 +64,7 @@ public abstract class OverlayScreen {
     }
 
     public final void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, int width, int height) {
+        if (selectionPane != null && selectionPane.finished()) selectionPane = null;
         beforeLayout(width, height, mouseX, mouseY);
         layout(width, height);
 
@@ -85,12 +92,12 @@ public abstract class OverlayScreen {
         graphics.pose().scale(w / panelW, h / panelH);
         graphics.pose().translate(-panelX, -panelY);
 
-        OwoUIGraphics owo = RenderUtil.withOpacity(OwoUIGraphics.of(graphics), alpha * GuiThemeService.opacity());
-        RenderUtil.drawSubpixelRoundedPanel(owo, panelX, panelY, panelW, panelH, 14,
+        GuiGraphicsExtractor panelGraphics = RenderUtil.withOpacity(graphics, alpha * GuiThemeService.opacity());
+        RenderUtil.drawSubpixelRoundedPanel(panelGraphics, panelX, panelY, panelW, panelH, 14,
                 AnimationUtil.withAlpha(GuiThemeService.panelBg(), 0xF5), AnimationUtil.withAlpha(GuiThemeService.accent(), 0x80));
 
         if (alpha > 0.03f) {
-            renderContent(owo, graphics, mouseX, mouseY, partialTick, alpha);
+            renderContent(panelGraphics, graphics, mouseX, mouseY, partialTick, alpha);
         }
 
         graphics.pose().popMatrix();
@@ -99,9 +106,51 @@ public abstract class OverlayScreen {
     protected void beforeLayout(int width, int height, int mouseX, int mouseY) {
     }
 
-    protected abstract void layout(int width, int height);
+    protected void layout(int width, int height) {
+        panelW = Math.min(560, width - 40);
+        panelH = Math.min(440, height - 40);
+        panelX = (width - panelW) / 2;
+        panelY = (height - panelH) / 2;
 
-    protected abstract void renderContent(OwoUIGraphics owo, GuiGraphicsExtractor graphics,
+        contentX = panelX + 12;
+        contentY = panelY + 70;
+        contentW = panelW - 24;
+        contentH = Math.max(24, panelH - 110);
+        closeButton.bounds(panelX + panelW - 32, panelY + 14, 20, 22);
+    }
+
+    protected final void renderHeader(GuiGraphicsExtractor graphics, String title, String subtitle, int titleOffset, int titleWidth) {
+        RenderUtil.drawSmoothText(graphics, RenderUtil.fitText(title, titleWidth, 0.85f), panelX + titleOffset, panelY + 17,
+                AnimationUtil.opaqueArgb(GuiThemeService.routeTitle()));
+        RenderUtil.drawSmoothText(graphics, subtitle, panelX + 16, panelY + 45,
+                AnimationUtil.opaqueArgb(GuiThemeService.routeMuted()));
+        RenderUtil.fillSubpixel(graphics, contentX, panelY + 61, contentX + contentW, panelY + 62,
+                AnimationUtil.argb(GuiThemeService.accent(), 0x30));
+    }
+
+    protected final void enableContentScissor(GuiGraphicsExtractor graphics) {
+        graphics.enableScissor(scissorX(contentX), scissorY(contentY),
+                scissorX(contentX + contentW), scissorY(contentY + contentH));
+    }
+
+    private int scissorX(float panelCoordinate) {
+        return (int) (morphOriginX + (panelCoordinate - panelX) * morphScaleX);
+    }
+
+    private int scissorY(float panelCoordinate) {
+        return (int) (morphOriginY + (panelCoordinate - panelY) * morphScaleY);
+    }
+
+    protected final void renderScrollThumb(GuiGraphicsExtractor graphics, int listHeight, int scroll) {
+        RenderUtil.drawScrollThumb(graphics, contentX + contentW - 2, contentY, contentH, listHeight, scroll,
+                AnimationUtil.withAlpha(GuiThemeService.accent(), 0xAA));
+    }
+
+    protected final void renderSelectionPane(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        if (selectionPane != null) selectionPane.render(graphics, mouseX, mouseY, partialTick, panelX, panelY, panelW, panelH);
+    }
+
+    protected abstract void renderContent(GuiGraphicsExtractor panelGraphics, GuiGraphicsExtractor graphics,
                                           int mouseX, int mouseY, float partialTick, float alpha);
 
     public abstract void mouseClicked(MouseButtonEvent click, boolean doubled);
@@ -112,7 +161,28 @@ public abstract class OverlayScreen {
 
     public abstract void mouseScrolled(double x, double y, double amount);
 
-    public abstract void keyPressed(KeyEvent input);
+    public final void keyPressed(KeyEvent input) {
+        if (closingAt >= 0 || handleModalKey(input)) return;
+        if (selectionPane != null) selectionPane.keyPressed(input);
+        else if (input.key() == GLFW.GLFW_KEY_ESCAPE) onEscape();
+        else handleContentKey(input);
+    }
+
+    protected boolean handleModalKey(KeyEvent input) { return false; }
+
+    protected void onEscape() { closeOverlay(); }
+
+    protected void handleContentKey(KeyEvent input) {}
+
+    protected static boolean isConfirmKey(KeyEvent input) {
+        return input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER;
+    }
+
+    protected static void handleEditorKey(KeyEvent input, EditBox editor, Runnable commit, Runnable cancel) {
+        if (input.key() == GLFW.GLFW_KEY_ESCAPE) cancel.run();
+        else if (isConfirmKey(input)) commit.run();
+        else editor.keyPressed(input);
+    }
 
     public abstract void charTyped(CharacterEvent input);
 

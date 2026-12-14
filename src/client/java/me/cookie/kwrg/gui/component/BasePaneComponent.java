@@ -1,16 +1,17 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.base.BaseUIComponent;
-import io.wispforest.owo.ui.core.*;
+import me.cookie.cookieGlib.GuiColor;
+import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.Mth;
 
-public abstract class BasePaneComponent extends BaseUIComponent {
+public abstract class BasePaneComponent extends UiComponent {
 
     public static final float DEFAULT_TEXT_SCALE = 0.85f;
 
@@ -27,8 +28,8 @@ public abstract class BasePaneComponent extends BaseUIComponent {
         this.currentAnimatedHeight = baseHeight;
         this.targetHeight = baseHeight;
 
-        this.sizing(Sizing.fill(100), Sizing.fixed(baseHeight));
-        this.margins(Insets.vertical(2));
+        this.sizing(FILL, baseHeight);
+        this.verticalMargins(2, 2);
     }
 
     public BasePaneComponent onRightClick(Runnable onRightClick) {
@@ -52,7 +53,7 @@ public abstract class BasePaneComponent extends BaseUIComponent {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         var font = Minecraft.getInstance().font;
 
         // 悬停动画计算
@@ -68,8 +69,8 @@ public abstract class BasePaneComponent extends BaseUIComponent {
         int y = this.y();
         int width = this.width();
 
-        Color paneBg = Color.ofRgb(GuiThemeService.cardBg());
-        Color borderColor = Color.ofArgb(getBorderColorArgb());
+        GuiColor paneBg = GuiColor.ofRgb(GuiThemeService.cardBg());
+        GuiColor borderColor = GuiColor.ofArgb(getBorderColorArgb());
 
         float halfW = width / 2.0f;
         float halfH = renderH / 2.0f;
@@ -90,7 +91,7 @@ public abstract class BasePaneComponent extends BaseUIComponent {
     /**
      * 子类绘制具体内容，坐标原点已位移至面板中心 (0, 0)
      */
-    protected abstract void renderPaneContent(OwoUIGraphics graphics, Font font, float halfW, float halfH,
+    protected abstract void renderPaneContent(GuiGraphicsExtractor graphics, Font font, float halfW, float halfH,
                                               float textStartY, float textScale, float delta);
 
     @Override
