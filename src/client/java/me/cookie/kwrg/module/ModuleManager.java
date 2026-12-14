@@ -46,6 +46,7 @@ public class ModuleManager {
         register(new CustomCapeModule());
         register(new NickModule());
         register(new AntiNickModule());
+        register(new PackDisablerModule());
         register(new ChatSuffixModule());
         register(new NavigatorModule());
         register(new AutoPurchasePassModule());

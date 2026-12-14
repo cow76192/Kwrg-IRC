@@ -27,7 +27,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public final class GlaciteAdventurerManager {
-    private static final String MINESHAFT_MODE = "mineshaft";
     private static final long ENTRY_DELAY = TimeUnit.SECONDS.toNanos(1);
     private static final long SCAN_INTERVAL = TimeUnit.MILLISECONDS.toNanos(250);
     private static final List<EquipmentSlot> ARMOR_SLOTS =
@@ -47,12 +46,12 @@ public final class GlaciteAdventurerManager {
         WorldOverlayRender.BEFORE_GIZMOS.register(GlaciteAdventurerManager::render);
     }
 
-    public static boolean isActiveInMineshaft() {
-        return GlaciteAdventurerModule.isEnabled() && MINESHAFT_MODE.equals(SkyblockLocation.island());
+    private static boolean isActiveInMineshaft(Minecraft client) {
+        return GlaciteAdventurerModule.isEnabled() && SkyblockLocation.inMineshaft(client);
     }
 
     public static void onTick(Minecraft client) {
-        if (client.level == null || client.player == null || !MINESHAFT_MODE.equals(SkyblockLocation.island())) {
+        if (client.level == null || client.player == null || !SkyblockLocation.inMineshaft(client)) {
             level = null;
             WAYPOINTS.clear();
             DISMISSED.clear();
@@ -89,7 +88,7 @@ public final class GlaciteAdventurerManager {
 
     public static void onUse(Minecraft client) {
         var player = client.player;
-        if (player == null || level != client.level || WAYPOINTS.isEmpty() || !isActiveInMineshaft()
+        if (player == null || level != client.level || WAYPOINTS.isEmpty() || !isActiveInMineshaft(client)
                 || !server.equals(SkyblockLocation.server())) return;
 
         var clicked = client.hitResult instanceof EntityHitResult hit ? hit.getEntity() : null;
@@ -119,7 +118,7 @@ public final class GlaciteAdventurerManager {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null || client.player == null
                 || !context.camera().initialized
-                || WAYPOINTS.isEmpty() || level != client.level || !isActiveInMineshaft()
+                || WAYPOINTS.isEmpty() || level != client.level || !isActiveInMineshaft(client)
                 || !server.equals(SkyblockLocation.server())) return;
 
         var renderer = new WaypointRenderer(context, 0.0f);

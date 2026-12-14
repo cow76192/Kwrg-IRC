@@ -4,9 +4,13 @@
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"ServerResourceBypass",
+		"SkyblockItemModelMixin",
+		"SkyblockHeadMixin",
+		"accessor.CustomDataAccessor",
 		"PackRepositoryMixin",
 		"GuiGreetingMixin",
 		"ClientPacketListenerMixin",
+		"ClientLevelSlayerMixin",
 		"LivingEntityMixin",
 		"EntityGlowMixin",
 		"MinecraftGlowMixin",
