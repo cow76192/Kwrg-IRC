@@ -113,3 +113,13 @@ __pycache__/
 /test.svg
 /test_svg1.svg
 /test_svg2.svg
+
+# ---------------------------------------------------------------------------
+# Codex / DSH 工作流插件包：本地未完成的原型，只在本机运行，不入远端
+# （tools/dsh 是本地 prototype，与模组功能无关）
+# ---------------------------------------------------------------------------
+
+/tools/dsh/
+/AGENTS.md
+/docs/dsh-codex.md
+/.github/workflows/dsh-review.yml

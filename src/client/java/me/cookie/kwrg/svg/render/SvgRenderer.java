@@ -646,26 +646,23 @@ public final class SvgRenderer {
             return null;
         }
         Area area = new Area();
-        collectClip(document, clipNode, area, style);
+        collectClip(clipNode, area, new AffineTransform());
         return area.isEmpty() ? null : area;
     }
 
-    private static void collectClip(SvgParser.Document document, SvgNode node, Area area, SvgStyle style) {
+    private static void collectClip(SvgNode node, Area area, AffineTransform parent) {
+        AffineTransform current = parent;
+        AffineTransform local = SvgTransform.parse(node.attribute("transform"));
+        if (local != null) {
+            current = new AffineTransform(parent);
+            current.concatenate(local);
+        }
+        Shape shape = shapeOf(node, node.tag().toLowerCase(Locale.ROOT));
+        if (shape != null) {
+            area.add(new Area(current.createTransformedShape(shape)));
+        }
         for (SvgNode child : node.children()) {
-            String tag = child.tag().toLowerCase(Locale.ROOT);
-            SvgStyle childStyle = SvgStyle.of(style, child, document.rules(), Map.of());
-            String transformRaw = child.attribute("transform");
-            AffineTransform transform = SvgTransform.parse(transformRaw);
-            Shape shape = shapeOf(child, tag);
-            if (shape != null) {
-                if (transform != null) {
-                    shape = transform.createTransformedShape(shape);
-                }
-                area.add(new Area(shape));
-            }
-            if (!child.children().isEmpty()) {
-                collectClip(document, child, area, childStyle);
-            }
+            collectClip(child, area, current);
         }
     }
 

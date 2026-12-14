@@ -251,8 +251,14 @@ public final class SvgFilter {
             double[] source = {((front >> 16) & 0xFF) / 255.0, ((front >> 8) & 0xFF) / 255.0, (front & 0xFF) / 255.0};
             double[] backdrop = {((back >> 16) & 0xFF) / 255.0, ((back >> 8) & 0xFF) / 255.0, (back & 0xFF) / 255.0};
             double[] result = new double[3];
-            for (int c = 0; c < 3; c++) result[c] = (1.0 - ba) * source[c] + ba * blendChannel(mode, backdrop[c], source[c]);
-            out[i] = pack(result[0], result[1], result[2], fa + ba * (1.0 - fa));
+            double backgroundAlpha = ba * (1.0 - fa);
+            double alpha = fa + backgroundAlpha;
+            if (alpha == 0.0) continue;
+            for (int c = 0; c < 3; c++) {
+                double blended = (1.0 - ba) * source[c] + ba * blendChannel(mode, backdrop[c], source[c]);
+                result[c] = (fa * blended + backgroundAlpha * backdrop[c]) / alpha;
+            }
+            out[i] = pack(result[0], result[1], result[2], alpha);
         }
         return imageOf(out, first.getWidth(), first.getHeight());
     }
