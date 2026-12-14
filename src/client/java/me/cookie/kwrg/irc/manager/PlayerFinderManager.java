@@ -19,6 +19,7 @@ public class PlayerFinderManager {
     private static final Map<String, String> PERSISTENT_TARGETS = new ConcurrentHashMap<>();
     private static final Map<String, String> TEMP_TARGETS = new ConcurrentHashMap<>();
     private static final Set<String> STARRED_PLAYERS = ConcurrentHashMap.newKeySet();
+    private static final Map<String, String> PARTY_MEMBERS = new ConcurrentHashMap<>();
 
     private static volatile boolean partyTracking = false;
 
@@ -106,7 +107,7 @@ public class PlayerFinderManager {
     }
 
     public static List<String> getPartyMembers() {
-        return new ArrayList<>(TEMP_TARGETS.values());
+        return new ArrayList<>(PARTY_MEMBERS.values());
     }
 
     public static void toggleStarred(String username) {
@@ -161,6 +162,7 @@ public class PlayerFinderManager {
             }
         }
         TEMP_TARGETS.clear();
+        PARTY_MEMBERS.clear();
         notifyTargetsChanged();
     }
 
@@ -180,6 +182,7 @@ public class PlayerFinderManager {
     public static void onPlayerJoinedParty(String name) {
         if (isSelf(name)) return;
         String lower = name.toLowerCase(Locale.ROOT);
+        PARTY_MEMBERS.put(lower, name);
 
         if (!PERSISTENT_TARGETS.containsKey(lower) && TEMP_TARGETS.put(lower, name) == null) {
             boolean starred = false;
@@ -206,6 +209,7 @@ public class PlayerFinderManager {
         }
 
         String lower = name.toLowerCase(Locale.ROOT);
+        PARTY_MEMBERS.remove(lower);
         boolean removedTemp = TEMP_TARGETS.remove(lower) != null;
         if (!PERSISTENT_TARGETS.containsKey(lower)) {
             STARRED_PLAYERS.remove(lower);
@@ -267,6 +271,7 @@ public class PlayerFinderManager {
         int addedTemp = 0;
         for (String member : members) {
             String lower = member.toLowerCase(Locale.ROOT);
+            PARTY_MEMBERS.put(lower, member);
             if (!PERSISTENT_TARGETS.containsKey(lower)) {
                 if (TEMP_TARGETS.put(lower, member) == null) {
                     addedTemp++;
@@ -337,6 +342,7 @@ public class PlayerFinderManager {
         boolean hadPersistentTargets = !PERSISTENT_TARGETS.isEmpty();
         PERSISTENT_TARGETS.clear();
         TEMP_TARGETS.clear();
+        PARTY_MEMBERS.clear();
         STARRED_PLAYERS.clear();
         partyTracking = false;
         if (hadPersistentTargets) saveToConfig();
