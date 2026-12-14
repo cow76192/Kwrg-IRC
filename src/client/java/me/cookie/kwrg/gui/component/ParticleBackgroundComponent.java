@@ -1,19 +1,17 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.base.BaseUIComponent;
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
-import io.wispforest.owo.ui.core.Sizing;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-public class ParticleBackgroundComponent extends BaseUIComponent {
+public class ParticleBackgroundComponent {
 
     private static final int PARTICLE_COUNT = 85;
     private static final int PARTICLE_ALPHA = (int) (255 * 0.75f);
@@ -22,16 +20,7 @@ public class ParticleBackgroundComponent extends BaseUIComponent {
     private final Random random = new Random();
     private long lastNanoTime = System.nanoTime();
 
-    public ParticleBackgroundComponent() {
-        this.sizing(Sizing.fill(100), Sizing.fill(100));
-    }
-
-    @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
-        this.drawDirect(graphics, delta);
-    }
-
-    public void drawDirect(OwoUIGraphics graphics, float delta) {
+    public void drawDirect(GuiGraphicsExtractor graphics, float delta) {
         long now = System.nanoTime();
         float dt = (now - lastNanoTime) / 1_000_000_000.0f;
         lastNanoTime = now;
@@ -80,15 +69,15 @@ public class ParticleBackgroundComponent extends BaseUIComponent {
                     int lineAlpha = (int) (PARTICLE_ALPHA * factor * factor * 0.85f);
 
                     if (lineAlpha > 3) {
-                        Color lineColor = AnimationUtil.withAlpha(0xFFFFFF, lineAlpha);
+                        GuiColor lineColor = AnimationUtil.withAlpha(0xFFFFFF, lineAlpha);
                         RenderUtil.drawAALine(graphics, exactMouseX, exactMouseY, px, py, 0.5, lineColor);
                         connected++;
                     }
                 }
             }
 
-            Color dotSolid = AnimationUtil.withAlpha(0xFFFFFF, PARTICLE_ALPHA);
-            Color dotFade = AnimationUtil.withAlpha(0xFFFFFF, 0);
+            GuiColor dotSolid = AnimationUtil.withAlpha(0xFFFFFF, PARTICLE_ALPHA);
+            GuiColor dotFade = AnimationUtil.withAlpha(0xFFFFFF, 0);
             RenderUtil.drawAACircle(graphics, px, py, p.radius, dotSolid, dotFade);
         }
     }

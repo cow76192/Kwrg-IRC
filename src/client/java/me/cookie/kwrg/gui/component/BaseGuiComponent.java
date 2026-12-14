@@ -1,9 +1,9 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.base.BaseUIComponent;
+import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 
-public abstract class BaseGuiComponent extends BaseUIComponent {
+public abstract class BaseGuiComponent extends UiComponent {
 
     protected int circleBg() { return GuiThemeService.circleBg(); }
     protected int paneBorder() { return GuiThemeService.paneBorder(); }

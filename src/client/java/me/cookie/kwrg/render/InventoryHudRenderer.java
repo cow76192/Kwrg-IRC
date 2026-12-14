@@ -1,7 +1,6 @@
 package me.cookie.kwrg.render;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -19,6 +18,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.Arrays;
 
 public final class InventoryHudRenderer {
 
@@ -131,13 +132,12 @@ public final class InventoryHudRenderer {
         float panelOpacity = basePanelOpacity * alphaFactor;
         float slotOpacity = baseSlotOpacity * alphaFactor;
 
-        OwoUIGraphics owo = OwoUIGraphics.of(graphics);
         graphics.pose().pushMatrix();
         graphics.pose().translate(panelX, panelY);
         graphics.pose().scale(scale, scale);
 
         drawBackdropAndSlots(
-                owo, graphics, mc, inventory, config,
+                graphics, mc, inventory, config,
                 0.0f, 0.0f, unscaledW, unscaledH,
                 padding, spacing, showHotbar, followGlobal,
                 hasAnyItem, panelOpacity, slotOpacity, alphaFactor
@@ -173,7 +173,6 @@ public final class InventoryHudRenderer {
     }
 
     private static void drawBackdropAndSlots(
-            OwoUIGraphics owo,
             GuiGraphicsExtractor graphics,
             Minecraft mc,
             Inventory inventory,
@@ -191,9 +190,9 @@ public final class InventoryHudRenderer {
         int borderAlpha = Math.round(panelOpacity * (followTheme ? 140.0f : 96.0f));
 
         if (panelAlpha > 2) {
-            Color fill = AnimationUtil.withAlpha(bgRgb, panelAlpha);
-            Color outline = borderAlpha > 2 ? AnimationUtil.withAlpha(borderRgb, borderAlpha) : null;
-            RenderUtil.drawSubpixelRoundedPanel(owo, panelX, panelY, totalW, totalH, cornerRadius, 1.0f, fill, outline);
+            GuiColor fill = AnimationUtil.withAlpha(bgRgb, panelAlpha);
+            GuiColor outline = borderAlpha > 2 ? AnimationUtil.withAlpha(borderRgb, borderAlpha) : null;
+            RenderUtil.drawSubpixelRoundedPanel(graphics, panelX, panelY, totalW, totalH, cornerRadius, 1.0f, fill, outline);
         }
 
         // 快捷栏分隔线
@@ -202,7 +201,7 @@ public final class InventoryHudRenderer {
             int sepRgb = followTheme ? GuiThemeService.cardBorder() : 0x4FC3F7;
             int sepAlpha = Math.round(Math.max(panelOpacity, slotOpacity) * 95.0f);
             if (sepAlpha > 2) {
-                owo.fill(
+                graphics.fill(
                         Math.round(panelX + padding + 2.0f),
                         Math.round(sepY),
                         Math.round(panelX + totalW - padding - 2.0f),
@@ -221,15 +220,15 @@ public final class InventoryHudRenderer {
         int accentRgb = GuiThemeService.accent();
 
         boolean drawSlotBg = config.inventoryHudShowSlotBg && slotOpacity > 0.005f;
-        Color emptySlotFill = drawSlotBg ? AnimationUtil.withAlpha(slotBgRgb, Math.round(slotOpacity * 155.0f)) : null;
-        Color occupiedSlotFill = drawSlotBg ? AnimationUtil.withAlpha(slotOccupiedRgb, Math.round(slotOpacity * 210.0f)) : null;
-        Color occupiedSlotOutline = drawSlotBg ? AnimationUtil.withAlpha(slotBorderRgb, Math.round(slotOpacity * 140.0f)) : null;
-        Color selectedSlotOutline = showHotbar
+        GuiColor emptySlotFill = drawSlotBg ? AnimationUtil.withAlpha(slotBgRgb, Math.round(slotOpacity * 155.0f)) : null;
+        GuiColor occupiedSlotFill = drawSlotBg ? AnimationUtil.withAlpha(slotOccupiedRgb, Math.round(slotOpacity * 210.0f)) : null;
+        GuiColor occupiedSlotOutline = drawSlotBg ? AnimationUtil.withAlpha(slotBorderRgb, Math.round(slotOpacity * 140.0f)) : null;
+        GuiColor selectedSlotOutline = showHotbar
                 ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * (drawSlotBg ? 225.0f : 210.0f))) : null;
-        Color selectedSlotFill = showHotbar && !drawSlotBg
+        GuiColor selectedSlotFill = showHotbar && !drawSlotBg
                 ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * 36.0f)) : null;
-        Color previewFill = usePreviewItems ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * 70.0f)) : null;
-        Color previewBorder = usePreviewItems ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * 150.0f)) : null;
+        GuiColor previewFill = usePreviewItems ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * 70.0f)) : null;
+        GuiColor previewBorder = usePreviewItems ? AnimationUtil.withAlpha(accentRgb, Math.round(contentAlpha * 150.0f)) : null;
         int previewTextColor = AnimationUtil.argb(0xFFFFFF, Math.round(contentAlpha * 220.0f));
 
         int totalRows = showHotbar ? (MAIN_ROWS + 1) : MAIN_ROWS;
@@ -246,8 +245,8 @@ public final class InventoryHudRenderer {
                 boolean isSelectedHotbar = isHotbarRow && col == selectedHotbarSlot;
 
                 if (drawSlotBg) {
-                    Color cellFill = occupied ? occupiedSlotFill : emptySlotFill;
-                    Color cellOutline = isSelectedHotbar ? selectedSlotOutline : (occupied ? occupiedSlotOutline : null);
+                    GuiColor cellFill = occupied ? occupiedSlotFill : emptySlotFill;
+                    GuiColor cellOutline = isSelectedHotbar ? selectedSlotOutline : (occupied ? occupiedSlotOutline : null);
 
                     drawSlotTexture(graphics, slotX, rowY, 0, cellFill);
                     drawSlotTexture(graphics, slotX, rowY, isSelectedHotbar ? 3 : 1, cellOutline);
@@ -272,14 +271,14 @@ public final class InventoryHudRenderer {
                     graphics.item(stack, itemX, itemY);
                     graphics.itemDecorations(mc.font, stack, itemX, itemY);
                 } else if (usePreviewItems && isPreviewSlot(slotIndex)) {
-                    drawFallbackPreviewBadge(owo, slotX, rowY, slotIndex,
+                    drawFallbackPreviewBadge(graphics, slotX, rowY, slotIndex,
                             previewFill, previewBorder, previewTextColor);
                 }
             }
         }
     }
 
-    private static void drawSlotTexture(GuiGraphicsExtractor graphics, float x, float y, int tile, Color color) {
+    private static void drawSlotTexture(GuiGraphicsExtractor graphics, float x, float y, int tile, GuiColor color) {
         if (color == null || (color.argb() >>> 24) == 0) return;
         graphics.blit(RenderPipelines.GUI_TEXTURED, SLOT_TEXTURE,
                 Math.round(x), Math.round(y), (float) (tile * SLOT_TEXTURE_SIZE), 0.0f,
@@ -291,9 +290,7 @@ public final class InventoryHudRenderer {
         if (previewStacks == null && !previewStacksFailed) {
             try {
                 ItemStack[] stacks = new ItemStack[36];
-                for (int i = 0; i < stacks.length; i++) {
-                    stacks[i] = ItemStack.EMPTY;
-                }
+                Arrays.fill(stacks, ItemStack.EMPTY);
                 stacks[9] = new ItemStack(Items.DIAMOND_SWORD);
                 stacks[10] = new ItemStack(Items.BOW);
                 stacks[11] = new ItemStack(Items.ARROW, 64);
@@ -335,11 +332,11 @@ public final class InventoryHudRenderer {
                 || slotIndex == 17 || slotIndex == 18 || slotIndex == 22 || slotIndex == 27 || slotIndex == 0;
     }
 
-    private static void drawFallbackPreviewBadge(OwoUIGraphics owo, float slotX, float slotY, int slotIndex,
-                                                 Color dotFill, Color dotBorder, int textColor) {
-        RenderUtil.drawSubpixelRoundedPanel(owo, slotX + 3.0f, slotY + 3.0f, SLOT_SIZE - 6.0f, SLOT_SIZE - 6.0f, 3.0f, 0.8f, SLOT_ARC_SEGMENTS, dotFill, dotBorder);
+    private static void drawFallbackPreviewBadge(GuiGraphicsExtractor graphics, float slotX, float slotY, int slotIndex,
+                                                 GuiColor dotFill, GuiColor dotBorder, int textColor) {
+        RenderUtil.drawSubpixelRoundedPanel(graphics, slotX + 3.0f, slotY + 3.0f, SLOT_SIZE - 6.0f, SLOT_SIZE - 6.0f, 3.0f, 0.8f, SLOT_ARC_SEGMENTS, dotFill, dotBorder);
         if (slotIndex == 11 || slotIndex == 13 || slotIndex == 18) {
-            RenderUtil.drawFluidSubpixelText(owo, PREVIEW_COUNT_LABEL, slotX + 5.5f, slotY + 8.5f, textColor);
+            RenderUtil.drawFluidSubpixelText(graphics, PREVIEW_COUNT_LABEL, slotX + 5.5f, slotY + 8.5f, textColor);
         }
     }
 }
