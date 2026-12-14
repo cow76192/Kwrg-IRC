@@ -200,7 +200,11 @@ public final class SvgPaint {
         if (hash < 0 || close < 0) {
             return null;
         }
-        String id = raw.substring(hash + 1, close).trim().toLowerCase(Locale.ROOT);
+        String id = raw.substring(hash + 1, close).trim();
+        if (!id.isEmpty() && (id.charAt(id.length() - 1) == '\'' || id.charAt(id.length() - 1) == '"')) {
+            id = id.substring(0, id.length() - 1).trim();
+        }
+        id = id.toLowerCase(Locale.ROOT);
         return id.isEmpty() ? null : id;
     }
 }

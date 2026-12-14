@@ -236,7 +236,7 @@ public final class SvgRenderer {
             }
             BufferedImage effected = layer;
             if (maskRef != null) {
-                effected = applyMask(document, maskRef, effected, area, deviceScale[0], depth + 1);
+                effected = applyMask(document, maskRef, effected, area, g.getTransform(), deviceScale[0], depth + 1);
             }
             if (filterRef != null) {
                 SvgNode filterNode = resolve(document, filterRef);
@@ -647,7 +647,7 @@ public final class SvgRenderer {
         }
         Area area = new Area();
         collectClip(clipNode, area, new AffineTransform());
-        return area.isEmpty() ? null : area;
+        return area;
     }
 
     private static void collectClip(SvgNode node, Area area, AffineTransform parent) {
@@ -667,7 +667,7 @@ public final class SvgRenderer {
     }
 
     private static BufferedImage applyMask(SvgParser.Document document, String reference, BufferedImage content,
-                                          Rectangle2D clipBounds, float scale, int depth) {
+                                          Rectangle2D clipBounds, AffineTransform layerTransform, float scale, int depth) {
         SvgNode maskNode = resolve(document, reference);
         if (maskNode == null || depth > MAX_NESTING) {
             return content;
@@ -688,7 +688,7 @@ public final class SvgRenderer {
             mg.setComposite(AlphaComposite.SrcOver);
             AffineTransform base = new AffineTransform();
             base.translate(-clipBounds.getX(), -clipBounds.getY());
-            base.scale(scale, scale);
+            base.concatenate(layerTransform);
             mg.transform(base);
             SvgStyle style = SvgStyle.root();
             float[] deviceScale = {scale};
