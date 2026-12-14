@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
+import me.cookie.kwrg.irc.manager.IrcCapeManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
 import me.cookie.kwrg.module.modules.functions.ChannelModule;
@@ -13,9 +14,11 @@ import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
 import me.cookie.kwrg.module.modules.functions.HideArmorModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.module.modules.style.NameStyleModule;
 import me.cookie.kwrg.module.modules.style.RankModule;
+import me.cookie.kwrg.svg.SvgImage;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
 import net.minecraft.client.Minecraft;
@@ -147,7 +150,7 @@ public class IrcClient {
 
                 sendHideArmorSync();
                 sendScaleSync();
-                me.cookie.kwrg.irc.manager.IrcCapeManager.syncMyCape();
+                IrcCapeManager.syncMyCape();
                 sendChannelSync(ChannelModule.CONFIG.get().currentChannel, ChannelModule.CONFIG.get().channelEnabled, ChannelModule.CONFIG.get().savedChannels);
                 queryOnline();
                 startHeartbeat();
@@ -288,7 +291,7 @@ public class IrcClient {
 
     public static void sendMessage(String content) {
         if (content == null) content = "";
-        if (content.isBlank() && !me.cookie.kwrg.svg.SvgImage.Draft.has()) return;
+        if (content.isBlank() && !SvgImage.Draft.has()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
@@ -327,17 +330,17 @@ public class IrcClient {
             json.addProperty("channel", channel);
         }
 
-        me.cookie.kwrg.svg.SvgImage draft = me.cookie.kwrg.module.modules.functions.SvgInChatModule.enabled()
-                ? me.cookie.kwrg.svg.SvgImage.Draft.peek() : null;
+        SvgImage draft = SvgInChatModule.enabled()
+                ? SvgImage.Draft.peek() : null;
         if (draft != null) {
             if (!isRunning) {
                 dispatch(json);
                 return;
             }
-            me.cookie.kwrg.svg.SvgImage.Draft.take();
+            SvgImage.Draft.take();
             String body = decoration.content().replace("[svg]", "").stripTrailing();
             json.addProperty("content", body);
-            json.addProperty("svg", me.cookie.kwrg.svg.SvgImage.encode(draft.source()));
+            json.addProperty("svg", SvgImage.encode(draft.source()));
             IrcMessageHandler.displayFormattedMessage(channel, rank, nameStyle, username, chatStyle, body, decoration.prefix(), decoration.suffix(), draft);
             sendRaw(GSON.toJson(json));
             return;
@@ -352,7 +355,7 @@ public class IrcClient {
         if (isRunning) {
             sendRaw(GSON.toJson(json));
         } else {
-            ChatNotifier.send("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...", me.cookie.kwrg.gui.notification.NotificationType.ERR);
+            ChatNotifier.send("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...", NotificationType.ERR);
             connect();
         }
     }
@@ -378,7 +381,7 @@ public class IrcClient {
 
     public static void sendMessageToPublic(String content) {
         if (content == null) content = "";
-        if (content.isBlank() && !me.cookie.kwrg.svg.SvgImage.Draft.has()) return;
+        if (content.isBlank() && !SvgImage.Draft.has()) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
@@ -409,17 +412,17 @@ public class IrcClient {
         }
         json.addProperty("channel", "");
 
-        me.cookie.kwrg.svg.SvgImage draft = me.cookie.kwrg.module.modules.functions.SvgInChatModule.enabled()
-                ? me.cookie.kwrg.svg.SvgImage.Draft.peek() : null;
+        SvgImage draft = SvgInChatModule.enabled()
+                ? SvgImage.Draft.peek() : null;
         if (draft != null) {
             if (!isRunning) {
                 dispatch(json);
                 return;
             }
-            me.cookie.kwrg.svg.SvgImage.Draft.take();
+            SvgImage.Draft.take();
             String body = decoration.content().replace("[svg]", "").stripTrailing();
             json.addProperty("content", body);
-            json.addProperty("svg", me.cookie.kwrg.svg.SvgImage.encode(draft.source()));
+            json.addProperty("svg", SvgImage.encode(draft.source()));
             IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle, body,
                     decoration.prefix(), decoration.suffix(), draft);
             sendRaw(GSON.toJson(json));

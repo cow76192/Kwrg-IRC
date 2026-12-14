@@ -2,6 +2,7 @@ package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.ChatTypingManager;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.svg.SvgImage.Draft;
 import me.cookie.kwrg.svg.SvgImage;
 import me.cookie.kwrg.gui.notification.NotificationType;
@@ -43,7 +44,7 @@ public class ChatScreenMixin {
             if (!SvgImage.Draft.looksLikeSvg(clipboard)) {
                 return;
             }
-            if (!me.cookie.kwrg.module.modules.functions.SvgInChatModule.enabled()) {
+            if (!SvgInChatModule.enabled()) {
                 ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已在功能面板关闭", NotificationType.ERR);
                 return;
             }

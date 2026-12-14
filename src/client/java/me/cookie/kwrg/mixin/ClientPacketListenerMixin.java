@@ -4,6 +4,7 @@ import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.PlayerFinderManager;
 import me.cookie.kwrg.module.modules.functions.AutoPurchasePassModule;
 import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
+import me.cookie.kwrg.svg.SvgImage;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil; // 导入新工具类
@@ -25,8 +26,8 @@ public abstract class ClientPacketListenerMixin {
             ci.cancel();
             return;
         }
-        if (me.cookie.kwrg.svg.SvgImage.Draft.has()) {
-            me.cookie.kwrg.svg.SvgImage.Draft.clear();
+        if (SvgImage.Draft.has()) {
+            SvgImage.Draft.clear();
             ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效，本条按输入文本原样发出", NotificationType.ERR);
         }
     }
@@ -56,11 +57,11 @@ public abstract class ClientPacketListenerMixin {
                 return;
             }
             String path = command.trim().substring(4).trim();
-            me.cookie.kwrg.svg.SvgImage image = me.cookie.kwrg.svg.SvgImage.Draft.fromPath(path);
+            SvgImage image = SvgImage.Draft.fromPath(path);
             if (image == null) {
                 ChatNotifier.send("§c[SVG] 读取失败: " + path, NotificationType.ERR);
             } else {
-                me.cookie.kwrg.svg.SvgImage.Draft.put(image);
+                SvgImage.Draft.put(image);
                 IrcClient.sendMessage("");
             }
             ci.cancel();

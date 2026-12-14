@@ -15,12 +15,15 @@ import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.module.modules.cheat.FreecamModule;
+import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.debug.ClearIndexCacheModule;
+import me.cookie.kwrg.module.modules.debug.PingModule;
 import me.cookie.kwrg.module.modules.functions.*;
 import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.module.modules.style.NameStyleModule;
 import me.cookie.kwrg.module.modules.style.RankModule;
+import me.cookie.kwrg.svg.SvgImage;
 import me.cookie.kwrg.render.WorldTextRenderer;
 import me.cookie.kwrg.render.WorldTextureRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
@@ -54,7 +57,7 @@ public class IrcCommand {
     private static final SuggestionProvider<FabricClientCommandSource> ITEM_SUGGESTIONS = (context, builder) -> {
         String remaining = builder.getRemaining().toLowerCase();
 
-        for (String sbItem : me.cookie.kwrg.util.skyblock.SkyblockItemHelper.getSuggestedIds()) {
+        for (String sbItem : SkyblockItemHelper.getSuggestedIds()) {
             if (sbItem.toLowerCase().startsWith(remaining)) {
                 builder.suggest(sbItem);
             }
@@ -170,7 +173,7 @@ public class IrcCommand {
     private static LiteralArgumentBuilder<FabricClientCommandSource> functionsAlias(String alias) {
         return literal(alias)
                 .then(literal("freecam")
-                        .executes(context -> FreecamModule.setEnabled(!me.cookie.kwrg.irc.manager.FreecamManager.isActive()))
+                        .executes(context -> FreecamModule.setEnabled(!FreecamManager.isActive()))
                         .then(argument("enabled", BoolArgumentType.bool())
                                 .executes(context -> FreecamModule.setEnabled(BoolArgumentType.getBool(context, "enabled")))))
                 .then(literal("refill")
@@ -288,11 +291,11 @@ public class IrcCommand {
                         })
                 )
                 .executes(context -> {
-                    if (me.cookie.kwrg.svg.SvgImage.Draft.has()) {
+                    if (SvgImage.Draft.has()) {
                         IrcClient.sendMessage("");
                         return 1;
                     }
-                    ChatNotifier.send("§c[IRC] 用法: /ic <消息内容>", me.cookie.kwrg.gui.notification.NotificationType.ERR);
+                    ChatNotifier.send("§c[IRC] 用法: /ic <消息内容>", NotificationType.ERR);
                     return 0;
                 })
         );
@@ -307,11 +310,11 @@ public class IrcCommand {
                         })
                 )
                 .executes(context -> {
-                    if (me.cookie.kwrg.svg.SvgImage.Draft.has()) {
+                    if (SvgImage.Draft.has()) {
                         IrcClient.sendMessageToPublic("");
                         return 1;
                     }
-                    ChatNotifier.send("§c[IRC] 用法: /icall <消息内容> (强制发送至公共大厅)", me.cookie.kwrg.gui.notification.NotificationType.ERR);
+                    ChatNotifier.send("§c[IRC] 用法: /icall <消息内容> (强制发送至公共大厅)", NotificationType.ERR);
                     return 0;
                 })
         );
@@ -324,11 +327,11 @@ public class IrcCommand {
                 .then(literal("share")
                         .then(literal("open")
                                 .executes(context -> {
-                                    me.cookie.kwrg.module.modules.config.ShareModule.openShareGui();
+                                    ShareModule.openShareGui();
                                     return 1;
                                 }))
                         .executes(context -> {
-                            me.cookie.kwrg.module.modules.config.ShareModule.openShareGui();
+                            ShareModule.openShareGui();
                             return 1;
                         }))
                 .then(literal("waypoint")
@@ -409,7 +412,7 @@ public class IrcCommand {
                                 }))
                         .then(literal("ping")
                                 .executes(context -> {
-                                    me.cookie.kwrg.module.modules.debug.PingModule.executePing(true);
+                                    PingModule.executePing(true);
                                     return 1;
                                 })))
                 .then(functionsAlias("functions"))
