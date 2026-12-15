@@ -20,7 +20,7 @@ public final class AutoLManager {
     private static final String PARTY_CHAT_PREFIX = "pc ";
 
     private static final Pattern TEAMMATE_DEATH_PATTERN = Pattern.compile(
-            "(?:^|[\\s\\]])([A-Za-z0-9_]{1,16})\\s+was killed by .+? and became a ghost\\.?",
+            "^(?:(?:\\[[^\\]]+\\]|☠)\\s*)*([A-Za-z0-9_]{1,16})\\s+was killed by .+? and became a ghost\\.?$",
             Pattern.CASE_INSENSITIVE);
 
     private static final Map<String, Long> LAST_FIRED = new ConcurrentHashMap<>();
@@ -71,7 +71,7 @@ public final class AutoLManager {
             if (line.isEmpty()) continue;
 
             Matcher matcher = TEAMMATE_DEATH_PATTERN.matcher(line);
-            if (!matcher.find()) continue;
+            if (!matcher.matches()) continue;
 
             String name = matcher.group(1);
             if (isSelf(name)) continue;
@@ -102,6 +102,7 @@ public final class AutoLManager {
     }
 
     private static boolean isPartyMember(String name) {
+        if (!PlayerFinderManager.isPartyTracking()) return true;
         List<String> players = PlayerFinderManager.getPartyMembers();
         if (players == null || players.isEmpty()) return true;
         for (String player : players) {

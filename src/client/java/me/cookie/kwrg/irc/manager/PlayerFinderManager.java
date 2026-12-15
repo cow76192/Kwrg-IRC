@@ -271,7 +271,7 @@ public class PlayerFinderManager {
         int addedTemp = 0;
         for (String member : members) {
             String lower = member.toLowerCase(Locale.ROOT);
-            PARTY_MEMBERS.put(lower, member);
+            if (partyTracking) PARTY_MEMBERS.put(lower, member);
             if (!PERSISTENT_TARGETS.containsKey(lower)) {
                 if (TEMP_TARGETS.put(lower, member) == null) {
                     addedTemp++;
