@@ -1,6 +1,7 @@
-package me.cookie.kwrg.svg.effect;
+package me.cookie.cookieGlib.svg.effect;
 
-import me.cookie.kwrg.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNumbers;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,7 +52,7 @@ public final class SvgAnimation {
         if (window == null) return;
         double phase = progress(window, timeMs);
         if (phase < 0.0) return;
-        boolean transform = kind.equals("animateTransform");
+        boolean transform = kind.equalsIgnoreCase("animateTransform");
         String name = transform ? "transform" : attr(element, "attributeName");
         if (name == null) return;
         boolean discrete = isDiscrete(element);
@@ -369,17 +370,8 @@ public final class SvgAnimation {
     }
 
     private static double[] components(String raw) {
-        if (raw == null) return null;
-        String text = raw.trim().replace(',', ' ');
-        if (text.isEmpty()) return null;
-        String[] parts = text.split("\\s+");
-        double[] result = new double[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            Double value = parseNumber(parts[i]);
-            if (value == null) return null;
-            result[i] = value;
-        }
-        return result;
+        double[] values = SvgNumbers.list(raw);
+        return values.length == 0 ? null : values;
     }
 
     private static double[] blend(double[] first, double[] second, double fraction) {
@@ -397,9 +389,7 @@ public final class SvgAnimation {
 
     private static String attr(SvgNode node, String key) {
         if (node == null) return null;
-        Map<String, String> attributes = node.attributes();
-        if (attributes == null) return null;
-        String value = attributes.get(key);
+        String value = node.attribute(key);
         if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
@@ -421,8 +411,8 @@ public final class SvgAnimation {
         return trimmed;
     }
 
-    private static boolean isAnimation(String name) {
-        return name.equals("animate") || name.equals("set") || name.equals("animateTransform");
+    public static boolean isAnimation(String name) {
+        return name.equals("animate") || name.equals("set") || name.equalsIgnoreCase("animateTransform");
     }
 
     private static Map<String, int[]> namedColors() {

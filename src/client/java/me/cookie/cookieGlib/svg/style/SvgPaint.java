@@ -1,6 +1,6 @@
-package me.cookie.kwrg.svg.style;
+package me.cookie.cookieGlib.svg.style;
 
-import me.cookie.kwrg.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNode;
 import java.awt.Color;
 import java.awt.LinearGradientPaint;
 import java.awt.MultipleGradientPaint;
@@ -11,7 +11,6 @@ import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 public final class SvgPaint {
 
@@ -159,52 +158,23 @@ public final class SvgPaint {
             if (offset > 1.0f) {
                 offset = 1.0f;
             }
-            String colorRaw = child.attribute("stop-color");
-            if (colorRaw == null) {
-                String css = child.attribute("style");
-                if (css != null) {
-                    colorRaw = SvgStyle.parseDeclarations(css).get("stop-color");
-                }
-            }
-            Color color = SvgStyle.parseColor(colorRaw);
-            if (color == null) {
-                color = Color.BLACK;
-            }
-            float alpha = 1.0f;
-            String opacityRaw = child.attribute("stop-opacity");
-            if (opacityRaw != null) {
-                alpha = SvgStyle.parseNumber(opacityRaw.trim().replace("%", ""), 1.0f);
-            }
-            if (alpha < 0.0f) {
-                alpha = 0.0f;
-            }
-            if (alpha > 1.0f) {
-                alpha = 1.0f;
-            }
-            int a = Math.round(alpha * 255.0f);
+            SvgStyle stop = SvgStyle.of(SvgStyle.root(), child, List.of(), java.util.Map.of());
+            Color color = stop.color("stop-color", Color.BLACK);
+            int a = Math.round(color.getAlpha() * stop.opacity("stop-opacity", 1.0f));
             colors.add(new Color(color.getRed(), color.getGreen(), color.getBlue(), a));
             stops.add(offset);
-        }
-        if (gradient.attribute("href") != null || gradient.attribute("xlink:href") != null) {
-            return;
         }
     }
 
     public static String innerId(String raw) {
-        int open = raw.indexOf("url(");
-        if (open < 0) {
-            return null;
+        if (raw == null || !raw.startsWith("url(")) return null;
+        int close = raw.indexOf(')', 4);
+        if (close < 0) return null;
+        String ref = raw.substring(4, close).trim();
+        if (ref.length() >= 2 && (ref.charAt(0) == '\'' || ref.charAt(0) == '"')
+                && ref.charAt(0) == ref.charAt(ref.length() - 1)) {
+            ref = ref.substring(1, ref.length() - 1);
         }
-        int hash = raw.indexOf('#', open);
-        int close = raw.indexOf(')', hash);
-        if (hash < 0 || close < 0) {
-            return null;
-        }
-        String id = raw.substring(hash + 1, close).trim();
-        if (!id.isEmpty() && (id.charAt(id.length() - 1) == '\'' || id.charAt(id.length() - 1) == '"')) {
-            id = id.substring(0, id.length() - 1).trim();
-        }
-        id = id.toLowerCase(Locale.ROOT);
-        return id.isEmpty() ? null : id;
+        return ref.startsWith("#") && ref.length() > 1 ? ref.substring(1) : null;
     }
 }

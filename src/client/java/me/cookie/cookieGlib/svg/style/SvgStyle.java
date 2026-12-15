@@ -1,7 +1,10 @@
-package me.cookie.kwrg.svg.style;
+package me.cookie.cookieGlib.svg.style;
 
-import me.cookie.kwrg.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNumbers;
+import me.cookie.cookieGlib.svg.effect.SvgCssAnimation;
 import java.awt.Color;
+import java.util.function.BiConsumer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -16,34 +19,45 @@ public final class SvgStyle {
     }
 
     public static List<Rule> parseCss(String css) {
+        return css == null ? List.of() : parseCss(css, new HashMap<>());
+    }
+
+    public static List<Rule> parseCss(String css, Map<String, SvgCssAnimation.Keyframes> definitions) {
         List<Rule> rules = new ArrayList<>();
-        if (css == null || css.isBlank()) {
-            return rules;
-        }
         String text = css.replaceAll("(?s)/\\*.*?\\*/", " ");
-        int order = 0;
-        int index = 0;
-        while (true) {
-            int open = text.indexOf('{', index);
-            if (open < 0) {
-                break;
-            }
-            int close = text.indexOf('}', open);
-            if (close < 0) {
-                break;
-            }
-            String group = text.substring(index, open).trim();
-            Map<String, String> declarations = parseDeclarations(text.substring(open + 1, close));
-            for (String selector : group.split(",")) {
-                String single = selector.trim();
-                if (single.isEmpty() || single.startsWith("@")) {
-                    continue;
+        blocks(text, (group, body) -> {
+            if (group.startsWith("@keyframes") && group.length() > 10 && Character.isWhitespace(group.charAt(10))) {
+                String name = group.substring(10).trim();
+                var frames = new SvgCssAnimation.Keyframes();
+                blocks(body, (offsets, values) -> frames.add(offsets, parseDeclarations(values)));
+                definitions.put(name, frames);
+            } else if (!group.startsWith("@")) {
+                Map<String, String> declarations = Map.copyOf(parseDeclarations(body));
+                for (String selector : group.split(",")) {
+                    String single = selector.trim();
+                    if (!single.isEmpty()) rules.add(new Rule(single, declarations, rules.size(), cssSpecificity(single)));
                 }
-                rules.add(new Rule(single, declarations, order++, cssSpecificity(single)));
             }
-            index = close + 1;
-        }
+        });
         return rules;
+    }
+
+    private static void blocks(String text, BiConsumer<String, String> consumer) {
+        int start = 0;
+        while (start < text.length()) {
+            int open = text.indexOf('{', start);
+            if (open < 0) break;
+            int end = open + 1;
+            int depth = 1;
+            while (depth > 0 && end < text.length()) {
+                char ch = text.charAt(end++);
+                if (ch == '{') depth++;
+                else if (ch == '}') depth--;
+            }
+            if (depth != 0) break;
+            consumer.accept(text.substring(start, open).trim(), text.substring(open + 1, end - 1));
+            start = end;
+        }
     }
 
     public static Map<String, String> parseDeclarations(String body) {
@@ -185,7 +199,7 @@ public final class SvgStyle {
 
     private static final Set<String> INHERITED = Set.of(
             "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
-            "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit",
+            "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility"
     );
 
@@ -273,6 +287,12 @@ public final class SvgStyle {
     private SvgStyle() {
     }
 
+    public SvgStyle copy() {
+        SvgStyle copy = new SvgStyle();
+        copy.props.putAll(props);
+        return copy;
+    }
+
     public static SvgStyle root() {
         SvgStyle style = new SvgStyle();
         style.props.put("fill", "black");
@@ -310,7 +330,8 @@ public final class SvgStyle {
                     matched.add(rule);
                 }
             }
-            matched.sort(java.util.Comparator.comparingInt(Rule::specificity).thenComparingInt(Rule::order));
+            // Stable sort preserves document order across multiple style elements.
+            matched.sort(java.util.Comparator.comparingInt(Rule::specificity));
             for (Rule rule : matched) {
                 style.props.putAll(rule.declarations());
             }
@@ -389,33 +410,7 @@ public final class SvgStyle {
     }
 
     public static float parseNumber(String raw, float fallback) {
-        if (raw == null) {
-            return fallback;
-        }
-        String value = raw.trim();
-        if (value.isEmpty()) {
-            return fallback;
-        }
-        int end = value.length();
-        while (end > 0) {
-            char c = value.charAt(end - 1);
-            if (Character.isDigit(c) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E') {
-                if ((c == 'e' || c == 'E') && end < value.length()) {
-                    end--;
-                    continue;
-                }
-                break;
-            }
-            end--;
-        }
-        if (end == 0) {
-            return fallback;
-        }
-        try {
-            return Float.parseFloat(value.substring(0, end));
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
+        return (float) SvgNumbers.length(raw, 100, fallback);
     }
 
     public static Color parseColor(String raw) {
@@ -455,10 +450,10 @@ public final class SvgStyle {
             }
             if (hex.length() == 8) {
                 long packed = Long.parseLong(hex, 16);
-                int a = (int) ((packed >> 24) & 0xFF);
-                int r = (int) ((packed >> 16) & 0xFF);
-                int g = (int) ((packed >> 8) & 0xFF);
-                int b = (int) (packed & 0xFF);
+                int r = (int) ((packed >> 24) & 0xFF);
+                int g = (int) ((packed >> 16) & 0xFF);
+                int b = (int) ((packed >> 8) & 0xFF);
+                int a = (int) (packed & 0xFF);
                 return new Color(r, g, b, a);
             }
         } catch (NumberFormatException e) {

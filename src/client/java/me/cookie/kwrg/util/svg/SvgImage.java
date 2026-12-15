@@ -1,11 +1,11 @@
-package me.cookie.kwrg.svg;
+package me.cookie.kwrg.util.svg;
 
-import me.cookie.kwrg.svg.render.SvgRenderer;
+import me.cookie.cookieGlib.svg.SvgParser;
+import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -13,11 +13,8 @@ public final class SvgImage {
 
     public static final int MAX_PAYLOAD_CHARS = 262144;
 
-    private static final Set<String> ANIMATION_TAGS = Set.of("animate", "set", "animatetransform");
-
     private final String source;
     private final SvgParser.Document document;
-    private final boolean animated;
     private final float baseWidth;
     private final float baseHeight;
     private int blockLines = 1;
@@ -28,7 +25,6 @@ public final class SvgImage {
         this.document = document;
         this.baseWidth = baseWidth;
         this.baseHeight = baseHeight;
-        this.animated = scanAnimated(document.root(), 0);
     }
 
     public static final class Draft {
@@ -214,21 +210,6 @@ public final class SvgImage {
         return new float[]{width, height};
     }
 
-    private static boolean scanAnimated(SvgNode node, int depth) {
-        if (node == null || depth > 40) {
-            return false;
-        }
-        for (SvgNode child : node.children()) {
-            if (ANIMATION_TAGS.contains(child.tag().toLowerCase(java.util.Locale.ROOT))) {
-                return true;
-            }
-            if (scanAnimated(child, depth + 1)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public String source() {
         return source;
     }
@@ -238,7 +219,7 @@ public final class SvgImage {
     }
 
     public boolean animated() {
-        return animated;
+        return document.animated();
     }
 
     public long elapsed(long now) {

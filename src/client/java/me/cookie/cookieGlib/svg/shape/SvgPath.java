@@ -1,8 +1,10 @@
-package me.cookie.kwrg.svg.shape;
+package me.cookie.cookieGlib.svg.shape;
 
+import me.cookie.cookieGlib.svg.SvgNumbers;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Path2D;
+import java.awt.geom.PathIterator;
 
 public final class SvgPath {
 
@@ -11,6 +13,48 @@ public final class SvgPath {
     private static final double QUARTER_TURN = Math.PI / 2.0;
 
     private SvgPath() {
+    }
+
+    public static double lengthScale(Path2D path, String raw) {
+        if (path == null || raw == null) return 1;
+        double[] author = SvgNumbers.list(raw);
+        if (author.length != 1 || author[0] <= 0) return 1;
+        double length = 0, x = 0, y = 0, startX = 0, startY = 0;
+        double[] point = new double[6];
+        for (PathIterator it = path.getPathIterator(null, .1); !it.isDone(); it.next()) {
+            int type = it.currentSegment(point);
+            if (type == PathIterator.SEG_MOVETO) {
+                startX = point[0];
+                startY = point[1];
+            } else {
+                if (type == PathIterator.SEG_CLOSE) {
+                    point[0] = startX;
+                    point[1] = startY;
+                }
+                length += Math.hypot(point[0] - x, point[1] - y);
+            }
+            x = point[0];
+            y = point[1];
+        }
+        double scale = length / author[0];
+        return scale > 0 && scale <= Float.MAX_VALUE ? scale : 1;
+    }
+
+    public static Path2D.Double points(String raw, boolean closed) {
+        Path2D.Double path = new Path2D.Double();
+        if (raw == null) return path;
+        SvgNumbers input = new SvgNumbers(raw);
+        while (!input.end()) {
+            double x = input.number();
+            input.separator();
+            double y = input.number();
+            if (Double.isNaN(x) || Double.isNaN(y)) break;
+            if (path.getCurrentPoint() == null) path.moveTo(x, y);
+            else path.lineTo(x, y);
+            input.separator();
+        }
+        if (closed && path.getCurrentPoint() != null) path.closePath();
+        return path;
     }
 
     public static Path2D.Double parse(String d) {
@@ -24,11 +68,9 @@ public final class SvgPath {
 
     private static final class Parser {
 
-        private final String text;
-        private final int length;
+        private final SvgNumbers input;
         private final Path2D.Double path;
         private final double[] values = new double[6];
-        private int index;
         private double currentX;
         private double currentY;
         private double startX;
@@ -37,40 +79,29 @@ public final class SvgPath {
         private double controlY;
         private int controlKind;
         private char command;
-        private boolean active;
 
         Parser(String text, Path2D.Double path) {
-            this.text = text;
-            this.length = text.length();
+            this.input = new SvgNumbers(text);
             this.path = path;
         }
 
         void run() {
-            while (true) {
-                skipSeparators();
-                if (index >= length) {
-                    return;
-                }
-                char ch = text.charAt(index);
+            if (input.peek() != 'M' && input.peek() != 'm') return;
+            while (!input.end()) {
+                char ch = input.peek();
                 if (isCommand(ch)) {
-                    index++;
+                    input.take(ch);
+                    input.spaces();
                     if (ch == 'Z' || ch == 'z') {
                         close();
                         continue;
                     }
                     command = ch;
-                } else if (command == 0 || !isNumberStart(ch)) {
-                    index++;
-                    continue;
                 }
-                if (!apply(command)) {
-                    return;
-                }
-                if (command == 'M') {
-                    command = 'L';
-                } else if (command == 'm') {
-                    command = 'l';
-                }
+                // Emit only complete segments. Malformed input ends the valid prefix.
+                if (command == 0 || !apply(command)) return;
+                if (command == 'M') command = 'L';
+                else if (command == 'm') command = 'l';
             }
         }
 
@@ -99,9 +130,7 @@ public final class SvgPath {
         }
 
         private void close() {
-            if (active) {
-                path.closePath();
-            }
+            path.closePath();
             currentX = startX;
             currentY = startY;
             controlKind = 0;
@@ -120,7 +149,6 @@ public final class SvgPath {
             startX = x;
             startY = y;
             controlKind = 0;
-            active = true;
             return true;
         }
 
@@ -134,7 +162,6 @@ public final class SvgPath {
             currentX = x;
             currentY = y;
             controlKind = 0;
-            active = true;
             return true;
         }
 
@@ -146,7 +173,6 @@ public final class SvgPath {
             path.lineTo(x, currentY);
             currentX = x;
             controlKind = 0;
-            active = true;
             return true;
         }
 
@@ -158,7 +184,6 @@ public final class SvgPath {
             path.lineTo(currentX, y);
             currentY = y;
             controlKind = 0;
-            active = true;
             return true;
         }
 
@@ -189,7 +214,6 @@ public final class SvgPath {
             controlKind = CUBIC;
             currentX = x;
             currentY = y;
-            active = true;
             return true;
         }
 
@@ -216,7 +240,6 @@ public final class SvgPath {
             controlKind = QUADRATIC;
             currentX = x;
             currentY = y;
-            active = true;
             return true;
         }
 
@@ -252,7 +275,6 @@ public final class SvgPath {
             currentX = x;
             currentY = y;
             controlKind = 0;
-            active = true;
             return true;
         }
 
@@ -326,90 +348,20 @@ public final class SvgPath {
 
         private boolean readArguments(int count) {
             for (int i = 0; i < count; i++) {
-                skipSeparators();
-                double value = readNumber();
-                if (Double.isNaN(value)) {
-                    return false;
-                }
+                double value = input.number();
+                if (Double.isNaN(value)) return false;
                 values[i] = value;
+                input.separator();
             }
             return true;
         }
 
-        private double readNumber() {
-            int start = index;
-            if (index < length) {
-                char sign = text.charAt(index);
-                if (sign == '+' || sign == '-') {
-                    index++;
-                }
-            }
-            boolean digits = false;
-            while (index < length && isDigit(text.charAt(index))) {
-                index++;
-                digits = true;
-            }
-            if (index < length && text.charAt(index) == '.') {
-                index++;
-                while (index < length && isDigit(text.charAt(index))) {
-                    index++;
-                    digits = true;
-                }
-            }
-            if (!digits) {
-                index = start;
-                return Double.NaN;
-            }
-            if (index < length) {
-                char marker = text.charAt(index);
-                if (marker == 'e' || marker == 'E') {
-                    int mark = index;
-                    index++;
-                    if (index < length) {
-                        char sign = text.charAt(index);
-                        if (sign == '+' || sign == '-') {
-                            index++;
-                        }
-                    }
-                    boolean exponent = false;
-                    while (index < length && isDigit(text.charAt(index))) {
-                        index++;
-                        exponent = true;
-                    }
-                    if (!exponent) {
-                        index = mark;
-                    }
-                }
-            }
-            try {
-                return Double.parseDouble(text.substring(start, index));
-            } catch (NumberFormatException exception) {
-                return Double.NaN;
-            }
-        }
-
         private int readFlag() {
-            skipSeparators();
-            if (index >= length) {
-                return -1;
-            }
-            char ch = text.charAt(index);
-            if (ch == '0' || ch == '1') {
-                index++;
-                return ch - '0';
-            }
-            return -1;
-        }
-
-        private void skipSeparators() {
-            while (index < length) {
-                char ch = text.charAt(index);
-                if (ch == ',' || Character.isWhitespace(ch)) {
-                    index++;
-                } else {
-                    return;
-                }
-            }
+            char flag = input.peek();
+            if (flag != '0' && flag != '1') return -1;
+            input.take(flag);
+            input.separator();
+            return flag - '0';
         }
 
         private static boolean isCommand(char ch) {
@@ -417,14 +369,6 @@ public final class SvgPath {
                 case 'M', 'm', 'L', 'l', 'H', 'h', 'V', 'v', 'C', 'c', 'S', 's', 'Q', 'q', 'T', 't', 'A', 'a', 'Z', 'z' -> true;
                 default -> false;
             };
-        }
-
-        private static boolean isDigit(char ch) {
-            return ch >= '0' && ch <= '9';
-        }
-
-        private static boolean isNumberStart(char ch) {
-            return ch == '+' || ch == '-' || ch == '.' || isDigit(ch);
         }
     }
 }

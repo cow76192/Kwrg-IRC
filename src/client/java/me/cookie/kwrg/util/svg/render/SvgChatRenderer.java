@@ -1,58 +1,40 @@
-package me.cookie.kwrg.svg.render;
+package me.cookie.kwrg.util.svg.render;
 
-import me.cookie.kwrg.svg.SvgImage;
-import com.mojang.blaze3d.platform.NativeImage;
+import me.cookie.cookieGlib.svg.gpu.SvgCompositor;
+import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
-import java.awt.image.BufferedImage;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class SvgChatRenderer {
 
-    private static final int MAX_TEXTURES = 32;
-    private static final int ANIMATION_STEP_MS = 100;
-    private static final int ANIMATION_FRAMES = 8;
     private static final int HUD_VISIBLE_TICKS = 200;
     private static final int MESSAGE_INDENT = 4;
     private static final int HUD_FADE_TICKS = 20;
     private static final int MAX_ACTIVE = 100;
     private static final int MAX_DECODES = 8;
     private static final java.util.concurrent.atomic.AtomicInteger DECODES = new java.util.concurrent.atomic.AtomicInteger();
-    private static final int MAX_PENDING = 6;
-    private static final int MAX_UPLOADS_PER_FRAME = 3;
 
     private static final Map<Component, SvgImage> ACTIVE = new IdentityHashMap<>();
-    private static final Map<String, Long> SLOT_STEP = new ConcurrentHashMap<>();
-    private static final LinkedHashMap<String, Identifier> TEXTURES = new LinkedHashMap<>();
-    private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
-    private static final Queue<Object[]> READY = new ConcurrentLinkedQueue<>();
     private static final ExecutorService WORKER = Executors.newFixedThreadPool(2, runnable -> {
         Thread thread = new Thread(runnable, "kwrg-svg-raster");
         thread.setDaemon(true);
         return thread;
     });
 
-    private static int textureCounter = 0;
-    private static final Map<String, Identifier> LAST_FRAME = new HashMap<>();
+    private static final SvgCompositor COMPOSITOR = new SvgCompositor(WORKER);
 
     private SvgChatRenderer() {
     }
@@ -69,15 +51,8 @@ public final class SvgChatRenderer {
     }
 
     public static void clear() {
-        Minecraft mc = Minecraft.getInstance();
-        for (Identifier id : TEXTURES.values()) {
-            mc.getTextureManager().release(id);
-        }
-        TEXTURES.clear();
-        LAST_FRAME.clear();
+        COMPOSITOR.close();
         ACTIVE.clear();
-        PENDING.clear();
-        READY.clear();
     }
 
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("kwrg-svg");
@@ -167,16 +142,14 @@ public final class SvgChatRenderer {
 
     private static void drawInternal(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
                                      int scrollPos, int linesPerPage, int guiTicks, boolean foreground) {
-        drainReady();
         if (trimmed == null || trimmed.isEmpty()) {
-            if (!ACTIVE.isEmpty() || !TEXTURES.isEmpty()) {
-                clear();
-            }
+            clear();
             return;
         }
         if (ACTIVE.isEmpty()) {
             return;
         }
+        COMPOSITOR.beginFrame();
         double scale = Math.max(0.1, mc.options.chatScale().get());
         int lineHeight = Math.max(1, (int) (9.0 * (mc.options.chatLineSpacing().get() + 1.0)));
         int chatBottom = Mth.floor((graphics.guiHeight() - 40) / scale);
@@ -260,15 +233,8 @@ public final class SvgChatRenderer {
                     width = Math.min(maxWidth, Math.max(1, Math.round(blockHeight / aspect)));
                 }
                 int drawTop = bottom - blockHeight;
-                Identifier texture = texture(image, width, blockHeight, now);
-                if (texture == null) {
-                    continue;
-                }
-                if (alpha >= 255) {
-                    graphics.blit(texture, MESSAGE_INDENT, drawTop, MESSAGE_INDENT + width, drawTop + blockHeight, 0.0f, 1.0f, 0.0f, 1.0f);
-                } else {
-                    graphics.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, texture, MESSAGE_INDENT, drawTop, 0.0f, 0.0f, width, blockHeight, width, blockHeight, (alpha << 24) | 0xFFFFFF);
-                }
+                COMPOSITOR.draw(graphics, image.document(), MESSAGE_INDENT, drawTop, width, blockHeight,
+                        alpha, image.animated() ? image.elapsed(now) : 0L);
             }
         } finally {
             if (scissored) {
@@ -276,106 +242,5 @@ public final class SvgChatRenderer {
             }
             pose.popMatrix();
         }
-    }
-
-    private static Identifier texture(SvgImage image, int width, int height, long now) {
-        int safeWidth = Math.max(1, Math.min(width, 512));
-        int safeHeight = Math.max(1, Math.min(height, 512));
-        long elapsed = image.animated() ? image.elapsed(now) : 0L;
-        final long step = image.animated() ? elapsed / ANIMATION_STEP_MS : 0L;
-        final int frameIndex = (int) (step % ANIMATION_FRAMES);
-        String base = System.identityHashCode(image) + ":" + image.source().hashCode();
-        String key = base + ":" + safeWidth + "x" + safeHeight + ":" + frameIndex;
-        Identifier cached = TEXTURES.get(key);
-        Long stamped = SLOT_STEP.get(key);
-        if (cached != null && stamped != null && stamped.longValue() == step) {
-            return cached;
-        }
-        String imageKey = base + ":" + safeWidth + "x" + safeHeight;
-        if (PENDING.size() >= MAX_PENDING || !PENDING.add(key)) {
-            return cached != null ? cached : LAST_FRAME.get(imageKey);
-        }
-        long time = elapsed;
-        WORKER.submit(() -> {
-            try {
-                BufferedImage raster = SvgRenderer.render(image.document(), safeWidth, safeHeight, time, false, false);
-                if (opaqueCount(raster) == 0) {
-                    raster = SvgRenderer.render(image.document(), safeWidth, safeHeight, 0L, false, true);
-                }
-                READY.add(new Object[]{key, raster, safeWidth, safeHeight, frameIndex, step});
-            } catch (RuntimeException e) {
-                fail("raster", "render failed " + safeWidth + "x" + safeHeight + ": " + e.getClass().getSimpleName() + " " + e.getMessage(), e);
-            } finally {
-                PENDING.remove(key);
-            }
-        });
-        return LAST_FRAME.get(imageKey);
-    }
-
-    private static void drainReady() {
-        Minecraft mc = Minecraft.getInstance();
-        for (int i = 0; i < MAX_UPLOADS_PER_FRAME; i++) {
-            Object[] entry = READY.poll();
-            if (entry == null) {
-                return;
-            }
-            String key = (String) entry[0];
-            BufferedImage raster = (BufferedImage) entry[1];
-            int width = (Integer) entry[2];
-            int height = (Integer) entry[3];
-            if (!READY.isEmpty() && raster.getWidth() == width && raster.getHeight() == height && READY.size() > 8) {
-                continue;
-            }
-            NativeImage nativeImage = toNativeImage(raster);
-            Identifier id = Identifier.fromNamespaceAndPath("kwrg", "svg/" + (textureCounter++));
-            try {
-                mc.getTextureManager().register(id, new DynamicTexture(() -> "kwrg_svg", nativeImage));
-            } catch (RuntimeException e) {
-                fail("register", "register failed: " + e.getClass().getSimpleName() + " " + e.getMessage(), e);
-                nativeImage.close();
-                continue;
-            }
-            long step = entry.length > 5 ? (Long) entry[5] : 0L;
-            Identifier previous = TEXTURES.put(key, id);
-            SLOT_STEP.put(key, step);
-            if (previous != null && !previous.equals(id)) {
-                mc.getTextureManager().release(previous);
-            }
-            LAST_FRAME.put(key.substring(0, key.lastIndexOf(':')), id);
-            while (TEXTURES.size() > MAX_TEXTURES) {
-                String oldest = TEXTURES.keySet().iterator().next();
-                Identifier removed = TEXTURES.remove(oldest);
-                LAST_FRAME.values().remove(removed);
-                if (removed != null && !removed.equals(id)) {
-                    mc.getTextureManager().release(removed);
-                }
-            }
-        }
-    }
-
-    private static int opaqueCount(BufferedImage image) {
-        int count = 0;
-        for (int y = 0; y < image.getHeight(); y += 4) {
-            for (int x = 0; x < image.getWidth(); x += 4) {
-                if (((image.getRGB(x, y) >>> 24) & 0xFF) > 8) {
-                    count++;
-                }
-            }
-        }
-        return count;
-    }
-
-    private static NativeImage toNativeImage(BufferedImage source) {
-        int width = source.getWidth();
-        int height = source.getHeight();
-        NativeImage image = new NativeImage(width, height, false);
-        int[] argb = new int[width * height];
-        source.getRGB(0, 0, width, height, argb, 0, width);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                image.setPixel(x, y, argb[y * width + x]);
-            }
-        }
-        return image;
     }
 }

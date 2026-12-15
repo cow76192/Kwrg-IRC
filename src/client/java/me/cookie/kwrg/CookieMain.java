@@ -13,6 +13,7 @@ import me.cookie.kwrg.render.WorldParticleLyricsRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.GreetingManager;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.skyblock.SkyblockItemHelper;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import me.cookie.kwrg.window.render.WorldWindow;
@@ -60,6 +61,8 @@ public class CookieMain implements ClientModInitializer {
         WormLavaESPManager.init();
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ParticleLyricsModule.stop());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> SvgChatRenderer.clear());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SvgChatRenderer.clear());
 
         CompletableFuture.runAsync(() -> {
             try {

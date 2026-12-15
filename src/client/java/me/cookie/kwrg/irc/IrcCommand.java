@@ -23,7 +23,7 @@ import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.module.modules.style.NameStyleModule;
 import me.cookie.kwrg.module.modules.style.RankModule;
-import me.cookie.kwrg.svg.SvgImage;
+import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.render.WorldTextRenderer;
 import me.cookie.kwrg.render.WorldTextureRenderer;
 import me.cookie.kwrg.util.ChatNotifier;

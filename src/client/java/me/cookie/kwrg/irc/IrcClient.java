@@ -18,7 +18,7 @@ import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.module.modules.style.NameStyleModule;
 import me.cookie.kwrg.module.modules.style.RankModule;
-import me.cookie.kwrg.svg.SvgImage;
+import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
 import net.minecraft.client.Minecraft;

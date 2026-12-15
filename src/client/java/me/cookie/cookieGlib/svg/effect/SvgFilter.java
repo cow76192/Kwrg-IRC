@@ -1,10 +1,13 @@
-package me.cookie.kwrg.svg.effect;
+package me.cookie.cookieGlib.svg.effect;
 
-import me.cookie.kwrg.svg.SvgNode;
-import me.cookie.kwrg.svg.style.SvgStyle;
+import me.cookie.cookieGlib.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNumbers;
+import me.cookie.cookieGlib.svg.style.SvgStyle;
 import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,14 +25,14 @@ public final class SvgFilter {
     }
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D bounds, float scale) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
-        BufferedImage snapshot = copyOf(input);
+
         if (filterNode == null) {
-            return snapshot;
+            return copyOf(input);
         }
         try {
-            return render(filterNode, snapshot, bounds, scale);
+            return render(filterNode, input, bounds, scale);
         } catch (RuntimeException ex) {
-            return copyOf(snapshot);
+            return copyOf(input);
         }
     }
     private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D bounds, float rawScale) {
@@ -43,8 +46,7 @@ public final class SvgFilter {
         if (children == null || children.isEmpty()) return copyOf(source);
         Map<String, BufferedImage> results = new LinkedHashMap<>();
         results.put(SOURCE_GRAPHIC, source);
-        results.put(SOURCE_ALPHA, alphaOf(source));
-        results.put(BACKGROUND_IMAGE, new BufferedImage(width, height, IMAGE_TYPE));
+
         BufferedImage previous = null;
         for (SvgNode child : children) {
             if (child == null) continue;
@@ -70,7 +72,8 @@ public final class SvgFilter {
         return previous == null ? copyOf(source) : clip(previous, filterNode, box, scale);
     }
     private static void trimResults(Map<String, BufferedImage> results, int width, int height) {
-        while (results.size() > MAX_RESULTS + 3) {
+        int reserved = 1 + (results.containsKey(SOURCE_ALPHA) ? 1 : 0);
+        while (results.size() > MAX_RESULTS + reserved) {
             String eldest = firstRemovable(results);
             if (eldest == null) {
                 return;
@@ -78,7 +81,7 @@ public final class SvgFilter {
             results.remove(eldest);
         }
         long pixels = (long) Math.max(1, width) * Math.max(1, height);
-        while (results.size() > 3 && pixels * (results.size() - 3) > MAX_RESULT_PIXELS) {
+        while (results.size() > reserved && pixels * (results.size() - reserved) > MAX_RESULT_PIXELS) {
             String eldest = firstRemovable(results);
             if (eldest == null) {
                 return;
@@ -103,45 +106,54 @@ public final class SvgFilter {
         if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
         int width = input.getWidth();
         int height = input.getHeight();
-        int[] pixels = pixelsOf(input);
-        for (int pass = 0; pass < 3; pass++) pixels = boxPass(pixels, width, height, radiusOf(sigmaX), true);
-        for (int pass = 0; pass < 3; pass++) pixels = boxPass(pixels, width, height, radiusOf(sigmaY), false);
-        return imageOf(pixels, width, height);
+        // Average premultiplied channels so transparent pixels do not darken the glow.
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.drawImage(input, 0, 0, null);
+        } finally {
+            graphics.dispose();
+        }
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int[] scratch = new int[pixels.length];
+        for (int pass = 0; pass < 3; pass++) {
+            boxPass(pixels, scratch, width, height, radiusOf(sigmaX), true);
+            boxPass(scratch, pixels, width, height, radiusOf(sigmaY), false);
+        }
+        return image;
     }
     private static int radiusOf(double sigma) {
-        return sigma <= 0.01 ? 0 : Math.max(1, (int) Math.round(sigma));
+        return (int) Math.min(1024, Math.round(sigma));
     }
-    private static int[] boxPass(int[] pixels, int width, int height, int radius, boolean horizontal) {
+    private static void boxPass(int[] pixels, int[] out, int width, int height, int radius, boolean horizontal) {
         int limit = horizontal ? width : height;
         int span = Math.min(radius, Math.max(0, limit - 1));
-        if (span < 1) return pixels;
+        if (span < 1) {
+            System.arraycopy(pixels, 0, out, 0, pixels.length);
+            return;
+        }
         int taps = span * 2 + 1;
-        int[] out = new int[pixels.length];
         int lines = horizontal ? height : width, stride = horizontal ? 1 : width, run = horizontal ? width : height;
         for (int line = 0; line < lines; line++) {
             int base = horizontal ? line * width : line;
-            long sa = 0, sr = 0, sg = 0, sb = 0;
-            for (int step = -span; step <= span; step++) {
-                int argb = pixels[base + edge(step, run) * stride];
+            int sa = span, sr = span, sg = span, sb = span;
+            for (int step = 0; step <= span; step++) {
+                int argb = pixels[base + step * stride];
                 sa += argb >>> 24;
                 sr += (argb >> 16) & 0xFF;
                 sg += (argb >> 8) & 0xFF;
                 sb += argb & 0xFF;
             }
             for (int step = 0; step < run; step++) {
-                out[base + step * stride] = pack8((int) (sr / taps), (int) (sg / taps), (int) (sb / taps), (int) (sa / taps));
-                int leaving = pixels[base + edge(step - span, run) * stride];
-                int entering = pixels[base + edge(step + span + 1, run) * stride];
+                out[base + step * stride] = (sa / taps << 24) | (sr / taps << 16) | (sg / taps << 8) | (sb / taps);
+                int leaving = step < span ? 0 : pixels[base + (step - span) * stride];
+                int entering = step + span + 1 >= run ? 0 : pixels[base + (step + span + 1) * stride];
                 sa += (entering >>> 24) - (leaving >>> 24);
                 sr += ((entering >> 16) & 0xFF) - ((leaving >> 16) & 0xFF);
                 sg += ((entering >> 8) & 0xFF) - ((leaving >> 8) & 0xFF);
                 sb += (entering & 0xFF) - (leaving & 0xFF);
             }
         }
-        return out;
-    }
-    private static int edge(int index, int size) {
-        return index < 0 ? 0 : (index >= size ? size - 1 : index);
     }
     private static BufferedImage shift(BufferedImage input, double dx, double dy) {
         int width = input.getWidth();
@@ -194,12 +206,16 @@ public final class SvgFilter {
     private static BufferedImage merge(SvgNode node, BufferedImage first, Map<String, BufferedImage> results, BufferedImage source) {
         List<SvgNode> nodes = node.children();
         if (nodes == null || nodes.isEmpty()) return copyOf(first);
-        int[] out = new int[first.getWidth() * first.getHeight()];
-        for (SvgNode mergeNode : nodes) {
-            int[] layer = mergeNode == null ? new int[0] : pixelsOf(resolveInput(mergeNode, "in", results, null, source));
-            for (int i = 0; i < out.length; i++) out[i] = over(i < layer.length ? layer[i] : 0, out[i]);
+        BufferedImage result = new BufferedImage(first.getWidth(), first.getHeight(), IMAGE_TYPE);
+        Graphics2D graphics = result.createGraphics();
+        try {
+            for (SvgNode mergeNode : nodes) {
+                graphics.drawImage(resolveInput(mergeNode, "in", results, first, source), 0, 0, null);
+            }
+        } finally {
+            graphics.dispose();
         }
-        return imageOf(out, first.getWidth(), first.getHeight());
+        return result;
     }
     private static BufferedImage dropShadow(BufferedImage input, SvgNode node, float scale) {
         double[] deviation = deviations(attr(node, "stdDeviation"));
@@ -212,7 +228,7 @@ public final class SvgFilter {
         return imageOf(top, input.getWidth(), input.getHeight());
     }
     private static BufferedImage colorMatrix(BufferedImage input, SvgNode node) {
-        double[] matrix = matrixFor(lower(attr(node, "type"), "matrix"), numbers(attr(node, "values")));
+        double[] matrix = matrixFor(lower(attr(node, "type"), "matrix"), SvgNumbers.list(attr(node, "values")));
         int[] pixels = pixelsOf(input);
         for (int i = 0; i < pixels.length; i++) {
             int argb = pixels[i];
@@ -271,13 +287,20 @@ public final class SvgFilter {
             default -> source;
         };
     }
-    private static BufferedImage clip(BufferedImage image, SvgNode filterNode, Rectangle2D bounds, float scale) {
+    public static Rectangle2D region(SvgNode filterNode, Rectangle2D bounds) {
         boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(lower(attr(filterNode, "filterUnits"), "objectBoundingBox"));
         double bx = bounds.getX(), by = bounds.getY(), bw = bounds.getWidth(), bh = bounds.getHeight();
         double left = length(attr(filterNode, "x"), -10.0, bx, bw, userSpace, false);
         double top = length(attr(filterNode, "y"), -10.0, by, bh, userSpace, false);
         double right = left + length(attr(filterNode, "width"), 120.0, bx, bw, userSpace, true);
         double bottom = top + length(attr(filterNode, "height"), 120.0, by, bh, userSpace, true);
+        return new Rectangle2D.Double(left, top, right - left, bottom - top);
+    }
+
+    private static BufferedImage clip(BufferedImage image, SvgNode filterNode, Rectangle2D bounds, float scale) {
+        Rectangle2D region = region(filterNode, bounds);
+        double left = region.getMinX(), top = region.getMinY(), right = region.getMaxX(), bottom = region.getMaxY();
+        double bx = bounds.getX(), by = bounds.getY();
         int width = image.getWidth(), height = image.getHeight();
         int x0 = (int) Math.max(0.0, Math.min(width, Math.floor((left - bx) * scale)));
         int y0 = (int) Math.max(0.0, Math.min(height, Math.floor((top - by) * scale)));
@@ -315,6 +338,7 @@ public final class SvgFilter {
         String name = attr(node, key);
         if (name == null || name.isEmpty()) return previous == null ? source : previous;
         if (SOURCE_GRAPHIC.equalsIgnoreCase(name)) return source;
+        if (SOURCE_ALPHA.equals(name)) return results.computeIfAbsent(name, k -> alphaOf(source));
         BufferedImage known = results.get(name);
         return known == null ? new BufferedImage(source.getWidth(), source.getHeight(), IMAGE_TYPE) : known;
     }
@@ -333,29 +357,10 @@ public final class SvgFilter {
         return direct == null ? null : direct.trim();
     }
     private static double number(String raw, double fallback) {
-        if (raw == null) return fallback;
-        String text = raw.trim();
-        StringBuilder clean = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (Character.isDigit(c) || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E') clean.append(c);
-        }
-        try {
-            double value = Double.parseDouble(clean.toString());
-            return Double.isFinite(value) ? value : fallback;
-        } catch (NumberFormatException ex) {
-            return fallback;
-        }
-    }
-    private static double[] numbers(String raw) {
-        if (raw == null || raw.isBlank()) return new double[0];
-        String[] parts = raw.trim().split("[\\s,]+");
-        double[] values = new double[parts.length];
-        for (int i = 0; i < parts.length; i++) values[i] = number(parts[i], 0.0);
-        return values;
+        return SvgNumbers.length(raw, 100, fallback);
     }
     private static double[] deviations(String raw) {
-        double[] values = numbers(raw);
+        double[] values = SvgNumbers.list(raw);
         if (values.length == 0) return new double[] {0.0, 0.0};
         double sigmaX = Math.max(0.0, values[0]);
         double sigmaY = values.length > 1 ? Math.max(0.0, values[1]) : sigmaX;
@@ -421,9 +426,6 @@ public final class SvgFilter {
         int a = (int) Math.round(clamp01(alpha) * 255.0), r = (int) Math.round(clamp01(red) * 255.0);
         int g = (int) Math.round(clamp01(green) * 255.0), b = (int) Math.round(clamp01(blue) * 255.0);
         return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    private static int pack8(int red, int green, int blue, int alpha) {
-        return pack(red / 255.0, green / 255.0, blue / 255.0, alpha / 255.0);
     }
     private static double clamp01(double value) {
         return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
