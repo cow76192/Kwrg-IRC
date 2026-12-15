@@ -42,7 +42,6 @@ public final class PackDisablerModule extends Module {
     @Override
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
-//        panel.setPanelWidth(222);
         panel.child(TextInfoPaneComponent.header("自定义材质未覆盖时"));
         panel.child(new PanelItemComponent("头颅类优先用官方图标", PanelItemComponent.ItemType.TOGGLE,
                 () -> CONFIG.update(s -> s.packDisablerHeadIcons = !s.packDisablerHeadIcons),

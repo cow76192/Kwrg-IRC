@@ -19,6 +19,7 @@ public class PlayerFinderManager {
     private static final Map<String, String> PERSISTENT_TARGETS = new ConcurrentHashMap<>();
     private static final Map<String, String> TEMP_TARGETS = new ConcurrentHashMap<>();
     private static final Set<String> STARRED_PLAYERS = ConcurrentHashMap.newKeySet();
+    private static final Map<String, String> PARTY_MEMBERS = new ConcurrentHashMap<>();
 
     private static volatile boolean partyTracking = false;
 
@@ -105,6 +106,20 @@ public class PlayerFinderManager {
         return new ArrayList<>(all.values());
     }
 
+    public static List<String> getPartyMembers() {
+        return new ArrayList<>(PARTY_MEMBERS.values());
+    }
+
+    public static boolean isPartyMember(String name) {
+        if (!PlayerFinderManager.isPartyTracking()) return true;
+        List<String> players = PlayerFinderManager.getPartyMembers();
+        if (players.isEmpty()) return true;
+        for (String player : players) {
+            if (player != null && player.equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
     public static void toggleStarred(String username) {
         if (username == null || username.isBlank()) return;
         String clean = username.trim().toLowerCase(Locale.ROOT);
@@ -157,6 +172,7 @@ public class PlayerFinderManager {
             }
         }
         TEMP_TARGETS.clear();
+        PARTY_MEMBERS.clear();
         notifyTargetsChanged();
     }
 
@@ -176,6 +192,7 @@ public class PlayerFinderManager {
     public static void onPlayerJoinedParty(String name) {
         if (isSelf(name)) return;
         String lower = name.toLowerCase(Locale.ROOT);
+        PARTY_MEMBERS.put(lower, name);
 
         if (!PERSISTENT_TARGETS.containsKey(lower) && TEMP_TARGETS.put(lower, name) == null) {
             boolean starred = false;
@@ -202,6 +219,7 @@ public class PlayerFinderManager {
         }
 
         String lower = name.toLowerCase(Locale.ROOT);
+        PARTY_MEMBERS.remove(lower);
         boolean removedTemp = TEMP_TARGETS.remove(lower) != null;
         if (!PERSISTENT_TARGETS.containsKey(lower)) {
             STARRED_PLAYERS.remove(lower);
@@ -263,6 +281,7 @@ public class PlayerFinderManager {
         int addedTemp = 0;
         for (String member : members) {
             String lower = member.toLowerCase(Locale.ROOT);
+            if (partyTracking) PARTY_MEMBERS.put(lower, member);
             if (!PERSISTENT_TARGETS.containsKey(lower)) {
                 if (TEMP_TARGETS.put(lower, member) == null) {
                     addedTemp++;
@@ -333,6 +352,7 @@ public class PlayerFinderManager {
         boolean hadPersistentTargets = !PERSISTENT_TARGETS.isEmpty();
         PERSISTENT_TARGETS.clear();
         TEMP_TARGETS.clear();
+        PARTY_MEMBERS.clear();
         STARRED_PLAYERS.clear();
         partyTracking = false;
         if (hadPersistentTargets) saveToConfig();
