@@ -1,4 +1,4 @@
-package me.cookie.kwrg.module.modules.play;
+package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
@@ -50,20 +50,9 @@ public class AutoLModule extends Module {
     private void renderUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(new PanelItemComponent(
-                "§a 开启 autoL",
-                PanelItemComponent.ItemType.TOGGLE,
-                (btn, click) -> {
-                    CONFIG.update(config -> config.autoLEnabled = !config.autoLEnabled);
-                    renderUI(panel);
-                },
-                null,
-                () -> CONFIG.get().autoLEnabled
-        ));
-
         String[] editing = { getConfiguredText() };
 
-        TextInputPaneComponent textPane = new TextInputPaneComponent("Enter\u4fdd\u5b58|Shift\u70b9\u51fb\u6e05\u7a7a|\u53f3\u952e\u590d\u5236", submitted -> {
+        TextInputPaneComponent textPane = new TextInputPaneComponent("Enter保存|Shift点击清空|右键复制", submitted -> {
             CONFIG.update(config -> config.autoLText = submitted);
             editing[0] = submitted;
             ChatNotifier.send("§a 已保存 autoL 文本: §f" + submitted, NotificationType.SUCCESS);
@@ -86,7 +75,7 @@ public class AutoLModule extends Module {
             textPane.setText(editing[0]);
         }
         textPane.onTextChanged(value -> editing[0] = value);
-        textPane.onRightClick(() -> copyValue("autoL文本", textPane.getText()));
+        textPane.onRightClick(() -> copyValue(textPane.getText(), editing[0]));
         panel.child(textPane);
 
         panel.child(new TextInfoPaneComponent(

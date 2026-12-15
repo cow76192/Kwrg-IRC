@@ -110,6 +110,16 @@ public class PlayerFinderManager {
         return new ArrayList<>(PARTY_MEMBERS.values());
     }
 
+    public static boolean isPartyMember(String name) {
+        if (!PlayerFinderManager.isPartyTracking()) return true;
+        List<String> players = PlayerFinderManager.getPartyMembers();
+        if (players.isEmpty()) return true;
+        for (String player : players) {
+            if (player != null && player.equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
     public static void toggleStarred(String username) {
         if (username == null || username.isBlank()) return;
         String clean = username.trim().toLowerCase(Locale.ROOT);

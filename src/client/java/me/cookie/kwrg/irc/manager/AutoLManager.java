@@ -1,12 +1,11 @@
 package me.cookie.kwrg.irc.manager;
 
-import me.cookie.kwrg.module.modules.play.AutoLModule;
+import me.cookie.kwrg.module.modules.functions.AutoLModule;
 import me.cookie.kwrg.util.ColorUtil;
 import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.PlayerFinderChatState;
 import net.minecraft.client.Minecraft;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,7 +41,7 @@ public final class AutoLManager {
         if (text.isEmpty()) return;
 
         Minecraft client = Minecraft.getInstance();
-        if (client.player == null || client.player.connection == null) return;
+        if (client.player == null) return;
 
         String command = PARTY_CHAT_PREFIX + text;
         if (command.length() > MAX_COMMAND_LENGTH) return;
@@ -59,7 +58,7 @@ public final class AutoLManager {
         if (settings == null || !settings.autoLEnabled) return;
         if (!PlayerFinderChatState.isInSmallCombatScene()) return;
 
-        String clean = message.replaceAll("\u00a7[0-9a-fk-or]", "").trim();
+        String clean = message.replaceAll("§[0-9a-fk-or]", "").trim();
         if (clean.isEmpty()) return;
 
         String text = buildText(settings);
@@ -75,7 +74,7 @@ public final class AutoLManager {
 
             String name = matcher.group(1);
             if (isSelf(name)) continue;
-            if (!isPartyMember(name)) continue;
+            if (!PlayerFinderManager.isPartyMember(name)) continue;
             if (!accept(name, cooldownMs(settings))) continue;
 
             sendPartyMessage(text);
@@ -99,16 +98,6 @@ public final class AutoLManager {
     private static boolean isSelf(String name) {
         Minecraft client = Minecraft.getInstance();
         return client.getUser() != null && name.equalsIgnoreCase(client.getUser().getName());
-    }
-
-    private static boolean isPartyMember(String name) {
-        if (!PlayerFinderManager.isPartyTracking()) return true;
-        List<String> players = PlayerFinderManager.getPartyMembers();
-        if (players == null || players.isEmpty()) return true;
-        for (String player : players) {
-            if (player != null && player.equalsIgnoreCase(name)) return true;
-        }
-        return false;
     }
 
     private static String buildText(AutoLModule.Settings settings) {
