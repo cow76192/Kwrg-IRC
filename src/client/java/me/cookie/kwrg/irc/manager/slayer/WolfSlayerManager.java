@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -32,6 +33,7 @@ final class WolfSlayerManager {
     private static final Pattern ROLE_NAME = Pattern.compile("\\b(Warrior|Ranger|Howling|Explosive)\\b", Pattern.CASE_INSENSITIVE);
     private static final double SCAN_RANGE = 38.0;
     private static final double PACK_RANGE_SQUARED = 24.0 * 24.0;
+    private static final double BOSS_MATCH_MARGIN = 0.05;
     private static final float FIRST_PHASE_HEALTH = 40_000_000.0f;
 
     private enum Role {WARRIOR, RANGER, HOWLING, EXPLOSIVE}
@@ -59,6 +61,7 @@ final class WolfSlayerManager {
 
     private static final Set<Wolf> observedBosses = new HashSet<>();
     private static final Set<Wolf> retiredBosses = new HashSet<>();
+    private static final Set<Wolf> pendingBosses = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Set<Wolf> knownChiefs = Collections.newSetFromMap(new IdentityHashMap<>());
     private static Spawn spawn;
     private static int recentBossEndTick = -1;
@@ -114,6 +117,7 @@ final class WolfSlayerManager {
         if (boss == null || pack.size() != ROLES.length || pack.stream().anyMatch(chief -> !present(chief.wolf(), level))) {
             observedBosses.removeIf(wolf -> !present(wolf, level));
             retiredBosses.removeIf(wolf -> !present(wolf, level));
+            pendingBosses.removeIf(wolf -> !present(wolf, level) || !alive(wolf) || !area.contains(wolf.position()));
 
             var wolves = level.getEntitiesOfClass(Wolf.class, area, WolfSlayerManager::alive);
             if (wolves.isEmpty() && boss == null) return;
@@ -164,6 +168,7 @@ final class WolfSlayerManager {
     private static void clearEncounter() {
         boss = host = null;
         spawn = null;
+        pendingBosses.clear();
         pack = List.of();
         knownChiefs.clear();
         tracker = new WolfSlayerTarget();
@@ -197,16 +202,57 @@ final class WolfSlayerManager {
     }
 
     private static List<NamedBoss> namedBosses(List<Wolf> wolves, List<Tag> tags) {
-        List<NamedBoss> result = new ArrayList<>();
+        var nameplates = new IdentityHashMap<Entity, List<Wolf>>();
         for (Tag tag : tags) {
             if (!BOSS_NAME.matcher(tag.text()).find()) continue;
-            Wolf wolf = SlayerNames.body(tag.entity(), wolves);
-            if (wolf != null) {
+            var nearby = closestBossBodies(tag.entity(), wolves);
+            if (nearby.size() > 1) pendingBosses.addAll(nearby);
+            nameplates.put(tag.entity(), nearby);
+        }
+
+        List<NamedBoss> result = new ArrayList<>();
+        for (var entry : nameplates.entrySet()) {
+            Entity nameplate = entry.getKey();
+            var nearby = entry.getValue();
+            if (nearby.stream().anyMatch(pendingBosses::contains)) {
+                for (Wolf wolf : nearby) {
+                    if (!retiredBosses.contains(wolf)) result.add(new NamedBoss(wolf, nameplate));
+                }
+                if (nearby.size() == 1) observedBosses.add(nearby.getFirst());
+                continue;
+            }
+            Wolf wolf = SlayerNames.body(nameplate, wolves);
+            if (wolf != null && !pendingBosses.contains(wolf)) {
                 observedBosses.add(wolf);
-                if (!retiredBosses.contains(wolf)) result.add(new NamedBoss(wolf, tag.entity()));
+                if (!retiredBosses.contains(wolf)) result.add(new NamedBoss(wolf, nameplate));
             }
         }
         return result;
+    }
+
+    private static List<Wolf> closestBossBodies(Entity nameplate, List<Wolf> wolves) {
+        Entity linked = nameplate instanceof Wolf ? nameplate : nameplate.getVehicle();
+        if (linked instanceof Wolf wolf && wolves.contains(wolf)) {
+            return wolves.stream().filter(candidate -> stillOverlaps(wolf, candidate)).toList();
+        }
+
+        var scores = new IdentityHashMap<Wolf, Double>();
+        double best = Double.POSITIVE_INFINITY;
+        for (Wolf wolf : wolves) {
+            double score = SlayerNames.bodyScore(nameplate, wolf);
+            if (!Double.isFinite(score)) continue;
+            scores.put(wolf, score);
+            best = Math.min(best, score);
+        }
+        double limit = best + BOSS_MATCH_MARGIN;
+        return scores.entrySet().stream()
+                .filter(entry -> entry.getValue() <= limit)
+                .map(Map.Entry::getKey)
+                .toList();
+    }
+
+    private static boolean stillOverlaps(Wolf first, Wolf second) {
+        return first.position().distanceToSqr(second.position()) < BOSS_MATCH_MARGIN;
     }
 
     private static void selectBoss(LocalPlayer player, List<NamedBoss> named, List<Tag> tags) {
@@ -224,14 +270,32 @@ final class WolfSlayerManager {
             if (selected != null) return;
             selected = entry.getKey();
         }
+        if (selected == null || unresolvedOverlap(selected, named)) return;
         boss = selected;
+        pendingBosses.clear();
+    }
+
+    private static boolean unresolvedOverlap(Wolf selected, List<NamedBoss> named) {
+        if (!pendingBosses.contains(selected) || pendingBosses.size() < 2) return false;
+        for (Wolf pending : pendingBosses) {
+            if (pending != selected && stillOverlaps(selected, pending)) return true;
+        }
+
+        int selectedNameplates = 0;
+        for (NamedBoss candidate : named) {
+            if (candidate.wolf() == selected) selectedNameplates++;
+            else if (pendingBosses.contains(candidate.wolf())) return false;
+        }
+        // Detached nameplates can briefly remain together after the wolves move apart.
+        return selectedNameplates > 1;
     }
 
     private static Wolf ownerBody(Entity owner, List<NamedBoss> named) {
         var scores = new IdentityHashMap<Wolf, Double>();
         for (NamedBoss candidate : named) {
             Wolf wolf = candidate.wolf();
-            double score = SlayerNames.ownerScore(owner, candidate.nameplate(), wolf);
+            boolean useEntityOrder = !pendingBosses.contains(wolf);
+            double score = SlayerNames.ownerScore(owner, candidate.nameplate(), wolf, useEntityOrder);
             if (score < Double.POSITIVE_INFINITY) scores.merge(wolf, score, Math::min);
         }
 
@@ -249,7 +313,7 @@ final class WolfSlayerManager {
                 second = Math.min(second, score);
             }
         }
-        return second - first >= 0.05 ? best : null;
+        return second - first >= BOSS_MATCH_MARGIN ? best : null;
     }
 
     private static List<Chief> findPack(List<Wolf> wolves, List<Tag> tags) {

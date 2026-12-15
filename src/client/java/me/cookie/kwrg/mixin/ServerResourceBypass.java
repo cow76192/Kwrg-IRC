@@ -2,8 +2,10 @@ package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.util.ServerPackManager;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
-import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.common.ClientboundResourcePackPushPacket;
+import net.minecraft.network.protocol.common.ClientboundResourcePackPopPacket;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,11 +16,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ServerResourceBypass {
 
     @Shadow
-    public abstract void send(Packet<?> packet);
+    @Final protected Connection connection;
 
-    @Inject(method = "handleResourcePackPush", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "handleResourcePackPush", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/network/protocol/common/ClientboundResourcePackPushPacket;id()Ljava/util/UUID;"), cancellable = true)
     private void onHandleResourcePackPush(ClientboundResourcePackPushPacket packet, CallbackInfo ci) {
-        ServerPackManager.handlePush(packet.id(), packet.url(), packet.hash(), this::send);
+        if (!ServerPackManager.intercept(packet)) return;
+        ServerPackManager.handlePush(packet, connection);
         ci.cancel();
+    }
+
+    @Inject(method = "handleResourcePackPop", at = @At("RETURN"))
+    private void onPackPop(ClientboundResourcePackPopPacket packet, CallbackInfo ci) {
+        ServerPackManager.pop(packet.id());
     }
 }

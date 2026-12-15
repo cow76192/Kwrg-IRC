@@ -71,11 +71,10 @@ final class SlayerNames {
                 stackGap = gap;
             }
 
-            if (horizontal > 0.64 || offset.y < -0.35 || offset.y > 3.2) continue;
-
+            double score = bodyScore(mob, offset, horizontal);
+            if (!Double.isFinite(score)) continue;
             if (gap == 1) return mob;
 
-            double score = horizontal + Math.abs(offset.y - mob.getBbHeight()) * 0.03;
             if (score < first) {
                 second = first;
                 first = score;
@@ -89,13 +88,32 @@ final class SlayerNames {
         return second - first >= 0.05 ? best : null;
     }
 
+    static double bodyScore(Entity nameplate, LivingEntity mob) {
+        Vec3 offset = nameplate.position().subtract(mob.position());
+        return bodyScore(mob, offset, offset.horizontalDistanceSqr());
+    }
+
+    private static double bodyScore(LivingEntity mob, Vec3 offset, double horizontal) {
+        if (horizontal > 0.64 || offset.y < -0.35 || offset.y > 3.2) return Double.POSITIVE_INFINITY;
+        return horizontal + Math.abs(offset.y - mob.getBbHeight()) * 0.03;
+    }
+
     static double ownerScore(Entity owner, Entity nameplate, LivingEntity mob) {
+        return ownerScore(owner, nameplate, mob, true);
+    }
+
+    static double ownerScore(Entity owner, Entity nameplate, LivingEntity mob, boolean useEntityOrder) {
         if (owner == mob || owner == nameplate || owner.getVehicle() == mob || owner.getVehicle() == nameplate)
             return -3.0;
 
         Vec3 offset = owner.position().subtract(nameplate.position());
         long gap = (long) owner.getId() - nameplate.getId();
         double horizontal = offset.horizontalDistanceSqr();
+        if (!useEntityOrder) {
+            return horizontal <= 1.0 && Math.abs(offset.y) <= 2.0
+                    ? horizontal + offset.y * offset.y * 0.04
+                    : Double.POSITIVE_INFINITY;
+        }
         if (gap > 0 && gap <= 2 && horizontal <= 1.0 && Math.abs(offset.y) <= 2.0) return gap - 3.0;
         return horizontal <= 0.36 && Math.abs(offset.y) <= 1.25
                 ? horizontal + offset.y * offset.y * 0.04

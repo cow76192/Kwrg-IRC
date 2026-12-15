@@ -5,6 +5,7 @@ import me.cookie.kwrg.module.modules.config.LoadModule;
 import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.debug.*;
 import me.cookie.kwrg.module.modules.functions.*;
+import me.cookie.kwrg.module.modules.functions.AutoLModule;
 import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.*;
 import me.cookie.kwrg.module.modules.style.dynamic.*;
@@ -45,6 +46,7 @@ public class ModuleManager {
         register(new CustomCapeModule());
         register(new NickModule());
         register(new AntiNickModule());
+        register(new PackDisablerModule());
         register(new ChatSuffixModule());
         register(new NavigatorModule());
         register(new AutoPurchasePassModule());
@@ -67,6 +69,7 @@ public class ModuleManager {
         register(new ParticleLyricsModule());
         // --- PLAY 模块 ---
         register(new PlayModule());
+        register(new AutoLModule());
 
         // --- CHEAT 模块 ---
         register(new DanceRoomModule());
