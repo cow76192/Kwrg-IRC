@@ -10,7 +10,7 @@ layout(std140) uniform SvgBlur {
 
 out vec4 fragColor;
 
-// Work in premultiplied color until the last pass, including outside the shape.
+// 模糊时使用预乘透明度，直到最后一次合成才还原颜色，避免透明边缘变暗。
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 size = textureSize(Sampler0, 0);

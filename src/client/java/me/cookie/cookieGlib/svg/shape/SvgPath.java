@@ -98,7 +98,7 @@ public final class SvgPath {
                     }
                     command = ch;
                 }
-                // Emit only complete segments. Malformed input ends the valid prefix.
+                // 仅输出完整的路径段，遇到无效输入时保留此前解析成功的部分。
                 if (command == 0 || !apply(command)) return;
                 if (command == 'M') command = 'L';
                 else if (command == 'm') command = 'l';

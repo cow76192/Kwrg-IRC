@@ -3,7 +3,7 @@ package me.cookie.cookieGlib.svg;
 import java.util.Arrays;
 import java.util.Locale;
 
-/** Cursor shared by SVG grammars. Callers decide where separators and units are legal. */
+/** 各类 SVG 语法共用的数字读取器。调用方决定何处允许分隔符和单位。 */
 public final class SvgNumbers {
     private final String text;
     private int position;
@@ -44,7 +44,7 @@ public final class SvgNumbers {
         return position != start;
     }
 
-    // A sign or a second decimal point can start the next number without a comma.
+    // 没有逗号时，正负号或第二个小数点也可以作为下一个数字的开头。
     public double number() {
         int start = position;
         if (!take('-')) take('+');

@@ -2,7 +2,7 @@ package me.cookie.cookieGlib.svg;
 
 import java.awt.geom.AffineTransform;
 
-/** The logical coordinate system and its mapping into a physical viewport. */
+/** SVG 的逻辑坐标系及其到实际视口的映射。 */
 public record SvgViewBox(double x, double y, double width, double height, Alignment alignment) {
     public record Alignment(double x, double y, boolean slice, boolean stretch) {
         private static final Alignment DEFAULT = new Alignment(0.5, 0.5, false, false);

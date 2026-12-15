@@ -22,7 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 
-/** Render-thread owner of the GPU resources. Worker jobs only receive immutable scene data. */
+/** 由渲染线程管理 GPU 资源，后台任务只读取不可变的场景数据。 */
 public final class SvgCompositor implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("cookieglib-svg");
     private static final int MAX_CACHED_PIXELS = 12 * 1024 * 1024;
@@ -36,10 +36,10 @@ public final class SvgCompositor implements AutoCloseable {
         this.executor = executor;
     }
 
-    /** Evict before submitting any quads. A texture in the current GUI queue must remain alive. */
+    /** 在提交四边形前淘汰缓存，确保当前 GUI 队列引用的纹理仍然有效。 */
     public void beginFrame() {
-        // Give the oldest visible update first access to upload bandwidth. A fourth visible
-        // animation must not starve behind three continuously repainting images.
+        // 优先上传等待最久的可见图像，避免前几张持续重绘的动画
+        // 占满每帧的上传额度，导致后面的动画无法更新。
         List<Entry> ready = new ArrayList<>();
         for (Entry entry : cache.values()) {
             if (entry.pending == null || !entry.pending.isDone()) continue;
@@ -72,7 +72,7 @@ public final class SvgCompositor implements AutoCloseable {
                 Math.max(1, (int) Math.round(height * scale)));
         Entry entry = cache.computeIfAbsent(key, ignored -> new Entry());
         entry.lastSeen = frameNumber;
-        // Only visible images request work, with one in-flight frame per size. Never queue old ticks.
+        // 仅为可见图像提交任务。同一图像的每种尺寸最多处理一帧，防止旧帧积压。
         if (!entry.failed && entry.pending == null && (entry.sprites.isEmpty()
                 || entry.repaint && elapsed - entry.lastTime >= entry.intervalMs) && jobs.tryAcquire()) {
             boolean initial = entry.sprites.isEmpty();
@@ -87,6 +87,16 @@ public final class SvgCompositor implements AutoCloseable {
             }, executor);
         }
         if (entry.sprites.isEmpty()) return;
+        // 所有离屏绘制都在提交 GUI 图层前完成。失败时不会留下引用已释放纹理的指令。
+        try {
+            for (Sprite sprite : entry.sprites) sprite.prepareDash(elapsed);
+        } catch (RuntimeException ex) {
+            entry.close();
+            entry.software = true;
+            entry.pending = null;
+            LOGGER.warn("SVG dash unavailable, switching to software", ex);
+            return;
+        }
         var pose = graphics.pose();
         graphics.enableScissor(x, y, x + width, y + height);
         pose.pushMatrix();
@@ -142,7 +152,7 @@ public final class SvgCompositor implements AutoCloseable {
                 int index = 0;
                 for (var layer : scene.layers()) {
                     if (initial || layer.repaint()) {
-                        updates.add(new Update(index, layer, Pixels.of(layer.raster(time)), initial ? Pixels.of(layer.mask()) : null));
+                        updates.add(new Update(index, layer, Pixels.of(layer.texture(time)), initial ? Pixels.of(layer.mask()) : null));
                     }
                     repaint |= layer.repaint();
                     index++;
@@ -183,6 +193,8 @@ public final class SvgCompositor implements AutoCloseable {
             software = scene == null;
             if (initial) {
                 if (frame.updates.stream().anyMatch(u -> u.mask != null) && !SvgQuad.clipSupported()
+                        || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.strokeColor() != null) && !SvgQuad.strokeSupported()
+                        || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.dash() != null) && !SvgGlow.dashSupported()
                         || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.sigma() > 0) && !SvgGlow.supported()) {
                     throw new IllegalStateException("SVG shader unavailable");
                 }
@@ -195,7 +207,7 @@ public final class SvgCompositor implements AutoCloseable {
             }
             lastTime = frame.time;
             repaint = frame.repaint;
-            // Transform and opacity run every GUI frame. Only repaint jobs have a cadence limit.
+            // 每个 GUI 帧都更新变换和透明度，只有需要重新绘制纹理的任务才限制频率。
             intervalMs = initial ? 16 : Math.clamp(frame.costMs * 2, 16, 100);
         }
 
@@ -212,6 +224,7 @@ public final class SvgCompositor implements AutoCloseable {
         DynamicTexture paint, mask;
         SvgGlow glow;
         TextureSetup setup;
+        SvgScene.Placement dashPlacement;
 
         Sprite(SvgScene.Layer layer) {
             this.layer = layer;
@@ -221,7 +234,9 @@ public final class SvgCompositor implements AutoCloseable {
             Pixels source = update.paint;
             if (paint == null) {
                 paint = new DynamicTexture("SVG paint", source.width, source.height, false);
-                if (layer != null && layer.sigma() > 0) glow = new SvgGlow(source.width, source.height, layer.sigma());
+                if (layer != null && layer.sigma() > 0) {
+                    glow = new SvgGlow(source.width, source.height, layer.sigma(), layer.dash());
+                }
                 if (update.mask != null) {
                     mask = new DynamicTexture("SVG clip", update.mask.width, update.mask.height, false);
                     update.mask.upload(mask);
@@ -229,7 +244,10 @@ public final class SvgCompositor implements AutoCloseable {
             }
             source.upload(paint);
             var view = paint.getTextureView();
-            if (glow != null) view = glow.apply(view);
+            if (glow != null) {
+                if (layer.dash() == null) glow.apply(view, 0);
+                view = glow.output();
+            }
             if (setup == null) {
                 var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
                 setup = mask == null ? TextureSetup.singleTexture(view, sampler)
@@ -237,14 +255,22 @@ public final class SvgCompositor implements AutoCloseable {
             }
         }
 
+        void prepareDash(long time) {
+            if (layer == null || layer.dash() == null) return;
+            dashPlacement = layer.at(time);
+            if (dashPlacement.opacity() > 0) glow.apply(paint.getTextureView(), dashPlacement.strokeValue());
+        }
+
         void draw(GuiGraphicsExtractor graphics, long time, int alpha) {
             if (layer == null) {
                 var image = paint.getPixels();
-                SvgQuad.submit(graphics, setup, image.getWidth(), image.getHeight(), null, alpha, null);
+                SvgQuad.submit(graphics, setup, image.getWidth(), image.getHeight(), null, alpha, null, 0xffffff, -1);
             } else {
-                var placement = layer.at(time);
+                var placement = dashPlacement == null ? layer.at(time) : dashPlacement;
+                var tint = layer.strokeColor();
                 SvgQuad.submit(graphics, setup, layer.width(), layer.height(), placement.transform(),
-                        Math.round(alpha * placement.opacity()), placement.uv());
+                        Math.round(alpha * placement.opacity()), placement.uv(),
+                        tint == null ? 0xffffff : tint.getRGB(), tint == null ? -1 : placement.strokeValue());
             }
         }
 

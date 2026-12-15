@@ -1,11 +1,13 @@
 package me.cookie.cookieGlib.svg;
 
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
+import me.cookie.cookieGlib.svg.render.SvgDashPath;
 import me.cookie.cookieGlib.svg.render.SvgScene;
 import me.cookie.cookieGlib.svg.shape.SvgPath;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 public final class SvgCheck {
@@ -18,6 +20,7 @@ public final class SvgCheck {
         cssAnimation();
         strokeAndGlow();
         layers();
+        animatedStrokes();
     }
 
     private static void xml() {
@@ -239,6 +242,48 @@ public final class SvgCheck {
         check(SvgScene.compile(doc, 8192, 8192) == null, "oversized scene uses fallback");
     }
 
+    private static void animatedStrokes() {
+        String source = """
+                <svg viewBox="0 0 100 100">
+                  <style>
+                    .pulse {animation: pulse 1s linear infinite}
+                    .flow {animation: flow 1s linear infinite}
+                    @keyframes pulse {from {stroke-width:1px} to {stroke-width:4px}}
+                    @keyframes flow {from {stroke-dashoffset:0} to {stroke-dashoffset:-10}}
+                  </style>
+                  <filter id="light">
+                    <feGaussianBlur stdDeviation="2" result="blur"/>
+                    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <path class="pulse" d="M10 10H50" fill="none" stroke="#ff0080"/>
+                  <path class="flow" d="M0 0H40V80" pathLength="10" fill="none" stroke="red"
+                        stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+                        stroke-dasharray="3 7" filter="url(#light)"/>
+                </svg>""";
+        var scene = SvgScene.compile(SvgParser.parse(source), 100, 100);
+        check(scene.layers().stream().noneMatch(SvgScene.Layer::repaint), "描边动画应复用纹理");
+        var pulse = scene.layers().getFirst();
+        check(pulse.strokeColor().getRGB() == 0xffff0080 && pulse.at(500).strokeValue() == 2.5f, "颜色与采样位置");
+        var coverage = pulse.texture(0);
+        int x = pulse.width() / 2, y = pulse.height() / 2;
+        int packed = coverage.getRGB(x, y);
+        check((packed >>> 16 & 255) == (pulse.raster(0).getRGB(x, y) >>> 24), "红色通道保存最细描边");
+        check((packed >>> 24) == 255 && (packed >>> 16 & 255) < 255, "四档覆盖率独立存储");
+        var flow = scene.layers().getLast();
+        var buffer = ByteBuffer.allocate(SvgDashPath.BUFFER_SIZE);
+        check(flow.dash() != null && flow.at(500).strokeValue() == -5f, "虚线动画相位");
+        flow.dash().write(buffer, -5);
+        check(buffer.getFloat(0) == 1 && buffer.getFloat(4) == 1.5f, "虚线段数和半径");
+        check(buffer.getFloat(28) - buffer.getFloat(20) == 36, "pathLength 换算后的虚线长度");
+        flow.dash().write(buffer, 1);
+        check(buffer.getFloat(0) == 2 && buffer.getFloat(24) - buffer.getFloat(16) == 24
+                && buffer.getFloat(44) - buffer.getFloat(36) == 12, "跨周期时首尾各保留一段");
+        flow.dash().write(buffer, -9);
+        check(buffer.getFloat(0) == 2, "等效的负相位");
+        var fallback = SvgScene.compile(SvgParser.parse(source.replace("H40V80", "Q40 0 40 80")), 200, 200);
+        check(fallback.layers().stream().allMatch(SvgScene.Layer::repaint), "宽描边和曲线虚线保留软件绘制");
+    }
+
     private static BufferedImage render(String xml) {
         return SvgRenderer.render(SvgParser.parse(xml), 20, 10);
     }
@@ -257,7 +302,7 @@ public final class SvgCheck {
             SvgParser.parse(xml);
             throw new AssertionError("unexpectedly accepted " + xml.substring(0, Math.min(40, xml.length())));
         } catch (IllegalArgumentException expected) {
-            // Invalid XML or a parser limit.
+            // XML 格式错误或输入超过解析限制时，预期会抛出此异常。
         }
     }
 

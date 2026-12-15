@@ -7,9 +7,11 @@ import me.cookie.cookieGlib.svg.SvgViewBox;
 import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgCssAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgFilter;
+import me.cookie.cookieGlib.svg.style.SvgPaint;
 import me.cookie.cookieGlib.svg.style.SvgStyle;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
 
+import java.awt.AlphaComposite;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -18,13 +20,14 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Compiles independent geometry into local-space sprites. Unsupported compositing boundaries
- * keep the whole document on the reference renderer so stacking order is preserved. */
+/** 将独立图形编译成局部坐标系下的图层。遇到无法独立合成的内容时，
+ * 整个文档交给软件渲染器绘制，以保留原有的图层顺序。 */
 public final class SvgScene {
     private static final Set<String> DEFINITIONS = Set.of("defs", "title", "desc", "metadata", "style",
             "lineargradient", "radialgradient", "clippath", "filter", "mask", "symbol");
@@ -41,7 +44,7 @@ public final class SvgScene {
         this.viewport = viewport;
     }
 
-    /** A null result requests a single software-rendered texture. No GPU calls here. */
+    /** 编译过程不调用 GPU。返回 null 时，调用方应使用软件渲染整张纹理。 */
     public static SvgScene compile(SvgParser.Document document, int width, int height) {
         SvgNode root = document.root();
         var box = root.viewBox();
@@ -134,14 +137,15 @@ public final class SvgScene {
         if (tile == null || clip != null && mask == null) return false;
         double blur = glowSigma(filter) * viewport.scale();
         if (blur < .5 || blur > 12) blur = 0;
-        pixels += tile.width * tile.height * (blur > 0 ? 3 : 1);
+        Layer layer = new Layer(shape, style, node.pathLengthScale(), motion, tile, clip, mask, filter, blur);
+        pixels += tile.width * tile.height * ((blur > 0 ? 3 : 1) + (layer.dash == null ? 0 : 1));
         if (mask != null) pixels += mask.width * mask.height;
         if (pixels > MAX_PIXELS) return false;
-        layers.add(new Layer(shape, style, node.pathLengthScale(), motion, tile, clip, mask, filter, blur));
+        layers.add(layer);
         return true;
     }
 
-    // Only the exact blur + source-over graph can be replaced by the two GPU passes.
+    // 只有先模糊再将原图覆盖到模糊结果上的滤镜才适用这两次 GPU 绘制。
     private static double glowSigma(SvgNode filter) {
         if (filter == null || filter.children().size() != 2) return 0;
         SvgNode blur = filter.children().getFirst(), merge = filter.children().getLast();
@@ -166,6 +170,10 @@ public final class SvgScene {
 
         AffineTransform toLocal() {
             return new AffineTransform(1 / scale, 0, 0, 1 / scale, x / scale, y / scale);
+        }
+
+        AffineTransform toPixels() {
+            return new AffineTransform(scale, 0, 0, scale, -x, -y);
         }
 
         BufferedImage draw(java.util.function.Consumer<Graphics2D> paint) {
@@ -203,8 +211,8 @@ public final class SvgScene {
         }
     }
 
-    /** Transform maps layer pixels to the viewport. For clips, uv maps mask pixels to source UVs. */
-    public record Placement(AffineTransform transform, float opacity, AffineTransform uv) {}
+    /** transform 将图层像素映射到视口，uv 将裁剪蒙版的像素映射到源纹理坐标。 */
+    public record Placement(AffineTransform transform, float opacity, AffineTransform uv, float strokeValue) {}
 
     public final class Layer {
         private final Shape geometry;
@@ -217,6 +225,9 @@ public final class SvgScene {
         private final SvgNode filter;
         private final double sigma;
         private final boolean repaint;
+        private final SvgDashPath dash;
+        private final Color strokeColor;
+        private final double maxWidth;
 
         private Layer(Shape geometry, SvgStyle paint, double pathScale, Motion motion, Tile tile,
                       Shape clip, Tile mask, SvgNode filter, double sigma) {
@@ -229,10 +240,24 @@ public final class SvgScene {
             this.mask = mask;
             this.filter = filter;
             this.sigma = sigma;
-            this.repaint = motion.animation != null && motion.animation.changesPaint();
+            var animation = motion.animation;
+            boolean animatedPaint = animation != null && animation.changesPaint();
+            boolean strokeOnly = animatedPaint && mask == null && "none".equals(paint.get("fill"))
+                    && !"none".equals(paint.get("stroke", "none"));
+            maxWidth = strokeOnly ? Math.max(paint.number("stroke-width", 1), animation.maxStrokeWidth()) : 0;
+            // 细的纯色描边使用四档覆盖率采样。较宽的描边和复杂着色仍由软件绘制。
+            strokeColor = strokeOnly && filter == null && animation.onlyPaintChange("stroke-width")
+                    && maxWidth > 0 && maxWidth * tile.scale <= 4
+                    && SvgPaint.of(document.root(), paint, paint.get("stroke"), geometry.getBounds2D()) instanceof Color c
+                    ? c : null;
+            dash = strokeOnly && sigma > 0 && animation.onlyPaintChange("stroke-dashoffset")
+                    ? SvgDashPath.compile(geometry, SvgRenderer.strokeOf(paint, pathScale), pathScale, tile.toPixels()) : null;
+            repaint = animatedPaint && strokeColor == null && dash == null;
         }
 
         public boolean repaint() { return repaint; }
+        public SvgDashPath dash() { return dash; }
+        public Color strokeColor() { return strokeColor; }
         public double sigma() { return sigma; }
         public int width() { return mask == null ? tile.width : mask.width; }
         public int height() { return mask == null ? tile.height : mask.height; }
@@ -244,9 +269,39 @@ public final class SvgScene {
             });
         }
 
+        /** 生成供 GPU 使用的纹理。描边动画只需上传固定的覆盖率或颜色分布。 */
+        public BufferedImage texture(long time) {
+            if (strokeColor != null) return coverage();
+            if (dash == null) return raster(time);
+            return tile.draw(g -> {
+                var color = SvgPaint.of(document.root(), paint, paint.get("stroke"), geometry.getBounds2D());
+                if (color == null) return;
+                g.setPaint(color);
+                g.setComposite(AlphaComposite.Src.derive(paint.opacity("stroke-opacity", 1)));
+                g.fill(new Rectangle2D.Double(tile.x / tile.scale, tile.y / tile.scale,
+                        tile.width / tile.scale, tile.height / tile.scale));
+            });
+        }
+
+        // RGBA 四个通道分别存储最大线宽的四分之一、二分之一、四分之三和全宽时的覆盖率。
+        private BufferedImage coverage() {
+            var packed = new BufferedImage(tile.width, tile.height, BufferedImage.TYPE_INT_ARGB);
+            int[] data = ((DataBufferInt) packed.getRaster().getDataBuffer()).getData();
+            SvgStyle sample = paint.copy();
+            for (int i = 0; i < 4; i++) {
+                sample.props().put("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
+                var image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sample, geometry, 1, pathScale));
+                int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+                int shift = ((2 - i) & 3) * 8;
+                for (int j = 0; j < pixels.length; j++) data[j] |= (pixels[j] >>> 24) << shift;
+            }
+            return packed;
+        }
+
         public BufferedImage raster(long time) {
-            SvgStyle sampled = repaint ? paint.copy() : paint;
-            if (repaint) motion.local(time, sampled);
+            boolean animated = motion.animation != null && motion.animation.changesPaint();
+            SvgStyle sampled = animated ? paint.copy() : paint;
+            if (animated) motion.local(time, sampled);
             BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sampled, geometry, 1, pathScale));
             if (filter == null || sigma > 0) return image;
             return SvgFilter.apply(filter, image, new Rectangle2D.Double(0, 0,
@@ -269,11 +324,18 @@ public final class SvgScene {
                 try {
                     if (local != null) uv.concatenate(local.createInverse());
                 } catch (NoninvertibleTransformException e) {
-                    return new Placement(transform, 0, null);
+                    return new Placement(transform, 0, null, 0);
                 }
                 uv.concatenate(mask.toLocal());
             }
-            return new Placement(transform, sampled.opacity("opacity", 1), uv);
+            float strokeValue = 0;
+            if (dash != null) {
+                strokeValue = sampled.number("stroke-dashoffset", paint.number("stroke-dashoffset", 0));
+            } else if (strokeColor != null) {
+                float width = sampled.number("stroke-width", paint.number("stroke-width", 1));
+                strokeValue = (float) (4 * (width <= 0 ? 1 : width) / maxWidth);
+            }
+            return new Placement(transform, sampled.opacity("opacity", 1), uv, strokeValue);
         }
     }
 }

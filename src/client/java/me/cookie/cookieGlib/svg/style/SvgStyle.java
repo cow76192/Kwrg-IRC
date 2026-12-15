@@ -330,7 +330,7 @@ public final class SvgStyle {
                     matched.add(rule);
                 }
             }
-            // Stable sort preserves document order across multiple style elements.
+            // 使用稳定排序，让优先级相同的规则在多个 style 元素之间保持文档顺序。
             matched.sort(java.util.Comparator.comparingInt(Rule::specificity));
             for (Rule rule : matched) {
                 style.props.putAll(rule.declarations());

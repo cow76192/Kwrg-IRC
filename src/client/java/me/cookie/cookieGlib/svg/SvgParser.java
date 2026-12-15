@@ -108,7 +108,7 @@ public final class SvgParser {
             if (elements > MAX_NODES || depth > MAX_DEPTH + 1) {
                 throw new IllegalArgumentException("svg structure exceeds limits");
             }
-            // Accept a standalone SVG or the first SVG in an XML wrapper, as in clipboard imports.
+            // 支持独立的 SVG 文档，也支持从剪贴板的 XML 包装中读取第一个 SVG 元素。
             String tag = local.toLowerCase(Locale.ROOT);
             if (skipped > 0 || "script".equals(tag) || "foreignobject".equals(tag)
                     || (!stack.isEmpty() && "style".equals(stack.peek().node.tag()))) {

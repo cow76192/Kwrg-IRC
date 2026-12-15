@@ -301,7 +301,7 @@ public final class SvgRenderer {
         g.setClip(savedClip);
     }
 
-    // Restrict blur buffers for individual shapes to their expanded filter region.
+    // 将单个图形的模糊缓冲区限制在滤镜扩展后的区域内。
     private static Rectangle2D filterArea(SvgParser.Document document, SvgNode node, SvgNode filter,
                                           Viewport viewport, AffineTransform transform, Rectangle2D canvas) {
         if ("use".equals(node.tag())) {
@@ -318,7 +318,7 @@ public final class SvgRenderer {
         return pixels.createIntersection(canvas).getBounds();
     }
 
-    // Both nested SVGs and symbol instances establish a new percentage basis and clip.
+    // 嵌套的 SVG 和 symbol 实例都会重新确定百分比的计算基准与裁剪区域。
     private static void drawViewport(Graphics2D g, SvgParser.Document document, SvgNode node, SvgNode size,
                                      SvgStyle style, long timeMs, int depth, Viewport parent) {
         if (!style.visible()) return;
@@ -444,7 +444,7 @@ public final class SvgRenderer {
         }
     }
 
-    private static BasicStroke strokeOf(SvgStyle style, double pathLengthScale) {
+    static BasicStroke strokeOf(SvgStyle style, double pathLengthScale) {
         float width = style.number("stroke-width", 1.0f);
         if (width <= 0.0f) {
             width = 1.0f;
@@ -712,7 +712,7 @@ public final class SvgRenderer {
         if ("use".equals(node.tag())) {
             SvgNode target = resolve(document, href(node));
             if (target == null) return;
-            // Clip references are restricted to geometry; never follow chains of use elements.
+            // 裁剪时只引用几何图形，避免沿 use 引用链递归解析。
             current = new AffineTransform(current);
             current.translate(viewport.length(node, "x", 0), viewport.length(node, "y", 0));
             AffineTransform transform = target.transform();

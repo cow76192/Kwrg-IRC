@@ -13,7 +13,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** A single CSS animation shorthand with numeric properties and matching transform lists. */
+/** 解析单个 CSS 动画简写，支持数值属性和函数列表匹配的变换动画。 */
 public final class SvgCssAnimation {
     private static final Pattern TOKEN = Pattern.compile("cubic-bezier\\([^)]*\\)|\\S+");
     private static final Pattern FUNCTION = Pattern.compile("\\G\\s*([a-zA-Z]+)\\(([^()]*)\\)");
@@ -79,12 +79,19 @@ public final class SvgCssAnimation {
         return frames.tracks.keySet().stream().anyMatch(key -> !key.equals("transform") && !key.equals("opacity"));
     }
 
+    /** 仅当所有插值结果都在采样范围内时才缓存描边。 */
+    public boolean onlyPaintChange(String property) {
+        if (easing != null && (easing.y1 < 0 || easing.y1 > 1 || easing.y2 < 0 || easing.y2 > 1)) return false;
+        return frames.tracks.containsKey(property) && frames.tracks.keySet().stream()
+                .allMatch(key -> key.equals(property) || key.equals("transform") || key.equals("opacity"));
+    }
+
     public double maxStrokeWidth() {
         var widths = frames.tracks.get("stroke-width");
         return widths == null ? 0 : widths.values().stream().mapToDouble(ops -> ops.getFirst().args[0]).max().orElse(0);
     }
 
-    /** Sample each property independently. An opacity-only keyframe must not interrupt movement. */
+    /** 各属性独立采样，避免仅设置透明度的关键帧打断位移动画。 */
     public AffineTransform apply(SvgStyle style, long timeMs, AffineTransform base) {
         double cycle = (timeMs - delay) / duration;
         if (!(cycle >= 0 && cycle < iterations)) return base;
@@ -187,7 +194,7 @@ public final class SvgCssAnimation {
         double map(double progress) {
             if (progress <= 0 || progress >= 1) return progress;
             double lo = 0, hi = 1;
-            // CSS easing uses the curve's x coordinate as time.
+            // CSS 缓动曲线的横坐标表示时间进度。
             for (int i = 0; i < 20; i++) {
                 double t = (lo + hi) * .5;
                 if (coordinate(t, x1, x2) < progress) lo = t;

@@ -106,7 +106,7 @@ public final class SvgFilter {
         if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
         int width = input.getWidth();
         int height = input.getHeight();
-        // Average premultiplied channels so transparent pixels do not darken the glow.
+        // 对预乘透明度后的颜色通道求平均，避免透明像素使光晕变暗。
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D graphics = image.createGraphics();
         try {
