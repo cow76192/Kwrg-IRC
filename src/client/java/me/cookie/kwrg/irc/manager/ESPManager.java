@@ -8,9 +8,12 @@ import me.cookie.kwrg.render.WaypointRenderer;
 import me.cookie.kwrg.render.WorldOverlayRender;
 import me.cookie.kwrg.util.ServerPlayerList;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.ARGB;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.npc.Npc;
@@ -21,9 +24,38 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public final class ESPManager {
-    public enum Target { PLAYER, MONSTER, ANIMAL, NPC, OTHER, SLAYER }
+    public enum Target { PLAYER, MONSTER, ANIMAL, NPC, OTHER, SLAYER, TREVOR }
+
+    private enum TrevorRarity {
+        TRACKABLE("Trackable", 0xFFFFFFFF),
+        UNTRACKABLE("Untrackable", 0xFF55FF55),
+        UNDETECTED("Undetected", 0xFF5555FF),
+        ENDANGERED("Endangered", 0xFFAA00AA),
+        ELUSIVE("Elusive", 0xFFFFAA00);
+
+        private static final TrevorRarity[] RARITIES = values();
+        private final Pattern pattern;
+        private final int color;
+
+        TrevorRarity(String name, int color) {
+            this.pattern = Pattern.compile("\\b" + name + "\\b");
+            this.color = color;
+        }
+
+        static TrevorRarity fromLabel(Entity label) {
+            if (label == null || label.isRemoved()) return null;
+            var text = label instanceof Display.TextDisplay display ? display.getText() : label.getCustomName();
+            if (text == null) return null;
+            String name = ChatFormatting.stripFormatting(text.getString());
+            for (var rarity : RARITIES) {
+                if (rarity.pattern.matcher(name).find()) return rarity;
+            }
+            return null;
+        }
+    }
 
     private ESPManager() {}
 
@@ -46,32 +78,48 @@ public final class ESPManager {
         float fillOpacity = ESPModule.entityOutlineOpacity() / 100.0f;
 
         var targets = automatic ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
-        targets.removeIf(target -> !ESPModule.showsTarget(target));
+        if (!automatic) targets.removeIf(target -> !ESPModule.showsTarget(target));
         boolean showSlayer = targets.remove(Target.SLAYER);
+        boolean showTrevor = targets.remove(Target.TREVOR) && "farming_1".equals(SkyblockLocation.island());
         List<SlayerESPManager.Highlight> slayers = showSlayer ? SlayerESPManager.highlights(client) : List.of();
-        if (targets.isEmpty() && slayers.isEmpty()) return;
+        if (targets.isEmpty() && slayers.isEmpty() && !showTrevor) return;
 
         var outlines = new EntityOutlineRenderer();
+        var trevorOutlines = showTrevor ? new EntityOutlineRenderer() : null;
+        var tracer = showTrevor || !slayers.isEmpty() ? new WaypointRenderer(context, 0.0f) : null;
         int color = ESPModule.entityOutlineColor();
-        if (!targets.isEmpty()) {
+        if (!targets.isEmpty() || showTrevor) {
             for (var entity : client.level.entitiesForRendering()) {
-                if (entity == client.player || entity.isRemoved() || !targets.contains(category(entity, mineshaft))) continue;
+                if (entity == client.player || entity.isRemoved()) continue;
+                if (showTrevor && entity instanceof LivingEntity && entity.isAlive()) {
+                    TrevorRarity rarity = TrevorRarity.fromLabel(client.level.getEntity(entity.getId() + 1));
+                    if (rarity != null) {
+                        if (fillOpacity > 0) {
+                            AABB bounds = renderBounds(client, entity);
+                            int tint = ARGB.multiplyAlpha(rarity.color, fillOpacity);
+                            trevorOutlines.outline(bounds, tint);
+                            tracer.tracer(bounds.getCenter(), tint);
+                        }
+                        continue;
+                    }
+                }
+                if (!targets.contains(category(entity, mineshaft))) continue;
                 if (showSlayer && SlayerESPManager.isEncounterEntity(client, entity)) continue;
                 outlines.outline(renderBounds(client, entity), color);
             }
         }
 
         if (targets.contains(Target.OTHER)) outlineChests(client, outlines, color);
-        if (!slayers.isEmpty()) {
-            var tracer = new WaypointRenderer(context, 0.0f);
-            for (var slayer : slayers) {
-                AABB bounds = renderBounds(client, slayer.mob());
-                outlines.outline(bounds, color);
-                tracer.tracer(slayerTracer(client, slayer, bounds.getCenter()), color);
-            }
-            tracer.draw();
+        for (var slayer : slayers) {
+            AABB bounds = renderBounds(client, slayer.mob());
+            outlines.outline(bounds, color);
+            tracer.tracer(slayerTracer(client, slayer, bounds.getCenter()), color);
         }
+
+        if (tracer != null) tracer.draw();
         outlines.draw(context, fillOpacity);
+
+        if (trevorOutlines != null) trevorOutlines.draw(context, 1.0f);
     }
 
     static Target category(Entity entity, boolean mineshaft) {
