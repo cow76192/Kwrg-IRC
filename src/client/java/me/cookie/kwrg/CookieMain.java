@@ -54,6 +54,7 @@ public class CookieMain implements ClientModInitializer {
         ESPManager.init();
         GlaciteAdventurerManager.init();
         ChatWaypointManager.init();
+        BroadcastManager.init();
         RouteManager.init();
         GemstoneESPManager.init();
         ClientTickEvents.START_CLIENT_TICK.register(FreecamManager::validateSession);
@@ -81,6 +82,7 @@ public class CookieMain implements ClientModInitializer {
             HarpManager.onTick(client);
             AntiNickManager.onTick(client);
             RefillManager.onTick(client);
+            BroadcastManager.onTick(client);
             ParticleLyricsModule.tick();
         });
 
