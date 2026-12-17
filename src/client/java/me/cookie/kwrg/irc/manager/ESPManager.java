@@ -78,7 +78,7 @@ public final class ESPManager {
         float fillOpacity = ESPModule.entityOutlineOpacity() / 100.0f;
 
         var targets = automatic ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
-        targets.removeIf(target -> !ESPModule.showsTarget(target));
+        if (!automatic) targets.removeIf(target -> !ESPModule.showsTarget(target));
         boolean showSlayer = targets.remove(Target.SLAYER);
         boolean showTrevor = targets.remove(Target.TREVOR) && "farming_1".equals(SkyblockLocation.island());
         List<SlayerESPManager.Highlight> slayers = showSlayer ? SlayerESPManager.highlights(client) : List.of();
