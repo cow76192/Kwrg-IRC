@@ -183,17 +183,17 @@ public final class SvgChatRenderer {
         }
         if (nearest < 0) return;
 
-        // 光标旁的图片按聊天框完整尺寸预览，空间足够时避开左侧聊天历史。
-        float scale = mc.options.chatScale().get().floatValue();
-        int screenWidth = Mth.floor(graphics.guiWidth() / scale);
-        int x = screenWidth >= size.width() * 2 + 16 ? screenWidth - size.width() - INDENT : INDENT;
-        int y = Mth.floor((input.getY() - 6) / scale) - size.height();
+        // 预览固定在输入栏右上方，复用原尺寸纹理。
+        float scale = size.previewScale(mc.options.chatScale().get().floatValue());
+        int padding = SvgChatLayout.PREVIEW_PADDING;
         var pose = graphics.pose();
         pose.pushMatrix();
         try {
+            pose.translate(graphics.guiWidth() - INDENT, input.getY() - 6);
             pose.scale(scale, scale);
-            graphics.fill(x - 2, y - 2, x + size.width() + 2, y + size.height() + 2, 0xE0101216);
-            drawImage(graphics, SvgImage.Draft.get(value.charAt(nearest)), x, y, size.width(), size.height(), 255, now);
+            pose.translate(-size.width() - padding, -size.height() - padding);
+            graphics.fill(-padding, -padding, size.width() + padding, size.height() + padding, 0xE0101216);
+            drawImage(graphics, SvgImage.Draft.get(value.charAt(nearest)), 0, 0, size.width(), size.height(), 255, now);
         } finally {
             pose.popMatrix();
         }

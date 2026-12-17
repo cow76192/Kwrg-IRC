@@ -103,6 +103,9 @@ public final class SvgChatCheck {
     private static void scrolling() {
         SvgChatLayout layout = SvgChatLayout.of(320, 180, 1, 0);
         check(layout.width() == 320 && layout.height() == 180, "尺寸由聊天框决定");
+        check(Math.abs(layout.previewScale(1f) * 324 - 200) < 0.001f, "横向预览含边距限宽 200");
+        check(Math.abs(new SvgChatLayout(80, 30, 9).previewScale(1f) * 274 - 200) < 0.001f, "纵向预览限高 200");
+        check(layout.previewScale(0.5f) == 0.5f, "小预览保持原缩放");
         int bottom = 300;
         for (int offset = -19; offset <= 19; offset++) {
             int firstVisible = Math.min(19, 19 + offset);

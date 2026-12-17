@@ -2,9 +2,12 @@ package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.window.render.WorldWindow;
 import net.minecraft.client.KeyboardHandler;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.PreeditEvent;
+import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -14,7 +17,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class WindowKeyboardMixin {
     @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void kwrg$windowKey(long window, int action, KeyEvent event, CallbackInfo ci) {
-        if (WorldWindow.key(event.key(), action, event.modifiers())) ci.cancel();
+        if (WorldWindow.key(event.key(), action, event.modifiers())) {
+            ci.cancel();
+            return;
+        }
+        // 聊天界面收到按键时已无法区分首次按下和长按连发，在分发前过滤粘贴连发。
+        if (action == GLFW.GLFW_REPEAT && event.isPaste() && Minecraft.getInstance().gui.screen() instanceof ChatScreen) {
+            ci.cancel();
+        }
     }
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
     private void kwrg$windowCharacter(long window, CharacterEvent event, CallbackInfo ci) {
