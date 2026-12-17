@@ -83,7 +83,6 @@ sourceSets {
 }
 
 dependencies {
-	implementation project(':')
 	svgTestImplementation 'com.google.code.gson:gson:2.14.0'
 }
 
