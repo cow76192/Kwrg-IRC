@@ -1,17 +1,18 @@
 #version 330
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <minecraft:dynamictransforms.glsl>
-#moj_import <minecraft:projection.glsl>
-#moj_import <minecraft:globals.glsl>
+#include <minecraft:dynamictransforms.glsl>
+#include <minecraft:projection.glsl>
+#include <minecraft:globals.glsl>
 
-in vec3 Position;
-in vec4 Color;
-in vec2 UV0;
-in ivec2 UV1;
-in float LineWidth;
+layout(location = 0) in vec3 Position;
+layout(location = 1) in vec4 Color;
+layout(location = 2) in vec2 UV0;
+layout(location = 3) in ivec2 UV1;
+layout(location = 4) in float LineWidth;
 
 // Match the color-only fragment shader's interface, including on Vulkan.
-out vec4 vertexColor;
+layout(location = 0) out vec4 vertexColor;
 
 vec4 projectLineVector(vec4 vector) {
     vec4 view = ModelViewMat * vector;
@@ -30,7 +31,7 @@ void main() {
     vec2 offset = tangentLength > 0.0
             ? vec2(-tangent.y, tangent.x) * (LineWidth / tangentLength) / ScreenSize
             : vec2(0.0);
-    if ((gl_VertexID & 1) != 0) offset = -offset;
+    if ((gl_VertexIndex & 1) != 0) offset = -offset;
     gl_Position = vec4(clip.xy + offset * clip.w, clip.zw);
     vertexColor = Color;
 }

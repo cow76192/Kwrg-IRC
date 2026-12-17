@@ -1,12 +1,13 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
+#include <kwrg:loading_scene.glsl>
 
-out vec2 faceUv;
-flat out vec3 normal;
-flat out vec3 tint;
-flat out float emitter;
-flat out float isTile;
+layout(location = 0) out vec2 faceUv;
+layout(location = 1) flat out vec3 normal;
+layout(location = 2) flat out vec3 tint;
+layout(location = 3) flat out float emitter;
+layout(location = 4) flat out float isTile;
 
 const int TILES = GRID_SIZE * GRID_SIZE;
 const int MODEL_WIDTH = 9;
@@ -15,10 +16,10 @@ const int MODEL_VOLUME = MODEL_WIDTH * MODEL_WIDTH * MODEL_HEIGHT;
 const int BEACON_SIZE = 13;
 
 void cube(Camera camera, vec3 center, vec3 radius, vec3 color, float light, float tile) {
-    int face = gl_VertexID / 6;
+    int face = gl_VertexIndex / 6;
     normal = NORMALS[face];
     vec3 tangent = TANGENTS[face];
-    faceUv = FACE_CORNERS[gl_VertexID % 6];
+    faceUv = FACE_CORNERS[gl_VertexIndex % 6];
     vec2 uv = faceUv * 2.0 - 1.0;
     vec3 vertex = normal + tangent * uv.x + cross(normal, tangent) * uv.y;
     gl_Position = project(camera, center + vertex * radius);
@@ -214,7 +215,7 @@ void portal(Camera camera, int index, float lift) {
 
 void main() {
     Camera camera = sceneCamera();
-    int index = gl_InstanceID;
+    int index = gl_InstanceIndex;
     float lift = smoothstep(0.0, 0.84, Browser.x);
     if (index < TILES) {
         deck(camera, index, lift);

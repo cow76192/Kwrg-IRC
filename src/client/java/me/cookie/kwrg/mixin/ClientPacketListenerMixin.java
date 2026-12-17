@@ -7,6 +7,7 @@ import me.cookie.kwrg.module.modules.functions.AutoPurchasePassModule;
 import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil; // 导入新工具类
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import org.spongepowered.asm.mixin.Mixin;
@@ -71,9 +72,12 @@ public abstract class ClientPacketListenerMixin {
         if (packet == null || packet.content() == null) return;
 
         AutoPurchasePassModule.onSystemChat((ClientPacketListener) (Object) this, packet.content());
-        AutoLManager.onSystemChat(packet.content().getString());
+        String message = packet.content().getString();
+        if (!packet.overlay() && Minecraft.getInstance().isSameThread()) {
+            AutoLManager.onSystemChat(message);
+        }
 
-        if (PlayerFinderManager.processSystemChat(packet.content().getString())) {
+        if (PlayerFinderManager.processSystemChat(message)) {
             ci.cancel();
         }
     }

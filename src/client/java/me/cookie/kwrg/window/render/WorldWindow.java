@@ -1,5 +1,6 @@
 package me.cookie.kwrg.window.render;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.util.ProjectionUtil;
 import me.cookie.kwrg.util.RayUtil;
 
@@ -38,7 +39,6 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector2d;
 import org.joml.Vector3f;
-import org.lwjgl.glfw.GLFW;
 
 public final class WorldWindow {
     private static final WorldTextureRenderer DEPTH = new WorldTextureRenderer(true);
@@ -167,7 +167,7 @@ public final class WorldWindow {
     public static String status() {
         if (capture == null) return "未创建";
 
-        if (GLFW.glfwGetWindowMonitor(Minecraft.getInstance().getWindow().handle()) != 0)
+        if (WindowCompatibility.isExclusiveFullscreen(Minecraft.getInstance().getWindow().handle()))
             return "独占全屏：请切换窗口化/无边框以兼容后台画面";
         return capture.status();
     }
@@ -286,9 +286,9 @@ public final class WorldWindow {
 
         poses.pushPose();
         poses.translate(position.x, position.y, position.z);
-        poses.mulPose(surface.rotation());
+        poses.rotate(surface.rotation());
 
-        if (surface.curved()) poses.mulPose(new Quaternionf().rotationY((float) (-(imeAnchorU - .5) * 1.2)));
+        if (surface.curved()) poses.rotate(new Quaternionf().rotationY((float) (-(imeAnchorU - .5) * 1.2)));
 
         poses.translate(0, 0, .015);
         poses.scale(scale, -scale, scale);
@@ -307,25 +307,25 @@ public final class WorldWindow {
      * Called before vanilla dispatch so Esc, F3 and gameplay bindings cannot leak.
      */
     public static boolean key(int key, int action, int modifiers) {
-        if (key == GLFW.GLFW_KEY_G) {
-            boolean alt = (modifiers & GLFW.GLFW_MOD_ALT) != 0;
-            if (action == GLFW.GLFW_PRESS && !alt) shortcutConsumed = false;
+        if (key == InputConstants.KEY_G) {
+            boolean alt = (modifiers & InputConstants.MOD_ALT) != 0;
+            if (action == InputConstants.PRESS && !alt) shortcutConsumed = false;
 
-            if (shortcutConsumed && action != GLFW.GLFW_RELEASE) return true;
+            if (shortcutConsumed && action != InputConstants.RELEASE) return true;
 
-            boolean pressed = CONTROL_INPUT.shortcut(action != GLFW.GLFW_RELEASE, alt);
+            boolean pressed = CONTROL_INPUT.shortcut(action != InputConstants.RELEASE, alt);
             if (pressed && capture != null && gameInputAllowed(Minecraft.getInstance())) toggleControl();
 
             if (shortcutConsumed) {
-                if (action == GLFW.GLFW_RELEASE) shortcutConsumed = false;
+                if (action == InputConstants.RELEASE) shortcutConsumed = false;
                 return true;
             }
         }
         if (!controlling) return false;
-        int altBit = key == GLFW.GLFW_KEY_LEFT_ALT ? 1 : key == GLFW.GLFW_KEY_RIGHT_ALT ? 2 : 0;
+        int altBit = key == InputConstants.KEY_LALT ? 1 : key == InputConstants.KEY_RALT ? 2 : 0;
         if ((entryAltKeys & altBit) != 0) {
             entryAltKeys &= ~altBit;
-            if (action == GLFW.GLFW_RELEASE) return true;
+            if (action == InputConstants.RELEASE) return true;
         }
 
         if (!gameControl && !WindowIme.consumes(key, action, modifiers)) capture.key(key, action, modifiers);
@@ -350,21 +350,21 @@ public final class WorldWindow {
     }
 
     public static boolean button(int button, int action) {
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) CONTROL_INPUT.rightButton(action != GLFW.GLFW_RELEASE);
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT) CONTROL_INPUT.rightButton(action != InputConstants.RELEASE);
         if (controlling) {
-            if (entryRelease && button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && action == GLFW.GLFW_RELEASE) {
+            if (entryRelease && button == InputConstants.MOUSE_BUTTON_RIGHT && action == InputConstants.RELEASE) {
                 entryRelease = false;
                 WindowInputFocus.entryReleased();
             }
             return true;
         }
 
-        if (entryRelease && button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && action == GLFW.GLFW_RELEASE) {
+        if (entryRelease && button == InputConstants.MOUSE_BUTTON_RIGHT && action == InputConstants.RELEASE) {
             entryRelease = false;
             return true;
         }
 
-        if (button != GLFW.GLFW_MOUSE_BUTTON_RIGHT || action != GLFW.GLFW_PRESS) return false;
+        if (button != InputConstants.MOUSE_BUTTON_RIGHT || action != InputConstants.PRESS) return false;
         return enterAtPointer();
     }
 
@@ -443,8 +443,8 @@ public final class WorldWindow {
 
         try {
             WindowIme.start(mc.getWindow().handle());
-            mc.textInputManager().startTextInput();
             WindowKeyboardInput.start(mc.getWindow().handle(), KEYBOARD);
+            mc.textInputManager().startTextInput(KEYBOARD);
         } catch (RuntimeException | LinkageError unavailable) {
             try {
                 WindowKeyboardInput.stop();
@@ -481,36 +481,37 @@ public final class WorldWindow {
         if (!controlling) return false;
         if (gameControl) return true;
 
-        if (action == GLFW.GLFW_RELEASE && (sourceButtons & (1 << button)) != 0) {
+        if (action == InputConstants.RELEASE && (sourceButtons & (1 << button)) != 0) {
             sourceButtons &= ~(1 << button);
             capture.button(button, false, u, v, nativeDelivered);
             return true;
         }
 
-        if (action == GLFW.GLFW_RELEASE && (imeButtons & (1 << button)) != 0) {
+        if (action == InputConstants.RELEASE && (imeButtons & (1 << button)) != 0) {
             imeButtons &= ~(1 << button);
             return false;
         }
 
         if (overIme()) {
             if (!WindowIme.pointerOnCandidate()) return true;
-            if (action == GLFW.GLFW_PRESS) imeButtons |= 1 << button;
+            if (action == InputConstants.PRESS) imeButtons |= 1 << button;
             return false;
         }
 
-        if (entryRelease && button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && action == GLFW.GLFW_RELEASE) {
+        // The native capture relay uses button 1 for right click.
+        if (entryRelease && button == 1 && action == InputConstants.RELEASE) {
             entryRelease = false;
             return true;
         }
 
-        capture.button(button, action != GLFW.GLFW_RELEASE, u, v, nativeDelivered);
-        if (button == 0 && action == GLFW.GLFW_PRESS) {
+        capture.button(button, action != InputConstants.RELEASE, u, v, nativeDelivered);
+        if (button == 0 && action == InputConstants.PRESS) {
             imeAnchorU = u;
             imeAnchorV = v;
             capture.requestCaret();
         }
 
-        if (action == GLFW.GLFW_PRESS) sourceButtons |= 1 << button;
+        if (action == InputConstants.PRESS) sourceButtons |= 1 << button;
         return true;
     }
 
@@ -569,7 +570,7 @@ public final class WorldWindow {
             me.cookie.kwrg.CookieMain.LOGGER.warn("Window IME cleanup failed", failure);
         }
 
-        if (!wasGameControl) Minecraft.getInstance().textInputManager().stopTextInput();
+        if (!wasGameControl) Minecraft.getInstance().textInputManager().stopTextInput(KEYBOARD);
         KeyMapping.releaseAll();
         Minecraft.getInstance().mouseHandler.setIgnoreFirstMove();
         ChatNotifier.send("§b[Window] 已退出窗口控制 · Alt+G 再次进入", NotificationType.INFO);
@@ -578,7 +579,7 @@ public final class WorldWindow {
     public static void destroy() {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getWindow() == null) return;
-        // Disconnect callbacks can run on Netty; GLFW windows and textures belong to the render thread.
+        // Disconnect callbacks can run on Netty. SDL windows and textures belong to the render thread.
         if (!mc.isSameThread()) {
             mc.execute(WorldWindow::destroy);
             return;

@@ -6,7 +6,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.monster.Blaze;
-import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.entity.monster.skeleton.AbstractSkeleton;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
 import net.minecraft.world.entity.monster.spider.Spider;
@@ -40,7 +40,7 @@ final class SlayerBossTracker {
         REVENANT(Zombie.class, "REVENANT HORROR", "ATONED HORROR"),
         TARANTULA(Spider.class, "TARANTULA BROODFATHER"),
         CONJOINED(Spider.class, "CONJOINED BROOD"),
-        VOIDGLOOM(EnderMan.class, "VOIDGLOOM SERAPH"),
+        VOIDGLOOM(Enderman.class, "VOIDGLOOM SERAPH"),
         INFERNO(Blaze.class, "INFERNO DEMONLORD"),
         QUAZII(WitherSkeleton.class, "QUAZII"),
         TYPHOEUS(ZombifiedPiglin.class, "TYPHOEUS"),
@@ -49,7 +49,7 @@ final class SlayerBossTracker {
         SPIDER_MINIBOSS(Spider.class, true, "TARANTULA VERMIN", "TARANTULA BEAST", "MUTANT TARANTULA", "PRIMORDIAL VISCOUNT"),
         PRIMORDIAL_JOCKEY(Spider.class, true, "PRIMORDIAL JOCKEY"),
         WOLF_MINIBOSS(Wolf.class, true, "PACK ENFORCER", "SVEN FOLLOWER", "SVEN ALPHA", "FOLLOWER SOUL", "PRIMAL SOUL"),
-        ENDERMAN_MINIBOSS(EnderMan.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
+        ENDERMAN_MINIBOSS(Enderman.class, true, "VOIDLING DEVOTEE", "VOIDLING RADICAL", "VOIDCRAZED MANIAC"),
         BLAZE_MINIBOSS(Blaze.class, true, "FLARE DEMON", "KINDLEHEART DEMON", "BURNINGSOUL DEMON");
 
         private final Class<? extends LivingEntity> type;

@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.functions;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
@@ -14,7 +15,6 @@ import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -112,7 +112,7 @@ public class ImportantPlayerModule extends Module {
                         p,
                         PanelItemComponent.ItemType.TOGGLE,
                         (btn, click) -> {
-                            boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+                            boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
                             if (isShiftDown) {
                                 btn.dismiss(() -> {
                                     toggleImportantWithGui(p);

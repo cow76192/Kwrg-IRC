@@ -1,5 +1,6 @@
 package me.cookie.kwrg.irc.manager;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
@@ -7,7 +8,6 @@ import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import org.lwjgl.glfw.GLFW;
 
 public final class RouteEditor {
     private static boolean enabled;
@@ -51,7 +51,7 @@ public final class RouteEditor {
     }
 
     public static void onMouseButton(long window, MouseButtonInfo button, int action) {
-        if (!enabled || action != GLFW.GLFW_PRESS || button.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT
+        if (!enabled || action != InputConstants.PRESS || button.button() != InputConstants.MOUSE_BUTTON_LEFT
                 || !button.hasAltDown()) return;
 
         Minecraft client = Minecraft.getInstance();

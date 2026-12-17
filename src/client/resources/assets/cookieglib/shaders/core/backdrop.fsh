@@ -1,11 +1,12 @@
 #version 330
+#extension GL_ARB_separate_shader_objects : require
 
 uniform sampler2D Sampler0;
 
-in vec2 localUv;
-flat in vec4 settings;
+layout(location = 0) in vec2 localUv;
+layout(location = 1) flat in vec4 settings;
 
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
 
 // 黄金角方向表。质量改变时重新分布半径，着色器无需逐像素计算三角函数。
 const vec2 SAMPLE_DIRECTIONS[32] = vec2[32](

@@ -7,8 +7,7 @@ import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
 import me.cookie.kwrg.util.WindowThreadUtil;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.glfw.GLFWNativeWin32;
+import me.cookie.kwrg.window.capture.WindowCompatibility;
 
 /**
  * Gives the source real focus while keeping the projection visible above it.
@@ -70,10 +69,10 @@ public final class WindowGameInput {
         WindowThreadUtil.run(() -> {
             if (running) throw new IllegalStateException("游戏控制已启动");
 
-            if (GLFW.glfwGetWindowMonitor(window) != 0)
+            if (WindowCompatibility.isExclusiveFullscreen(window))
                 throw new IllegalStateException("游戏控制需使用窗口化或无边框模式");
 
-            game = new Pointer(GLFWNativeWin32.glfwGetWin32Window(window));
+            game = WindowInputFocus.gameHandle(window);
             source = new Pointer(target);
             sourcePid = pid;
             IntByReference actual = new IntByReference();

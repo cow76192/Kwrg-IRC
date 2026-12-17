@@ -1,21 +1,21 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.Std140Builder;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.DepthStencilState;
-import com.mojang.blaze3d.pipeline.BindGroupLayout;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
-import com.mojang.blaze3d.platform.CompareOp;
-import com.mojang.blaze3d.shaders.UniformType;
-import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
+import com.mojang.renderpearl.api.pipeline.UniformType;
+import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import me.cookie.kwrg.CookieMain;
 import me.cookie.kwrg.gui.title.TitleBrowser;
 import me.cookie.kwrg.gui.title.ServerRetry;
@@ -76,7 +76,7 @@ public final class ServerPortalRenderer {
             .withShaderDefine("PORTAL_DEBRIS_START", SCENE_VOXELS + AMBIENT_VOXELS)
             .withShaderDefine("PORTAL_TEARS_START", SCENE_VOXELS + AMBIENT_VOXELS + DEBRIS_VOXELS)
             .withShaderDefine("PORTAL_ARRIVAL_SHARDS", ARRIVAL_VOXELS)
-            .withBindGroupLayout(BindGroupLayout.builder().withSampler(OBSIDIAN_SAMPLER).withSampler(CRYING_SAMPLER).build())
+            .withBindGroupLayout(BindGroupLayout.builder().withUniform(OBSIDIAN_SAMPLER, UniformType.COMBINED_IMAGE_SAMPLER).withUniform(CRYING_SAMPLER, UniformType.COMBINED_IMAGE_SAMPLER).build())
             .withCull(true).withDepthStencilState(WRITE_DEPTH).build();
     private static final RenderPipeline CLOUD_DEPTH = cloudPipeline("server_portal_cloud_depth")
             .withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_NONE))
@@ -118,10 +118,10 @@ public final class ServerPortalRenderer {
 
     public static boolean prepare() {
         GpuDevice device = RenderSystem.tryGetDevice();
-        return device != null && device.precompilePipeline(SKY, LoadingOverlayRenderer.SHADERS).isValid()
-                && device.precompilePipeline(VOXELS, LoadingOverlayRenderer.SHADERS).isValid()
-                && device.precompilePipeline(CLOUD_DEPTH, LoadingOverlayRenderer.SHADERS).isValid()
-                && device.precompilePipeline(CLOUD_COLOR, LoadingOverlayRenderer.SHADERS).isValid();
+        return device != null && LoadingOverlayRenderer.compiledPipeline(SKY) != null
+                && LoadingOverlayRenderer.compiledPipeline(VOXELS) != null
+                && LoadingOverlayRenderer.compiledPipeline(CLOUD_DEPTH) != null
+                && LoadingOverlayRenderer.compiledPipeline(CLOUD_COLOR) != null;
     }
 
     public static void launch(Screen title, Screen list) {
@@ -473,26 +473,26 @@ public final class ServerPortalRenderer {
         try (var pass = encoder.createRenderPass(() -> "KWRG server portal", target.getColorTextureView(), Optional.empty(),
                 depthView, OptionalDouble.of(1.0))) {
             if (current.landing < 0.55f) {
-                pass.setPipeline(SKY);
+                pass.setPipeline(LoadingOverlayRenderer.compiledPipeline(SKY));
                 pass.setUniform(PORTAL_UNIFORM, uniform);
                 pass.draw(3, 1, 0, 0);
             }
 
-            pass.setPipeline(VOXELS);
+            pass.setPipeline(LoadingOverlayRenderer.compiledPipeline(VOXELS));
             pass.setUniform(PORTAL_UNIFORM, uniform);
 
-            pass.bindTexture(OBSIDIAN_SAMPLER, obsidian.getTextureView(), obsidian.getSampler());
-            pass.bindTexture(CRYING_SAMPLER, crying.getTextureView(), crying.getSampler());
+            pass.setUniform(OBSIDIAN_SAMPLER, obsidian.getTextureView(), obsidian.getSampler());
+            pass.setUniform(CRYING_SAMPLER, crying.getTextureView(), crying.getSampler());
             pass.setIndexBuffer(cubeIndices, indices.type());
 
             int sceneVoxels = SCENE_VOXELS + AMBIENT_VOXELS + (current.failure == null ? 0 : DEBRIS_VOXELS + TEAR_VOXELS);
             pass.drawIndexed(CUBE_VERTICES, camera != null ? ARRIVAL_VOXELS + AMBIENT_VOXELS : sceneVoxels, 0, 0, 0);
             if (camera == null) {
-                pass.setPipeline(CLOUD_DEPTH);
+                pass.setPipeline(LoadingOverlayRenderer.compiledPipeline(CLOUD_DEPTH));
                 pass.setUniform(PORTAL_UNIFORM, uniform);
                 pass.drawIndexed(CUBE_VERTICES, CLOUD_VOXELS, 0, 0, 0);
 
-                pass.setPipeline(CLOUD_COLOR);
+                pass.setPipeline(LoadingOverlayRenderer.compiledPipeline(CLOUD_COLOR));
                 pass.setUniform(PORTAL_UNIFORM, uniform);
                 pass.drawIndexed(CUBE_VERTICES, CLOUD_VOXELS, 0, 0, 0);
             }

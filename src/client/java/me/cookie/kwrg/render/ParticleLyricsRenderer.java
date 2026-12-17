@@ -1,6 +1,6 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import me.cookie.kwrg.util.lyrics.LyricTimeline;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;

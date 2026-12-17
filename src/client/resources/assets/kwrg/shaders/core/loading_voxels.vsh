@@ -1,12 +1,13 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
+#include <kwrg:loading_scene.glsl>
 
-out vec2 faceUv;
-out vec3 toEye;
-flat out vec3 faceNormal;
-flat out vec4 voxelColor;
-flat out float emission;
+layout(location = 0) out vec2 faceUv;
+layout(location = 1) out vec3 toEye;
+layout(location = 2) flat out vec3 faceNormal;
+layout(location = 3) flat out vec4 voxelColor;
+layout(location = 4) flat out float emission;
 
 // Curl of a smooth 3D trigonometric vector potential. Its divergence is zero.
 vec3 curlField(vec3 p) {
@@ -75,8 +76,8 @@ ivec3 shellCell(int index) {
 }
 
 void main() {
-    int id = gl_InstanceID;
-    int face = gl_VertexID / 6;
+    int id = gl_InstanceIndex;
+    int face = gl_VertexIndex / 6;
     vec3 normal = NORMALS[face];
     Camera camera = sceneCamera();
     vec3 seed = randomSeed(float(id) + 4127.0);
@@ -217,7 +218,7 @@ void main() {
         return;
     }
 
-    faceUv = FACE_CORNERS[gl_VertexID % 6];
+    faceUv = FACE_CORNERS[gl_VertexIndex % 6];
     vec2 corner = faceUv * 2.0 - 1.0;
     vec3 tangent = TANGENTS[face];
     vec3 vertex = normal + tangent * corner.x + cross(normal, tangent) * corner.y;

@@ -22,7 +22,7 @@ public abstract class GuiEntityRendererMixin {
         if (PlayerDollHudRenderer.isHudDollRenderState(state.renderState()) && collector instanceof SubmitNodeStorage storage) {
             for (var submits : storage.getSubmitsPerOrder().values()) {
                 submits.nameTags.clear();
-                submits.seeThroughNameTags.sortInto((submit, translucent) -> {});
+                submits.seeThrough.sortInto((submit, translucent) -> {});
                 // Mods can also submit custom name tags as ordinary text.
                 submits.texts.clear();
             }

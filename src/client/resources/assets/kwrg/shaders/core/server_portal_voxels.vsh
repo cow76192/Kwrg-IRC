@@ -1,16 +1,17 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:server_portal.glsl>
-#moj_import <kwrg:voxel_geometry.glsl>
-#moj_import <kwrg:portal_stage.glsl>
+#include <kwrg:server_portal.glsl>
+#include <kwrg:voxel_geometry.glsl>
+#include <kwrg:portal_stage.glsl>
 
-out vec2 faceUv;
-out vec3 localPosition;
-flat out vec4 tint;
-flat out int material;
-flat out int faceIndex;
-flat out float facet;
-flat out uvec4 contactFootprints;
+layout(location = 0) out vec2 faceUv;
+layout(location = 1) out vec3 localPosition;
+layout(location = 2) flat out vec4 tint;
+layout(location = 3) flat out int material;
+layout(location = 4) flat out int faceIndex;
+layout(location = 5) flat out float facet;
+layout(location = 6) flat out uvec4 contactFootprints;
 
 const float BLOCK = 0.29;
 const float HALF_STAGE = 1.28;
@@ -160,10 +161,10 @@ vec3 stageView(vec3 world) {
 }
 
 void box(vec3 center, vec3 size, vec3 rotation, vec4 color, int kind) {
-    faceIndex = gl_VertexID / 6;
+    faceIndex = gl_VertexIndex / 6;
     vec3 normal = NORMALS[faceIndex];
     vec3 tangent = TANGENTS[faceIndex];
-    faceUv = FACE_CORNERS[gl_VertexID % 6];
+    faceUv = FACE_CORNERS[gl_VertexIndex % 6];
     vec2 corner = 2.0 * faceUv - 1.0;
     localPosition = (normal + tangent * corner.x + cross(normal, tangent) * corner.y) * size;
     vec3 position = center + rotateBlock(localPosition, rotation);
@@ -575,7 +576,7 @@ void cloudPiece(int index) {
 }
 
 void main() {
-    int id = gl_InstanceID;
+    int id = gl_InstanceIndex;
 #ifdef PORTAL_CLOUDS
     cloudPiece(id);
 #else

@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.Mth;
 
@@ -16,7 +17,7 @@ public final class ScrollbarDrag {
     }
 
     public boolean begin(MouseButtonEvent click, int x, int y, int trackHeight, float thumbHeight, float offset, float maximum) {
-        if (click.button() != 0 || maximum <= 0 || trackHeight <= thumbHeight
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || maximum <= 0 || trackHeight <= thumbHeight
                 || click.x() < x - 6 || click.x() > x + 8 || click.y() < y || click.y() > y + trackHeight) {
             return false;
         }
@@ -31,7 +32,7 @@ public final class ScrollbarDrag {
     }
 
     public boolean drag(MouseButtonEvent click, int trackHeight, float thumbHeight, float maximum) {
-        if (!dragging || click.button() != 0) {
+        if (!dragging || click.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return false;
         }
         if (maximum <= 0 || trackHeight <= thumbHeight) {
@@ -51,7 +52,7 @@ public final class ScrollbarDrag {
     }
 
     public void release(MouseButtonEvent click) {
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             cancel();
         }
     }

@@ -8,6 +8,7 @@ import me.cookie.kwrg.render.WaypointRenderer;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.server.packs.resources.ResourceManager;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -27,8 +28,8 @@ public abstract class GameRendererMixin {
     public abstract RenderTarget mainRenderTarget();
 
     @Inject(method = "preloadUiShader", at = @At("TAIL"))
-    private void kwrg$preloadLoadingOverlay(CallbackInfo ci) {
-        LoadingOverlayRenderer.preload(mainRenderTarget());
+    private static void kwrg$preloadLoadingOverlay(ResourceManager resources, CallbackInfo ci) {
+        LoadingOverlayRenderer.preload();
     }
 
     @Inject(method = "extract", at = @At("HEAD"))
@@ -61,7 +62,8 @@ public abstract class GameRendererMixin {
     }
 
     @ModifyArg(method = "renderLevel", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/blaze3d/buffers/GpuBufferSlice;"), index = 0)
+            target = "Lnet/minecraft/client/renderer/ProjectionMatrixBuffer;getBuffer(Lorg/joml/Matrix4f;)Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;",
+            ordinal = 0), index = 0)
     private Matrix4f kwrg$captureWorldProjection(Matrix4f projection) {
         WaypointRenderer.captureWorldProjection(projection);
         return projection;

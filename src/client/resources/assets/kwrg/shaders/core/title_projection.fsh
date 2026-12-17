@@ -1,13 +1,14 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:loading_scene.glsl>
+#include <kwrg:loading_scene.glsl>
 
-in vec2 faceUv;
-flat in vec3 normal;
-flat in vec3 tint;
-flat in float emitter;
-flat in float isTile;
-out vec4 fragColor;
+layout(location = 0) in vec2 faceUv;
+layout(location = 1) flat in vec3 normal;
+layout(location = 2) flat in vec3 tint;
+layout(location = 3) flat in float emitter;
+layout(location = 4) flat in float isTile;
+layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec2 edges = min(faceUv, 1.0 - faceUv);

@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.CookieBlur;
 import me.cookie.cookieGlib.ui.UiRoot;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
@@ -23,7 +24,6 @@ import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.function.Supplier;
 
@@ -261,7 +261,7 @@ public class IrcScreen extends Screen {
                 ? click
                 : new MouseButtonEvent(vx, vy, click.buttonInfo());
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             cancelScrollbarDrag();
             if (radialMenu != null && radialMenu.isPanelOpen()) {
                 var secondary = radialMenu.getSecondaryPanel();
@@ -282,7 +282,7 @@ public class IrcScreen extends Screen {
 
         boolean handled = root.mouseClicked(virtualClick, doubled);
 
-        if (!handled && click.button() == 1 && this.radialMenu != null) {
+        if (!handled && click.button() == InputConstants.MOUSE_BUTTON_RIGHT && this.radialMenu != null) {
             if (this.radialMenu.isTertiaryOpen()) {
                 boolean inside2nd = this.radialMenu.isClickInsidePanel(vx, vy);
                 boolean inside3rd = this.radialMenu.isClickInsideTertiary(vx, vy);
@@ -303,7 +303,7 @@ public class IrcScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent click) {
-        if (draggedScrollbar != null && click.button() == 0) {
+        if (draggedScrollbar != null && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             cancelScrollbarDrag();
             return true;
         }
@@ -399,7 +399,7 @@ public class IrcScreen extends Screen {
             return true;
         }
 
-        if (input.key() == GLFW.GLFW_KEY_ESCAPE) {
+        if (input.key() == InputConstants.KEY_ESCAPE) {
             this.closeGui();
             return true;
         }

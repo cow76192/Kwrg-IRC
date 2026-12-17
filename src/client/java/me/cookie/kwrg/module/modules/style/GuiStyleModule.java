@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.style;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
@@ -13,7 +14,6 @@ import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.awt.Color;
 
@@ -144,7 +144,7 @@ public class GuiStyleModule extends Module {
                     return ColorUtil.applyStyle(current, current);
                 },
                 (pane, click) -> {
-                    boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+                    boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
 
                     if (isShiftDown) {
                         GuiColorManager.resetDefault();

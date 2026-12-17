@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.hud;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -19,7 +20,6 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.List;
@@ -398,9 +398,8 @@ public class HudEditorScreen extends Screen {
 
                 HudElement.State state = HudElementRegistry.state(target.id());
                 if (target.followsGlobal()) {
-                    long handle = Minecraft.getInstance().getWindow().handle();
-                    boolean shift = GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
-                            || GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                    boolean shift = InputConstants.isKeyDown(InputConstants.KEY_LSHIFT)
+                            || InputConstants.isKeyDown(InputConstants.KEY_RSHIFT);
                     if (!shift) {
                         showScrollFeedback(target, "此元素沿用全局 HUD 配置，", "如需修改请使用 Shift+鼠标滚轮");
                         return true;
@@ -424,7 +423,7 @@ public class HudEditorScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
-        if (click.button() == 1) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
             HudElement hit = hitTest(click.x(), click.y());
             if (hit != null) {
                 String module = configModuleFor(hit.id());
@@ -435,7 +434,7 @@ public class HudEditorScreen extends Screen {
             }
         }
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             HudElement listHit = hitTestList(click.x(), click.y());
             if (listHit != null) {
                 selectedId = listHit.id();
@@ -461,7 +460,7 @@ public class HudEditorScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent click, double deltaX, double deltaY) {
-        if (dragging && click.button() == 0 && selectedId != null) {
+        if (dragging && click.button() == InputConstants.MOUSE_BUTTON_LEFT && selectedId != null) {
             HudElement.State state = HudElementRegistry.state(selectedId);
             state.offsetX = (float) (dragStartOffsetX + (click.x() - dragStartMouseX));
             state.offsetY = (float) (dragStartOffsetY + (click.y() - dragStartMouseY));
@@ -515,7 +514,7 @@ public class HudEditorScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent click) {
-        if (dragging && click.button() == 0) {
+        if (dragging && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             dragging = false;
             IrcConfig.save();
             return true;
@@ -528,24 +527,24 @@ public class HudEditorScreen extends Screen {
         float step = input.hasShiftDown() ? 10.0f : 1.0f;
 
         switch (input.key()) {
-            case GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_DOWN -> {
+            case InputConstants.KEY_LEFT, InputConstants.KEY_RIGHT, InputConstants.KEY_UP, InputConstants.KEY_DOWN -> {
                 if (nudgeSelected(input.key(), step)) return true;
             }
-            case GLFW.GLFW_KEY_R -> {
+            case InputConstants.KEY_R -> {
                 if (selectedId != null) {
                     HudElementRegistry.reset(selectedId);
                     return true;
                 }
             }
-            case GLFW.GLFW_KEY_A -> {
+            case InputConstants.KEY_A -> {
                 HudElementRegistry.resetAll();
                 return true;
             }
-            case GLFW.GLFW_KEY_LEFT_BRACKET -> {
+            case InputConstants.KEY_LBRACKET -> {
                 cycleSelection(-1);
                 return true;
             }
-            case GLFW.GLFW_KEY_RIGHT_BRACKET -> {
+            case InputConstants.KEY_RBRACKET -> {
                 cycleSelection(1);
                 return true;
             }
@@ -562,10 +561,10 @@ public class HudEditorScreen extends Screen {
         HudElementRegistry.cancelResetAnimation(selectedId);
         HudElement.State state = HudElementRegistry.state(selectedId);
         switch (key) {
-            case GLFW.GLFW_KEY_LEFT -> state.offsetX -= step;
-            case GLFW.GLFW_KEY_RIGHT -> state.offsetX += step;
-            case GLFW.GLFW_KEY_UP -> state.offsetY -= step;
-            case GLFW.GLFW_KEY_DOWN -> state.offsetY += step;
+            case InputConstants.KEY_LEFT -> state.offsetX -= step;
+            case InputConstants.KEY_RIGHT -> state.offsetX += step;
+            case InputConstants.KEY_UP -> state.offsetY -= step;
+            case InputConstants.KEY_DOWN -> state.offsetY += step;
             default -> {
                 return false;
             }

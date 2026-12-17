@@ -30,7 +30,7 @@ public final class AutoLManager {
 
     public static void onSystemChat(String message) {
         if (message == null || message.isEmpty()) return;
-        Minecraft.getInstance().execute(() -> handleSystemChat(message));
+        handleSystemChat(message);
     }
 
     public static void sendTest() {

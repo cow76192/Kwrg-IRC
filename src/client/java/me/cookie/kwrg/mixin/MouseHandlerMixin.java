@@ -39,7 +39,7 @@ public abstract class MouseHandlerMixin {
     }
 
     @Inject(method = "onMove", at = @At("HEAD"), cancellable = true)
-    private void kwrg$windowMove(long window, double x, double y, CallbackInfo ci) {
+    private void kwrg$windowMove(long window, double x, double y, double relativeX, double relativeY, CallbackInfo ci) {
         if (WorldWindow.controlling()) ci.cancel();
     }
 

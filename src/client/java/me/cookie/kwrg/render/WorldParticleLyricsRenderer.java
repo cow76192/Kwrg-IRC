@@ -1,11 +1,11 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.DepthStencilState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.platform.CompareOp;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import me.cookie.kwrg.util.lyrics.LyricTimeline;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;
@@ -112,7 +112,8 @@ public final class WorldParticleLyricsRenderer {
                                 .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/world_lyric_particles"))
                                 .withVertexShader("core/position_color")
                                 .withFragmentShader("core/position_color")
-                                .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+                                .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                                .withBindGroupLayout(BindGroupLayouts.PROJECTION)
                                 .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
                                 .withPrimitiveTopology(PrimitiveTopology.QUADS)
                                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))

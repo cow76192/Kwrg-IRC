@@ -3,7 +3,7 @@ package me.cookie.kwrg.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import me.cookie.kwrg.render.OverlayGizmos;
 import me.cookie.kwrg.render.vertex.OverlayVertexConsumer;
