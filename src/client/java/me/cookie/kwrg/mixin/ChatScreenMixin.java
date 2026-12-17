@@ -10,11 +10,14 @@ import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.CommandSuggestions;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.util.Mth;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -27,6 +30,19 @@ public class ChatScreenMixin {
     @Shadow
     protected EditBox input;
 
+    @Shadow
+    private int historyPos;
+
+    @Shadow
+    private CommandSuggestions commandSuggestions;
+
+    // 浏览聊天历史前暂存当前尚未发送的 SVG 草稿，按下方向键返回时完整恢复。
+    @Unique
+    private SvgMessage kwrg$draftBuffer;
+
+    @Unique
+    private boolean kwrg$historyMoved;
+
     @Inject(method = "onEdited", at = @At("HEAD"))
     private void kwrg$onChatEdited(String newText, CallbackInfo ci) {
         SvgImage.Draft.retain(input.getValue());
@@ -36,13 +52,59 @@ public class ChatScreenMixin {
     @Inject(method = "removed", at = @At("TAIL"))
     private void kwrg$onChatRemoved(CallbackInfo ci) {
         ChatTypingManager.onChatClosed();
+        this.kwrg$draftBuffer = null;
+        this.kwrg$historyMoved = false;
         SvgImage.Draft.clear();
     }
 
     @ModifyArg(method = "handleChatInput", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/components/ChatComponent;addRecentChat(Ljava/lang/String;)V"))
     private String kwrg$historyText(String text) {
-        return SvgImage.Draft.plainText(text);
+        return SvgImage.History.prepare(text);
+    }
+
+    @Inject(method = "handleChatInput", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/ChatComponent;addRecentChat(Ljava/lang/String;)V",
+            shift = At.Shift.AFTER))
+    private void kwrg$recordHistory(String text, boolean addToHistory, CallbackInfo ci) {
+        var recent = Minecraft.getInstance().gui.hud.getChat().getRecentChat();
+        SvgImage.History.commit(recent.peekLast());
+    }
+
+    @Inject(method = "moveInHistory", at = @At("HEAD"))
+    private void kwrg$beforeMoveInHistory(int offset, CallbackInfo ci) {
+        var recent = Minecraft.getInstance().gui.hud.getChat().getRecentChat();
+        int size = recent.size();
+        int next = Mth.clamp(this.historyPos + offset, 0, size);
+        this.kwrg$historyMoved = next != this.historyPos;
+        if (this.kwrg$historyMoved && this.historyPos == size) {
+            // 首次离开当前输入草稿进入历史记录时，保存其中的 SVG 图片快照。
+            SvgMessage current = SvgMessage.fromDraft(this.input.getValue());
+            this.kwrg$draftBuffer = current.images().isEmpty() ? null : current;
+        }
+    }
+
+    @Inject(method = "moveInHistory", at = @At("RETURN"))
+    private void kwrg$afterMoveInHistory(int offset, CallbackInfo ci) {
+        if (!this.kwrg$historyMoved) return;
+        this.kwrg$historyMoved = false;
+        var recent = Minecraft.getInstance().gui.hud.getChat().getRecentChat();
+        int size = recent.size();
+        if (this.historyPos == size) {
+            // 按下方向键回到未发送草稿时，恢复之前暂存的 SVG 图片。
+            if (this.kwrg$draftBuffer != null) {
+                this.input.setValue(SvgImage.Draft.restore(this.kwrg$draftBuffer));
+            }
+            return;
+        }
+        if (this.historyPos >= 0 && this.historyPos < size) {
+            SvgMessage snapshot = SvgImage.History.get(recent.get(this.historyPos));
+            if (snapshot != null) {
+                this.input.setValue(SvgImage.Draft.restore(snapshot));
+                // 与原版 moveInHistory 保持一致，恢复历史条目后不自动弹出命令补全。
+                this.commandSuggestions.setAllowSuggestions(false);
+            }
+        }
     }
 
     @ModifyArg(method = "removed", at = @At(value = "INVOKE",

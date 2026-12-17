@@ -14,11 +14,13 @@ public final class SvgChatCheck {
     public static void run() {
         try {
             draft();
+            history();
             protocol();
             ordering();
             scrolling();
         } finally {
             SvgImage.Draft.clear();
+            SvgImage.History.clear();
         }
     }
 
@@ -44,6 +46,58 @@ public final class SvgChatCheck {
         check(!SvgImage.Draft.has(), "全选替换后清理草稿");
         JsonObject plain = encode(SvgMessage.fromDraft("手打[svg]"));
         check(!plain.has("svg") && plain.get("content").getAsString().equals("手打[svg]"), "普通文字不带载荷");
+    }
+
+    private static void history() {
+        SvgImage.Draft.clear();
+        SvgImage.History.clear();
+        SvgImage a = SvgImage.of(SMALL);
+        SvgImage b = SvgImage.of(LARGE);
+        ArrayDeque<String> recent = new ArrayDeque<>();
+
+        // 模拟发送第一条带多图与手打 [svg] 的消息。
+        String m1 = SvgImage.Draft.put(a, "/ic 前[svg]");
+        String m2 = SvgImage.Draft.put(b, "/ic 前[svg]" + m1 + "后");
+        String draft1 = "/ic 前[svg]" + m1 + "中" + m2 + "后";
+        String stored1 = SvgImage.History.prepare(draft1);
+        check(stored1.equals("/ic 前[svg][svg]中[svg]后"), "历史文本仍使用安全占位符");
+        recent.addLast(stored1);
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 模拟中间插入一条纯文本消息，再发送一条同名占位符但不同图片的消息。
+        String plain = SvgImage.History.prepare("普通文字");
+        recent.addLast(plain);
+        SvgImage.History.commit(recent.peekLast());
+
+        String m3 = SvgImage.Draft.put(b, "");
+        String stored2 = SvgImage.History.prepare(m3);
+        recent.addLast(stored2);
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 模拟连续发送两条纯图消息（原版 addRecentChat 会因 equals 复用尾部对象，快照必须更新为最新图片）。
+        String m4 = SvgImage.Draft.put(a, "");
+        String stored3 = SvgImage.History.prepare(m4);
+        check(stored3.equals(recent.peekLast()), "连续纯图消息文本相等");
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 上方向键依次恢复：最新纯图应为 a，普通文字无图，最早多图应完整恢复两张图与手打 [svg]。
+        SvgMessage restoredLatest = SvgImage.History.get(recent.peekLast());
+        check(restoredLatest != null && restoredLatest.images().equals(List.of(a)),
+                "连续发送同名占位符后历史恢复为最新图片");
+        String restoredDraft1 = SvgImage.Draft.restore(SvgImage.History.get(stored1));
+        SvgMessage parsed1 = SvgMessage.fromDraft(restoredDraft1);
+        check(parsed1.text().equals(List.of("/ic 前[svg]", "中", "后"))
+                && parsed1.images().equals(List.of(a, b)),
+                "上方向键恢复多图消息时保留手打占位符与图片顺序");
+
+        // 连续在纯图后手打纯文本 [svg] 时，应清除该历史槽位绑定的旧图片。
+        String literal = SvgImage.History.prepare("[svg]");
+        check(literal.equals(recent.peekLast()), "手打占位符命中去重");
+        SvgImage.History.commit(recent.peekLast());
+        check(SvgImage.History.get(recent.peekLast()) == null, "手打纯文本覆盖旧条目后不再误恢复图片");
     }
 
     private static JsonObject encode(SvgMessage message) {

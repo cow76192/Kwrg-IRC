@@ -4,9 +4,12 @@ import me.cookie.cookieGlib.svg.SvgParser;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
@@ -71,6 +74,23 @@ public final class SvgImage {
 
         public static void clear() {
             images.clear();
+        }
+
+        /** 将历史或暂存消息中的文本与 SVG 图片重新注册为输入框占位符，恢复完整草稿内容。 */
+        public static String restore(SvgMessage message) {
+            clear();
+            List<String> parts = message.text();
+            List<SvgImage> list = message.images();
+            // 先拼出完整正文，确保新分配的私有区占位字符不与正文内任何字符冲突。
+            String existing = String.join("", parts);
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < parts.size(); i++) {
+                out.append(parts.get(i));
+                if (i < list.size()) {
+                    out.append(put(list.get(i), existing));
+                }
+            }
+            return out.toString();
         }
 
         public static boolean looksLikeSvg(String text) {
@@ -144,6 +164,84 @@ public final class SvgImage {
                 return of(new String(bytes, StandardCharsets.UTF_8));
             } catch (java.io.IOException | RuntimeException e) {
                 return null;
+            }
+        }
+    }
+
+    /** 按原版聊天历史队列中保存的字符串对象身份关联 SVG 快照，历史条目被淘汰后自动回收。 */
+    public static final class History {
+        private static final ReferenceQueue<String> QUEUE = new ReferenceQueue<>();
+        private static final Map<WeakIdentityKey, SvgMessage> ENTRIES = new HashMap<>();
+        private static SvgMessage pending;
+
+        private History() {
+        }
+
+        /** 在写入原版历史前提取 SVG 快照；含图片时返回独立字符串实例，避免与旧的 [svg] 条目引用冲突。 */
+        public static String prepare(String draftText) {
+            SvgMessage message = SvgMessage.fromDraft(draftText);
+            if (message.images().isEmpty()) {
+                pending = null;
+                return draftText;
+            }
+            pending = message;
+            return new String(message.content());
+        }
+
+        /** 在原版 addRecentChat 完成后绑定到队列尾部实际保留的字符串对象（兼容连续相同文本去重）。 */
+        public static void commit(String storedEntry) {
+            expunge();
+            SvgMessage message = pending;
+            pending = null;
+            if (storedEntry == null) return;
+            if (message == null) {
+                ENTRIES.remove(new WeakIdentityKey(storedEntry, null));
+            } else {
+                ENTRIES.put(new WeakIdentityKey(storedEntry, QUEUE), message);
+            }
+        }
+
+        /** 根据原版 recentChat 中取出的字符串实例查找对应的 SVG 快照。 */
+        public static SvgMessage get(String storedEntry) {
+            expunge();
+            if (storedEntry == null) return null;
+            return ENTRIES.get(new WeakIdentityKey(storedEntry, null));
+        }
+
+        public static void clear() {
+            ENTRIES.clear();
+            pending = null;
+            while (QUEUE.poll() != null) {
+                // 清空引用队列
+            }
+        }
+
+        private static void expunge() {
+            WeakIdentityKey stale;
+            while ((stale = (WeakIdentityKey) QUEUE.poll()) != null) {
+                ENTRIES.remove(stale);
+            }
+        }
+
+        private static final class WeakIdentityKey extends WeakReference<String> {
+            private final int hash;
+
+            WeakIdentityKey(String referent, ReferenceQueue<String> queue) {
+                super(referent, queue);
+                this.hash = System.identityHashCode(referent);
+            }
+
+            @Override
+            public int hashCode() {
+                return hash;
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                if (this == other) return true;
+                if (!(other instanceof WeakIdentityKey key)) return false;
+                String value = get();
+                return value != null && value == key.get();
             }
         }
     }
