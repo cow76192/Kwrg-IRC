@@ -13,7 +13,7 @@ import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
-import me.cookie.kwrg.util.svg.SvgImage;
+import me.cookie.kwrg.util.svg.SvgMessage;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
@@ -329,25 +329,10 @@ public class IrcMessageHandler {
             String prefix = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
             String suffix = obj.has("suffix") ? obj.get("suffix").getAsString() : "";
 
-            if (obj.has("svg") && SvgInChatModule.enabled()) {
-                String payload = obj.get("svg").getAsString();
-                String text = content.replace("[svg]", "").stripTrailing();
-                String finalChannel = channel;
-                String finalRank = rank;
-                String finalNameStyle = nameStyle;
-                String finalUsername = username;
-                String finalChatStyle = chatStyle;
-                String finalPrefix = prefix;
-                String finalSuffix = suffix;
-                SvgChatRenderer.decodeAsync(payload, image -> displayFormattedMessage(
-                        finalChannel, finalRank, finalNameStyle, finalUsername, finalChatStyle, text,
-                        finalPrefix, finalSuffix, image), () -> displayFormattedMessage(
-                        finalChannel, finalRank, finalNameStyle, finalUsername, finalChatStyle, content,
-                        finalPrefix, finalSuffix));
-                return;
-            }
-
-            displayFormattedMessage(channel, rank, nameStyle, username, chatStyle, content, prefix, suffix);
+            boolean withSvg = obj.has("svg") && SvgInChatModule.enabled();
+            SvgChatRenderer.MESSAGES.receive(withSvg ? () -> SvgMessage.read(content, obj) : null,
+                    message -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                            content, prefix, suffix, message));
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -375,11 +360,14 @@ public class IrcMessageHandler {
         }
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
-        displayFormattedMessage(channel, rank, nameStyle, username, chatStyle, content, prefix, suffix, null);
+    static void displayLocalMessage(String channel, String rank, String nameStyle, String username,
+                                    String chatStyle, String prefix, String suffix, SvgMessage message) {
+        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                message.content(), prefix, suffix, message));
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix, SvgImage image) {
+    private static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
+                                        String chatStyle, String content, String prefix, String suffix, SvgMessage message) {
         java.util.List<ChatNotifier.AnimatedSegment> segments = new java.util.ArrayList<>();
 
         boolean hasChannel = channel != null && !channel.isBlank();
@@ -406,6 +394,7 @@ public class IrcMessageHandler {
         if (prefix != null && !prefix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(prefix, "", true));
         }
+        int bodyIndex = segments.size();
         segments.add(new ChatNotifier.AnimatedSegment(body, chatStyle, false));
         if (suffix != null && !suffix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(suffix, "", true));
@@ -413,10 +402,10 @@ public class IrcMessageHandler {
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
 
-        if (image == null) {
+        if (message == null || message.images().isEmpty()) {
             ChatNotifier.sendAnimatedInChatScreen(segments);
         } else {
-            SvgChatRenderer.sendMessage(image, ChatNotifier.composeSegments(segments));
+            SvgChatRenderer.sendMessage(message, segments, bodyIndex);
         }
         ChatModule.playConfiguredSound();
 

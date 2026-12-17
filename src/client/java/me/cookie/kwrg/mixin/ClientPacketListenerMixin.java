@@ -24,11 +24,6 @@ public abstract class ClientPacketListenerMixin {
         if (IrcClient.isIrcChatActive) {
             IrcClient.sendMessage(message);
             ci.cancel();
-            return;
-        }
-        if (SvgImage.Draft.has()) {
-            SvgImage.Draft.clear();
-            ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效，本条按输入文本原样发出", NotificationType.ERR);
         }
     }
 
@@ -61,8 +56,11 @@ public abstract class ClientPacketListenerMixin {
             if (image == null) {
                 ChatNotifier.send("§c[SVG] 读取失败: " + path, NotificationType.ERR);
             } else {
-                SvgImage.Draft.put(image);
-                IrcClient.sendMessage("");
+                try {
+                    IrcClient.sendMessage(SvgImage.Draft.put(image, ""));
+                } finally {
+                    SvgImage.Draft.clear();
+                }
             }
             ci.cancel();
             return;

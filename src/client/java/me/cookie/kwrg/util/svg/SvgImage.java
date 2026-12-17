@@ -1,11 +1,13 @@
 package me.cookie.kwrg.util.svg;
 
 import me.cookie.cookieGlib.svg.SvgParser;
-import me.cookie.cookieGlib.svg.render.SvgRenderer;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -15,55 +17,60 @@ public final class SvgImage {
 
     private final String source;
     private final SvgParser.Document document;
-    private final float baseWidth;
-    private final float baseHeight;
-    private int blockLines = 1;
     private volatile long firstSeenMs;
 
-    private SvgImage(String source, SvgParser.Document document, float baseWidth, float baseHeight) {
+    private SvgImage(String source, SvgParser.Document document) {
         this.source = source;
         this.document = document;
-        this.baseWidth = baseWidth;
-        this.baseHeight = baseHeight;
     }
 
     public static final class Draft {
-
-        private static volatile SvgImage pending;
-        private static volatile long lastAccept = 0L;
+        // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
+        private static final Map<Character, SvgImage> images = new HashMap<>();
+        private static char next = '\uE000';
 
         private Draft() {
         }
 
-        public static void put(SvgImage image) {
-            pending = image;
+        public static String put(SvgImage image, String text) {
+            char marker;
+            do {
+                marker = next;
+                next = next == '\uF8FF' ? '\uE000' : (char) (next + 1);
+            } while (images.containsKey(marker) || text.indexOf(marker) >= 0);
+            images.put(marker, image);
+            return String.valueOf(marker);
         }
 
-        public static SvgImage peek() {
-            return pending;
+        public static SvgImage get(char marker) {
+            return images.get(marker);
         }
 
         public static boolean has() {
-            return pending != null;
+            return !images.isEmpty();
         }
 
-        public static SvgImage take() {
-            SvgImage image = pending;
-            pending = null;
-            return image;
-        }
-
-        public static boolean acceptWithin(long windowMs) {
-            long now = System.currentTimeMillis();
-            if (now - lastAccept < windowMs) {
-                return false;
+        public static int count(String text) {
+            int count = 0;
+            for (int i = 0; i < text.length(); i++) {
+                if (get(text.charAt(i)) != null) count++;
             }
-            lastAccept = now;
-            return true;
+            return count;
+        }
+
+        public static String plainText(String text) {
+            for (char marker : images.keySet()) {
+                text = text.replace(String.valueOf(marker), SvgMessage.TOKEN);
+            }
+            return text;
+        }
+
+        public static void retain(String text) {
+            images.keySet().removeIf(marker -> text.indexOf(marker) < 0);
         }
 
         public static void clear() {
-            pending = null;
+            images.clear();
         }
 
         public static boolean looksLikeSvg(String text) {
@@ -92,11 +99,11 @@ public final class SvgImage {
             try {
                 String lower = value.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("data:image/svg+xml;base64,")) {
-                    byte[] bytes = Base64.getDecoder().decode(value.substring(26));
+                    byte[] bytes = Base64.getDecoder().decode(value.substring("data:image/svg+xml;base64,".length()));
                     return of(new String(bytes, StandardCharsets.UTF_8));
                 }
                 if (lower.startsWith("data:image/svg+xml,")) {
-                    return of(value.substring(19));
+                    return of(value.substring("data:image/svg+xml,".length()));
                 }
                 if (lower.contains("<svg")) {
                     return of(value.substring(lower.indexOf("<svg")));
@@ -178,8 +185,7 @@ public final class SvgImage {
 
     public static SvgImage of(String source) {
         SvgParser.Document document = SvgParser.parse(source);
-        float[] size = size(document);
-        return new SvgImage(source, document, size[0], size[1]);
+        return new SvgImage(source, document);
     }
 
     public static String encode(String source) {
@@ -195,19 +201,6 @@ public final class SvgImage {
         } catch (Exception e) {
             throw new IllegalArgumentException("payload encode failed", e);
         }
-    }
-
-    private static float[] size(SvgParser.Document document) {
-        double[] box = SvgRenderer.intrinsicBox(document);
-        float width = (float) box[2];
-        float height = (float) box[3];
-        if (!(width > 0.0f)) {
-            width = 128.0f;
-        }
-        if (!(height > 0.0f)) {
-            height = 128.0f;
-        }
-        return new float[]{width, height};
     }
 
     public String source() {
@@ -228,25 +221,4 @@ public final class SvgImage {
         }
         return Math.max(0L, Math.min(now - firstSeenMs, 600000L));
     }
-
-    public float baseWidth() {
-        return baseWidth;
-    }
-
-    public float baseHeight() {
-        return baseHeight;
-    }
-
-    public int blockLines() {
-        return blockLines;
-    }
-
-    public void blockLines(int value) {
-        this.blockLines = Math.max(1, value);
-    }
-
-    public float aspect() {
-        return baseWidth <= 0.0f ? 1.0f : baseHeight / baseWidth;
-    }
-
 }

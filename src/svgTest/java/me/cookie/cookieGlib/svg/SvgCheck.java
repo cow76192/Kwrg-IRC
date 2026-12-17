@@ -1,5 +1,6 @@
 package me.cookie.cookieGlib.svg;
 
+import me.cookie.kwrg.util.svg.SvgChatCheck;
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import me.cookie.cookieGlib.svg.render.SvgDashPath;
 import me.cookie.cookieGlib.svg.render.SvgScene;
@@ -21,6 +22,7 @@ public final class SvgCheck {
         strokeAndGlow();
         layers();
         animatedStrokes();
+        SvgChatCheck.run();
     }
 
     private static void xml() {

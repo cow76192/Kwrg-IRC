@@ -67,11 +67,14 @@ public abstract class ChatComponentMixin {
 
         ChatNotifier.onMessageAdded(message);
 
-        if (ChatNotifier.hasAnimation(message)) {
+        boolean withSvg = SvgChatRenderer.hasImages(message);
+        if (withSvg || ChatNotifier.hasAnimation(message)) {
             ci.cancel();
 
             int maxWidth = Mth.floor((double) this.getWidth() / this.getScale());
-            List<FormattedCharSequence> lines = message.splitLines(this.minecraft.font, maxWidth);
+            List<FormattedCharSequence> lines = withSvg
+                    ? SvgChatRenderer.splitLines(message, minecraft, maxWidth)
+                    : message.splitLines(this.minecraft.font, maxWidth);
             boolean chatting = this.isChatFocused();
 
             for (int i = 0; i < lines.size(); ++i) {
@@ -82,7 +85,7 @@ public abstract class ChatComponentMixin {
                 }
 
                 boolean endOfEntry = (i == lines.size() - 1);
-                FormattedCharSequence dynamicLine = ChatNotifier.createDynamicLine(message, i, line);
+                FormattedCharSequence dynamicLine = withSvg ? line : ChatNotifier.createDynamicLine(message, i, line);
                 this.trimmedMessages.addFirst(new GuiMessage.Line(message, dynamicLine, endOfEntry));
             }
 

@@ -82,6 +82,10 @@ sourceSets {
 	}
 }
 
+dependencies {
+	svgTestImplementation 'com.google.code.gson:gson:2.14.0'
+}
+
 tasks.register('checkSvg', JavaExec) {
 	dependsOn tasks.named('svgTestClasses')
 	classpath = sourceSets.svgTest.runtimeClasspath
