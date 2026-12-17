@@ -7,6 +7,7 @@ import me.cookie.kwrg.irc.manager.HideArmorManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
+import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
 import me.cookie.kwrg.module.modules.style.ChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
@@ -52,6 +53,12 @@ public class IrcMessageHandler {
             }
         }
         return "§7";
+    }
+
+    private static float readFloatField(JsonObject obj, String key) {
+        JsonElement element = obj.get(key);
+        if (element == null || !element.isJsonPrimitive()) return 0.0f;
+        return ModelScaleModule.Settings.clampSpin(element.getAsFloat());
     }
 
     public static String formatRankWithBrackets(String rank) {
@@ -151,7 +158,14 @@ public class IrcMessageHandler {
                     if (!Float.isFinite(scale) || scale <= 0.0f) return;
                     JsonElement upsideDown = obj.get("upsideDown");
                     if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
-                    PlayerCustomizationManager.setRemoteModelAppearance(user, scale, upsideDown != null && upsideDown.getAsBoolean());
+                    JsonElement spin = obj.get("spin");
+                    if (spin != null && (!spin.isJsonPrimitive() || !spin.getAsJsonPrimitive().isBoolean())) return;
+                    JsonElement wine = obj.get("wine");
+                    if (wine != null && (!wine.isJsonPrimitive() || !wine.getAsJsonPrimitive().isBoolean())) return;
+                    PlayerCustomizationManager.setRemoteModelAppearance(user, scale, upsideDown != null && upsideDown.getAsBoolean(),
+                            spin != null && spin.getAsBoolean(),
+                            readFloatField(obj, "spinX"), readFloatField(obj, "spinY"), readFloatField(obj, "spinZ"),
+                            wine != null && wine.getAsBoolean());
                 }
                 return;
             }

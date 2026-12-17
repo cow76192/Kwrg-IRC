@@ -59,7 +59,7 @@ public class PlayerCustomizationManager {
     private static final Map<String, Float> IRC_PLAYER_SCALES = new ConcurrentHashMap<>();
     private static final Map<String, Set<String>> CAPE_ACTIVE_USERS = new ConcurrentHashMap<>();
     private static final Map<String, ModelAppearance> REMOTE_MODEL_APPEARANCES = new ConcurrentHashMap<>();
-    private static final ModelAppearance DEFAULT_MODEL_APPEARANCE = new ModelAppearance(1.0f, false);
+    private static final ModelAppearance DEFAULT_MODEL_APPEARANCE = new ModelAppearance(1.0f, false, false, 0.0f, 0.0f, 0.0f, false);
     // 记录对应披风是否具备合法鞘翅贴图
     private static final Map<String, Boolean> CAPE_HAS_ELYTRA = new ConcurrentHashMap<>();
     private static final Map<String, RenderType> ELYTRA_TYPE_CACHE = new ConcurrentHashMap<>();
@@ -71,7 +71,7 @@ public class PlayerCustomizationManager {
     public static final int CAPE_PREVIEW_H = 64;
 
     private record CapePreview(Identifier id, long lastModified) {}
-    private record ModelAppearance(float scale, boolean upsideDown) {}
+    private record ModelAppearance(float scale, boolean upsideDown, boolean spin, float spinX, float spinY, float spinZ, boolean wine) {}
 
     private static final Map<String, CapePreview> CAPE_PREVIEW_CACHE = new ConcurrentHashMap<>();
     private static final Set<String> CAPE_PREVIEW_LOADING = ConcurrentHashMap.newKeySet();
@@ -238,23 +238,55 @@ public class PlayerCustomizationManager {
     }
 
     public static void setRemoteModelAppearance(String username, float scale, boolean upsideDown) {
+        setRemoteModelAppearance(username, scale, upsideDown, false, 0.0f, 0.0f, 0.0f, false);
+    }
+
+    public static void setRemoteModelAppearance(String username, float scale, boolean upsideDown,
+                                                boolean spin, float spinX, float spinY, float spinZ, boolean wine) {
         if (username == null || username.isBlank()) return;
         String key = username.toLowerCase(Locale.ROOT);
-        if (upsideDown || Math.abs(scale - 1.0f) > 0.001f) {
-            REMOTE_MODEL_APPEARANCES.put(key, new ModelAppearance(scale, upsideDown));
+        if (upsideDown || Math.abs(scale - 1.0f) > 0.001f || spin || wine) {
+            REMOTE_MODEL_APPEARANCES.put(key, new ModelAppearance(scale, upsideDown, spin, spinX, spinY, spinZ, wine));
         } else {
             REMOTE_MODEL_APPEARANCES.remove(key);
         }
     }
 
+    private static ModelAppearance resolveAppearance(Player player) {
+        if (player == Minecraft.getInstance().player) {
+            ModelScaleModule.Settings settings = IrcConfig.get(ModelScaleModule.Settings.class);
+            return new ModelAppearance(settings.myScale, settings.upsideDown, settings.spinEnabled,
+                    settings.spinX, settings.spinY, settings.spinZ, settings.wineEnabled);
+        }
+        return getRemoteModelAppearance(player);
+    }
+
     public static float getPlayerScale(Player player) {
-        return player == Minecraft.getInstance().player ? getMyScale() : getRemoteModelAppearance(player).scale();
+        return resolveAppearance(player).scale();
     }
 
     public static boolean isPlayerUpsideDown(Player player) {
-        return player == Minecraft.getInstance().player
-                ? IrcConfig.get(ModelScaleModule.Settings.class).upsideDown
-                : getRemoteModelAppearance(player).upsideDown();
+        return resolveAppearance(player).upsideDown();
+    }
+
+    public static boolean isPlayerSpinning(Player player) {
+        return resolveAppearance(player).spin();
+    }
+
+    public static float getPlayerSpinX(Player player) {
+        return resolveAppearance(player).spinX();
+    }
+
+    public static float getPlayerSpinY(Player player) {
+        return resolveAppearance(player).spinY();
+    }
+
+    public static float getPlayerSpinZ(Player player) {
+        return resolveAppearance(player).spinZ();
+    }
+
+    public static boolean isPlayerWine(Player player) {
+        return resolveAppearance(player).wine();
     }
 
     private static ModelAppearance getRemoteModelAppearance(Player player) {

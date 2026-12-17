@@ -1,6 +1,7 @@
 package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.*;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
@@ -11,6 +12,9 @@ import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
 
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
 public class ModelScaleModule extends Module {
 
     private static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class, Settings::sanitize);
@@ -18,9 +22,22 @@ public class ModelScaleModule extends Module {
     public static final class Settings {
         public float myScale = 1.0f;
         public boolean upsideDown;
+        public boolean spinEnabled;
+        public boolean wineEnabled;
+        public float spinX;
+        public float spinY;
+        public float spinZ;
 
         private void sanitize() {
             if (myScale <= 0.0f || !Float.isFinite(myScale)) myScale = 1.0f;
+            spinX = clampSpin(spinX);
+            spinY = clampSpin(spinY);
+            spinZ = clampSpin(spinZ);
+        }
+
+        public static float clampSpin(float value) {
+            if (!Float.isFinite(value)) return 0.0f;
+            return Math.max(-360.0f, Math.min(360.0f, value));
         }
     }
 
@@ -48,7 +65,6 @@ public class ModelScaleModule extends Module {
 
     private void renderScaleUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
-        panel.child(new TextInfoPaneComponent("当前模型大小", () -> Math.round(PlayerCustomizationManager.getMyScale() * 100) + "%", false, false));
         panel.child(new PanelItemComponent(
                 "人物倒立",
                 PanelItemComponent.ItemType.TOGGLE,
@@ -94,5 +110,60 @@ public class ModelScaleModule extends Module {
                     () -> Math.abs(PlayerCustomizationManager.getMyScale() - step) < 0.001f
             ));
         }
+
+        panel.child(new PanelItemComponent(
+                "模型旋转",
+                PanelItemComponent.ItemType.TOGGLE,
+                () -> {
+                    CONFIG.update(settings -> settings.spinEnabled = !settings.spinEnabled);
+                    IrcClient.sendScaleSync();
+                    renderScaleUI(panel);
+                },
+                null,
+                () -> CONFIG.get().spinEnabled
+        ));
+
+        if (CONFIG.get().spinEnabled) {
+            panel.child(spinSlider("X 轴旋转速度", () -> CONFIG.get().spinX, v -> CONFIG.get().spinX = v));
+            panel.child(spinSlider("Y 轴旋转速度", () -> CONFIG.get().spinY, v -> CONFIG.get().spinY = v));
+            panel.child(spinSlider("Z 轴旋转速度", () -> CONFIG.get().spinZ, v -> CONFIG.get().spinZ = v));
+        }
+
+        panel.child(new PanelItemComponent(
+                "朋友的酒",
+                PanelItemComponent.ItemType.TOGGLE,
+                () -> {
+                    CONFIG.update(settings -> settings.wineEnabled = !settings.wineEnabled);
+                    IrcClient.sendScaleSync();
+                    renderScaleUI(panel);
+                },
+                null,
+                () -> CONFIG.get().wineEnabled
+        ));
+    }
+
+    private static long lastSpinSyncMs = 0L;
+    private static boolean spinSyncPending = false;
+
+    private static SliderPaneComponent spinSlider(String label, Supplier<Float> getter, Consumer<Float> setter) {
+        return SliderPaneComponent.ofFloat(
+                label,
+                -360, 360, 0, 5,
+                getter,
+                value -> {
+                    setter.accept(value);
+                    spinSyncPending = true;
+                },
+                v -> String.format("%.0f°/s", v)
+        );
+    }
+
+    public static void onClientTick() {
+        if (!spinSyncPending) return;
+        long now = System.currentTimeMillis();
+        if (now - lastSpinSyncMs < 400L) return;
+        spinSyncPending = false;
+        lastSpinSyncMs = now;
+        IrcClient.sendScaleSync();
     }
 }

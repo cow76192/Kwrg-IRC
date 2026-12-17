@@ -38,6 +38,11 @@ public abstract class PlayerScaleMixin {
                     RenderType capeType = PlayerCustomizationManager.getPlayerCapeRenderType(player);
                     avatarState.kwrg$setCustomCape(capeType);
                     avatarState.kwrg$setCustomElytra(PlayerCustomizationManager.getPlayerElytraTexture(player));
+                    avatarState.kwrg$setSpin(PlayerCustomizationManager.isPlayerSpinning(player));
+                    avatarState.kwrg$setSpinX(PlayerCustomizationManager.getPlayerSpinX(player));
+                    avatarState.kwrg$setSpinY(PlayerCustomizationManager.getPlayerSpinY(player));
+                    avatarState.kwrg$setSpinZ(PlayerCustomizationManager.getPlayerSpinZ(player));
+                    avatarState.kwrg$setWine(PlayerCustomizationManager.isPlayerWine(player));
                 }
                 PlayerCustomizationManager.markLocalRenderState(state);
                 if (PlayerDollHudRenderer.isExtractingHudDoll()) {
@@ -62,6 +67,11 @@ public abstract class PlayerScaleMixin {
                 RenderType capeType = PlayerCustomizationManager.getPlayerCapeRenderType(player);
                 avatarState.kwrg$setCustomCape(capeType);
                 avatarState.kwrg$setCustomElytra(PlayerCustomizationManager.getPlayerElytraTexture(player));
+                avatarState.kwrg$setSpin(PlayerCustomizationManager.isPlayerSpinning(player));
+                avatarState.kwrg$setSpinX(PlayerCustomizationManager.getPlayerSpinX(player));
+                avatarState.kwrg$setSpinY(PlayerCustomizationManager.getPlayerSpinY(player));
+                avatarState.kwrg$setSpinZ(PlayerCustomizationManager.getPlayerSpinZ(player));
+                avatarState.kwrg$setWine(PlayerCustomizationManager.isPlayerWine(player));
             }
 
             if (player == mc.player) {
