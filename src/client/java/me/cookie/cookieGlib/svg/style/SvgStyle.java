@@ -70,7 +70,8 @@ public final class SvgStyle {
             if (colon <= 0) {
                 continue;
             }
-            String key = part.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+            String key = part.substring(0, colon).trim();
+            if (!key.startsWith("--")) key = key.toLowerCase(Locale.ROOT);
             String value = part.substring(colon + 1).trim();
             int important = value.toLowerCase(Locale.ROOT).indexOf("!important");
             if (important >= 0) {
@@ -89,6 +90,7 @@ public final class SvgStyle {
             return false;
         }
         String value = selector.trim();
+        if (value.equals(":root")) return node.parent() == null;
         int pseudo = value.indexOf(':');
         if (pseudo >= 0) {
             value = value.substring(0, pseudo).trim();
@@ -212,7 +214,10 @@ public final class SvgStyle {
 
     private static final Map<String, Color> NAMED = new HashMap<>();
 
-    private final Map<String, String> props = new HashMap<>();
+    // 根样式包含 13 个继承属性，初始容量 32 可避免每个节点创建样式时立刻扩容。
+    private final Map<String, String> props = new HashMap<>(32);
+    private Map<String, String> variables = Map.of();
+    private List<Rule> rules = List.of();
 
     static {
         NAMED.put("black", new Color(0x000000));
@@ -290,6 +295,8 @@ public final class SvgStyle {
     public SvgStyle copy() {
         SvgStyle copy = new SvgStyle();
         copy.props.putAll(props);
+        copy.variables = variables;
+        copy.rules = rules;
         return copy;
     }
 
@@ -313,37 +320,80 @@ public final class SvgStyle {
 
     public static SvgStyle of(SvgStyle parent, SvgNode node, List<Rule> rules, Map<String, String> overrides) {
         SvgStyle style = new SvgStyle();
+        if (rules != null) style.rules = rules;
         for (Map.Entry<String, String> entry : parent.props.entrySet()) {
             if (INHERITED.contains(entry.getKey())) {
                 style.props.put(entry.getKey(), entry.getValue());
             }
         }
+        boolean hasCustom = false;
+        boolean hasVar = false;
         for (Map.Entry<String, String> entry : node.attributes().entrySet()) {
-            if (PRESENTATION.contains(entry.getKey())) {
-                style.props.put(entry.getKey(), entry.getValue());
+            String key = entry.getKey();
+            if (PRESENTATION.contains(key)) {
+                String value = entry.getValue();
+                style.props.put(key, value);
+                if (value.contains("var(")) hasVar = true;
             }
         }
-        if (rules != null) {
-            List<Rule> matched = new ArrayList<>();
+        if (rules != null && !rules.isEmpty()) {
+            List<Rule> matched = null;
             for (Rule rule : rules) {
                 if (matches(node, rule.selector())) {
+                    if (matched == null) matched = new ArrayList<>();
                     matched.add(rule);
                 }
             }
-            // 使用稳定排序，让优先级相同的规则在多个 style 元素之间保持文档顺序。
-            matched.sort(java.util.Comparator.comparingInt(Rule::specificity));
-            for (Rule rule : matched) {
-                style.props.putAll(rule.declarations());
+            if (matched != null) {
+                // 使用稳定排序，让优先级相同的规则在多个 style 元素之间保持文档顺序。
+                if (matched.size() > 1) matched.sort(java.util.Comparator.comparingInt(Rule::specificity));
+                for (Rule rule : matched) {
+                    for (Map.Entry<String, String> entry : rule.declarations().entrySet()) {
+                        String key = entry.getKey(), value = entry.getValue();
+                        style.props.put(key, value);
+                        if (key.startsWith("--")) hasCustom = true;
+                        else if (value.contains("var(")) hasVar = true;
+                    }
+                }
             }
         }
         String inline = node.attribute("style");
         if (inline != null) {
-            style.props.putAll(parseDeclarations(inline));
+            for (Map.Entry<String, String> entry : parseDeclarations(inline).entrySet()) {
+                String key = entry.getKey(), value = entry.getValue();
+                style.props.put(key, value);
+                if (key.startsWith("--")) hasCustom = true;
+                else if (value.contains("var(")) hasVar = true;
+            }
         }
         if (overrides != null && !overrides.isEmpty()) {
-            style.props.putAll(overrides);
+            for (Map.Entry<String, String> entry : overrides.entrySet()) {
+                String key = entry.getKey(), value = entry.getValue();
+                style.props.put(key, value);
+                if (key.startsWith("--")) hasCustom = true;
+                else if (value != null && value.contains("var(")) hasVar = true;
+            }
+        }
+        // 继承自父节点的属性已展开变量，当前节点无自定义属性和 var() 时直接跳过变量替换。
+        style.variables = hasCustom ? SvgVariables.resolve(style.props, parent.variables) : parent.variables;
+        if (hasVar) {
+            style.props.replaceAll((key, value) -> {
+                String resolved = SvgVariables.substitute(value, style.variables);
+                return resolved == null && INHERITED.contains(key) ? parent.get(key) : resolved;
+            });
+            style.props.values().removeIf(java.util.Objects::isNull);
         }
         return style;
+    }
+
+    // 渐变、遮罩等引用资源从定义处继承变量，不能使用引用图形的局部变量。
+    public static SvgStyle definition(SvgNode node, List<Rule> rules) {
+        SvgStyle parent = node.parent() == null ? root() : definition(node.parent(), rules);
+        return of(parent, node, rules, Map.of());
+    }
+
+    public List<Rule> rules() {
+        return rules;
     }
 
     public String get(String key) {

@@ -55,6 +55,17 @@ public final class SvgTransform {
         };
     }
 
+    /** 计算仿射变换在任意方向上的最大缩放倍率（2×2 线性部分的最大奇异值）。 */
+    public static double maxScale(AffineTransform t) {
+        if (t == null) return 1.0;
+        double a = t.getScaleX(), b = t.getShearY(), c = t.getShearX(), d = t.getScaleY();
+        double p = a * a + b * b + c * c + d * d;
+        double q = a * a + b * b - c * c - d * d;
+        double r = 2.0 * (a * c + b * d);
+        double maxSq = 0.5 * (p + Math.hypot(q, r));
+        return maxSq > 0 && Double.isFinite(maxSq) ? Math.sqrt(maxSq) : 0.0;
+    }
+
     public static float[] numbers(String body) {
         double[] values = SvgNumbers.list(body);
         float[] result = new float[values.length];

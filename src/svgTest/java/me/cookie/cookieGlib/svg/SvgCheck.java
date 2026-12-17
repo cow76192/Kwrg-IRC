@@ -1,6 +1,7 @@
 package me.cookie.cookieGlib.svg;
 
 import me.cookie.kwrg.util.svg.SvgChatCheck;
+import me.cookie.cookieGlib.svg.render.SvgAtlas;
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import me.cookie.cookieGlib.svg.render.SvgDashPath;
 import me.cookie.cookieGlib.svg.render.SvgScene;
@@ -10,6 +11,8 @@ import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public final class SvgCheck {
     public static void main(String[] args) {
@@ -17,10 +20,18 @@ public final class SvgCheck {
         pathsAndTransforms();
         viewports();
         referencesAndStyles();
+        customProperties();
         animation();
+        animatedGeometry();
         cssAnimation();
         strokeAndGlow();
+        dashBudget();
         layers();
+        gpuSubtrees();
+        extendedPartialRepaint();
+        atlasAndFrameCache();
+        subtreeSecurityAndScale();
+        softwarePlayback();
         animatedStrokes();
         SvgChatCheck.run();
     }
@@ -61,6 +72,16 @@ public final class SvgCheck {
     }
 
     private static void viewports() {
+        check(SvgRenderer.rasterSize(320, 180, 3, 1).equals(new SvgRenderer.RasterSize(960, 540)),
+                "三倍界面缩放按实际像素绘制");
+        check(SvgRenderer.rasterSize(640, 180, 3, .5).equals(new SvgRenderer.RasterSize(960, 270)),
+                "聊天缩放和界面缩放共同决定纹理尺寸");
+        check(SvgRenderer.rasterSize(320, 180, 3, 200f / 324).equals(new SvgRenderer.RasterSize(593, 333)),
+                "预览按实际显示尺寸渲染");
+        check(SvgRenderer.rasterSize(320, 180, 5, 1).equals(new SvgRenderer.RasterSize(1024, 576)),
+                "超出纹理上限时保持宽高比");
+        check(SvgRenderer.rasterSize(320, 180, 3, 5f / 320).equals(new SvgRenderer.RasterSize(15, 8)),
+                "非预览缩略图按字符尺寸缩放");
         check(SvgParser.parse("<svg viewBox='0 0 10 10 20'/>").root().viewBox() == null, "viewBox arity");
         var doc = SvgParser.parse("<svg width='1in' height='36pt' viewBox='0 0 10 10'/>");
         double[] box = SvgRenderer.intrinsicBox(doc);
@@ -86,6 +107,16 @@ public final class SvgCheck {
     }
 
     private static void referencesAndStyles() {
+        BufferedImage masked = render("""
+                <svg viewBox="0 0 20 10">
+                  <defs><mask id="m"><rect width="12" height="10" fill="white"/></mask></defs>
+                  <g mask="url(#m)" opacity=".5" fill="red">
+                    <rect width="10" height="10"/><rect x="5" width="15" height="10"/>
+                  </g>
+                </svg>""");
+        pixel(masked, 2, 5, 0x80ff0000);
+        pixel(masked, 7, 5, 0x80ff0000);
+        pixel(masked, 17, 5, 0);
         BufferedImage uses = render("""
                 <svg viewBox="0 0 20 10" xmlns:l="http://www.w3.org/1999/xlink">
                   <defs>
@@ -108,6 +139,46 @@ public final class SvgCheck {
         pixel(css, 10, 5, 0x80ff0000);
     }
 
+    private static void customProperties() {
+        BufferedImage art = render("""
+                <svg viewBox="0 0 20 10" class="scope" style="--Ink:#16323b;--ink:red;--line:3px;--sky:#4a2a5e">
+                  <style>
+                    .scope .body {fill:var(--Ink)}
+                    .scope .rim {stroke:var(--ink);stroke-width:calc(1px + var(--line) * 1)}
+                    .scope stop {stop-color:var(--sky)}
+                  </style>
+                  <defs>
+                    <linearGradient id="sky"><stop offset="0"/><stop offset="1"/></linearGradient>
+                  </defs>
+                  <g style="--sky:black">
+                    <rect width="20" height="10" fill="url(#sky)"/>
+                    <rect class="body" x="2" width="5" height="10"/>
+                    <path class="rim" d="M9 5H20"/>
+                  </g>
+                </svg>""");
+        pixel(art, 1, 1, 0xff4a2a5e);
+        pixel(art, 4, 5, 0xff16323b);
+        pixel(art, 12, 3, 0xffff0000);
+        pixel(art, 12, 2, 0xff4a2a5e);
+
+        BufferedImage dots = render("""
+                <svg viewBox="0 0 20 10">
+                  <style>:root {--dot:var(--shade);--shade:blue;--alpha:.5;--a:var(--b);--b:var(--a)}</style>
+                  <defs><pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse">
+                    <circle cx="2.5" cy="2.5" r="1.5" fill="var(--dot)"/>
+                  </pattern></defs>
+                  <rect width="10" height="10" opacity="var(--alpha)" fill="url(#dots)"/>
+                  <rect x="10" width="10" height="10" style="--shade:lime" fill="var(--a,var(--shade))"/>
+                </svg>""");
+        pixel(dots, 2, 2, 0x800000ff);
+        pixel(dots, 7, 7, 0x800000ff);
+        pixel(dots, 0, 0, 0);
+        pixel(dots, 12, 2, 0xff00ff00);
+        check(SvgNumbers.length("calc(9px + 3px * .9)", 100, -1) == 11.7, "描边乘法优先");
+        check(SvgNumbers.length("calc((50% - 2px) / 2)", 20, -1) == 4, "百分比和括号");
+        check(SvgNumbers.length("calc(1px / 0)", 100, -1) == -1, "除零回退");
+    }
+
     private static void animation() {
         var doc = SvgParser.parse("""
                 <svg viewBox="0 0 20 10"><rect width="4" height="10">
@@ -120,6 +191,55 @@ public final class SvgCheck {
         pixel(frame, 2, 5, 0);
         pixel(frame, 10, 5, 0xff800080);
         pixel(SvgRenderer.render(doc, 20, 10, 1500, false, true), 2, 5, 0xff000000);
+    }
+
+    private static void animatedGeometry() {
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect x="0" width="20" height="100" fill="red">
+                    <animate attributeName="x" from="0" to="100" dur="1s"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(moving, 100, 100) == null, "几何动画不能复用静态图层");
+        BufferedImage frame = SvgRenderer.render(moving, 100, 100, 500, false, false);
+        pixel(frame, 10, 50, 0);
+        pixel(frame, 49, 50, 0);
+        pixel(frame, 50, 50, 0xffff0000);
+        pixel(SvgRenderer.render(moving, 100, 100, 500, false, true), 10, 50, 0xffff0000);
+        pixel(SvgRenderer.render(moving, 100, 100, 1100, false, false), 10, 50, 0xffff0000);
+
+        var lengths = SvgParser.parse("""
+                <svg viewBox="0 0 200 100">
+                  <filter id="blur"><feGaussianBlur stdDeviation="1"/></filter>
+                  <rect width="10" height="20" fill="blue" filter="url(#blur)">
+                    <animate attributeName="x" from="0%" to="50%" dur="1s"/>
+                    <animate attributeName="y" from="0" to="50%" dur="1s"/>
+                    <animate attributeName="width" values="10px;35%" dur="1s"/>
+                  </rect>
+                  <circle cx="150" cy="50" r="1" fill="red">
+                    <animate attributeName="r" from="0%" to="20%" dur="1s"/>
+                  </circle>
+                </svg>""");
+        frame = SvgRenderer.render(lengths, 200, 100, 500, false, false);
+        // 矩形从 (50,25) 开始，宽 40，滤镜裁剪区也要跟随动画。
+        pixel(frame, 80, 35, 0xff0000ff);
+        pixel(frame, 100, 35, 0);
+        pixel(frame, 80, 15, 0);
+        // 百分比半径采用归一化对角线，半径约为 15.81。
+        pixel(frame, 163, 50, 0xffff0000);
+        pixel(frame, 168, 50, 0);
+
+        var lines = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <svg width="50" height="50">
+                    <line y1="10" y2="10" x2="10" stroke="red" stroke-width="2">
+                      <animate attributeName="x2" by="80%" dur="1s"/>
+                    </line>
+                  </svg>
+                </svg>""");
+        frame = SvgRenderer.render(lines, 100, 100, 500, false, false);
+        pixel(frame, 29, 10, 0xffff0000);
+        pixel(frame, 30, 10, 0);
     }
 
     private static void cssAnimation() {
@@ -189,6 +309,36 @@ public final class SvgCheck {
         check((halo >>> 24) > 0 && (halo >>> 24) < 255 && (halo & 0xffffff) == 0xff0000, "premultiplied glow");
     }
 
+    private static void dashBudget() {
+        String path = "<svg viewBox='0 0 100 100'><path d='M0 50H100' stroke='red' ";
+        int solid = SvgRenderer.render(SvgParser.parse(path + "/></svg>"), 100, 100).getRGB(15, 50);
+        check(solid != 0, "实线参照像素应可见");
+        // 回归时避免等待 AWT 展开数千万段虚线。
+        CompletableFuture.runAsync(() -> {
+            for (String attrs : new String[]{"stroke-dasharray='0.000001 0.000001'",
+                    "pathLength='100000000' stroke-dasharray='1'",
+                    "stroke-dasharray='0 0.000001 0 0.000001'"}) {
+                var doc = SvgParser.parse(path + attrs + "/></svg>");
+                pixel(SvgRenderer.render(doc, 100, 100), 15, 50, solid);
+            }
+            var normal = SvgParser.parse(path + "stroke-dasharray='10'/></svg>");
+            var image = SvgRenderer.render(normal, 100, 100);
+            pixel(image, 5, 50, solid);
+            pixel(image, 15, 50, 0);
+            // 一条长曲线反复折返，首尾位置相同，不能只按端点距离估算。
+            String curve = "<path d='M0 50C100000 50 -100000 50 0 50' fill='none' stroke='red' stroke-dasharray='1'/>";
+            var curved = SvgParser.parse("<svg viewBox='0 0 100 100'>" + curve + "</svg>");
+            pixel(SvgRenderer.render(curved, 100, 100), 15, 50, solid);
+
+            // 前八条路径耗尽当前帧预算，下一帧的普通虚线仍应有间隙。
+            String line = "<path d='M0 5H8190' stroke='red' stroke-dasharray='1 1'/>";
+            var many = SvgParser.parse("<svg viewBox='0 0 100 100'>" + line.repeat(8)
+                    + "<path d='M0 50H100' stroke='red' stroke-dasharray='10'/></svg>");
+            pixel(SvgRenderer.render(many, 100, 100), 15, 50, solid);
+            pixel(SvgRenderer.render(normal, 100, 100), 15, 50, 0);
+        }).orTimeout(3, TimeUnit.SECONDS).join();
+    }
+
     private static void layers() {
         var doc = SvgParser.parse("""
                 <svg viewBox="0 0 100 100">
@@ -242,6 +392,319 @@ public final class SvgCheck {
                 + "<animateTransform type='rotate' from='0' to='90' dur='1s'/></rect></g></svg>");
         check(SvgScene.compile(group, 20, 20) == null, "group opacity requires software compositing");
         check(SvgScene.compile(doc, 8192, 8192) == null, "oversized scene uses fallback");
+    }
+
+    private static void gpuSubtrees() {
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <defs>
+                    <mask id="fade"><rect width="100" height="50" fill="white"/></mask>
+                    <clipPath id="window"><rect x="5" y="5" width="90" height="40"/></clipPath>
+                  </defs>
+                  <rect width="100" height="50" fill="blue" mask="url(#fade)"/>
+                  <g clip-path="url(#window)">
+                    <g>
+                      <animateTransform type="translate" values="0 0;10 0;0 0" dur="1s" repeatCount="indefinite"/>
+                      <g><rect x="10" y="10" width="10" height="10" fill="red"/></g>
+                      <circle cx="30" cy="20" r="6" fill="yellow"/>
+                      <ellipse cx="30" cy="20" rx="4" ry="0" fill="white">
+                        <animate attributeName="ry" values="0;0;4;0" keyTimes="0;.4;.5;1" dur="1s"/>
+                      </ellipse>
+                      <circle cx="70" cy="20" r="4" fill="red"/>
+                    </g>
+                  </g>
+                </svg>""");
+        var scene = SvgScene.compile(doc, 200, 100);
+        check(scene != null && scene.layers().size() == 4, "连续静态子树合并，几何动画两侧分别保留图层");
+        var layers = scene.layers();
+        var moving = layers.get(1);
+        check(!moving.repaint() && moving.clip().equals(new SvgScene.Clip(10, 10, 190, 90)),
+                "矩形裁剪固定在父视口");
+        check(Math.abs(moving.at(500).transform().getTranslateX() - moving.at(0).transform().getTranslateX()
+                - 20) < .001, "父组平移映射到实际像素");
+        check(!scene.needsUpdate(0, 300) && scene.needsUpdate(300, 500), "只有几何变化才触发局部绘制");
+        BufferedImage[] textures = new BufferedImage[layers.size()];
+        scene.forEachUpdate(true, 0, 0, (index, layer) -> textures[index] = layer.texture(0));
+        pixel(textures[2], textures[2].getWidth() / 2, textures[2].getHeight() / 2, 0);
+        int[] count = new int[1];
+        scene.forEachUpdate(false, 0, 500, (index, layer) -> {
+            check(index == 2 && layer.width() * layer.height() < 500, "只上传变化的局部纹理");
+            count[0]++;
+            textures[index] = layer.texture(500);
+        });
+        check(count[0] == 1, "静态、平移和前景图层均不重复上传");
+        pixel(textures[2], textures[2].getWidth() / 2, textures[2].getHeight() / 2, 0xffffffff);
+        scene.forEachUpdate(false, 500, 1000, (index, layer) -> textures[index] = layer.texture(1000));
+        pixel(textures[2], textures[2].getWidth() / 2, textures[2].getHeight() / 2, 0);
+
+        var capped = SvgParser.parse("<svg viewBox='0 0 20 20'>"
+                + ("<g><animateTransform type='rotate' from='0' to='360' dur='1s'/>"
+                + "<circle cx='10' cy='10' r='3'/></g>").repeat(65) + "</svg>");
+        check(SvgScene.compile(capped, 20, 20) == null, "独立运动图层超限时保留软件回退");
+    }
+
+    private static void extendedPartialRepaint() {
+        // rect 的 x/width 百分比动画和 line 的 by 动画在存在静态背景时走局部重绘。
+        var bar = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <defs><mask id="m"><rect width="100" height="50" fill="white"/></mask></defs>
+                  <rect width="100" height="50" fill="#102030" mask="url(#m)"/>
+                  <rect x="10" y="10" width="10" height="10" fill="red" filter="none" mask="none" clip-path="none">
+                    <animate attributeName="x" from="10%" to="30%" dur="1s"/>
+                    <animate attributeName="width" values="10;20" dur="1s"/>
+                  </rect>
+                  <line x1="10" y1="35" x2="20" y2="35" stroke="lime" stroke-width="2">
+                    <animate attributeName="x2" by="30%" dur="1s"/>
+                  </line>
+                </svg>""");
+        var scene = SvgScene.compile(bar, 200, 100);
+        check(scene != null && scene.layers().size() == 3, "静态背景与两个局部几何动画分别分层");
+        var layers = scene.layers();
+        check(!layers.get(0).repaint() && layers.get(1).repaint() && layers.get(2).repaint(),
+                "仅几何动画图层标记为重绘");
+        check(scene.needsUpdate(0, 500), "百分比几何属性变化触发局部更新");
+        var rectImg0 = layers.get(1).texture(0);
+        var rectImg5 = layers.get(1).texture(500);
+        check(!Arrays.equals(rectImg0.getRGB(0, 0, rectImg0.getWidth(), rectImg0.getHeight(), null, 0, rectImg0.getWidth()),
+                rectImg5.getRGB(0, 0, rectImg5.getWidth(), rectImg5.getHeight(), null, 0, rectImg5.getWidth())),
+                "矩形宽度与位置变化产生新局部纹理");
+
+        // CSS 变换与透明度动画和蒙版共存时可在子树路径走 GPU 合成。
+        var mixedCss = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <style>
+                    .drift { animation: drift 1s linear infinite }
+                    .blink { animation: blink 1s linear infinite }
+                    @keyframes drift { from { transform: translate(0px, 0px) } to { transform: translate(20px, 0px) } }
+                    @keyframes blink { from { opacity: 1 } to { opacity: 0 } }
+                  </style>
+                  <defs>
+                    <mask id="m"><rect width="100" height="50" fill="white"/></mask>
+                    <clipPath id="outer"><rect x="0" y="0" width="100" height="50"/></clipPath>
+                    <clipPath id="innerA"><rect x="10" y="5" width="60" height="40"/></clipPath>
+                    <clipPath id="innerB"><rect x="20" y="10" width="60" height="30"/></clipPath>
+                  </defs>
+                  <g clip-path="url(#outer)">
+                    <rect width="100" height="50" fill="blue" mask="url(#m)"/>
+                    <g clip-path="url(#innerA)">
+                      <g clip-path="url(#innerB)">
+                        <g class="drift"><circle cx="25" cy="25" r="5" fill="yellow"/></g>
+                        <rect class="blink" x="30" y="15" width="8" height="8" fill="red"/>
+                      </g>
+                    </g>
+                  </g>
+                </svg>""");
+        var cssScene = SvgScene.compile(mixedCss, 200, 100);
+        check(cssScene != null && cssScene.layers().size() == 3, "CSS 变换与透明度动画可与蒙版及嵌套裁剪共存");
+        check(cssScene.layers().get(0).clip() == null, "覆盖全画布的冗余裁剪自动省略");
+        check(cssScene.layers().get(1).clip().equals(new SvgScene.Clip(40, 20, 140, 80)), "嵌套固定矩形裁剪求交");
+        check(!cssScene.layers().get(1).repaint() && !cssScene.layers().get(2).repaint(), "CSS 变换与透明度无需重绘纹理");
+        check(Math.abs(cssScene.layers().get(2).at(500).opacity() - 0.5f) < 0.01f, "叶节点 CSS 透明度走顶点 Alpha");
+
+        // 组级 CSS 透明度动画必须回退软件合成。
+        var groupCssOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <style>
+                    .fade { animation: fade 1s linear infinite }
+                    @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+                  </style>
+                  <defs><mask id="m"><rect width="100" height="50" fill="white"/></mask></defs>
+                  <rect width="100" height="50" fill="blue" mask="url(#m)"/>
+                  <g class="fade"><rect width="20" height="20" fill="red"/><rect x="10" width="20" height="20" fill="green"/></g>
+                </svg>""");
+        check(SvgScene.compile(groupCssOpacity, 200, 100) == null, "组级 CSS 透明度动画保留软件回退");
+    }
+
+    private static void atlasAndFrameCache() {
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 200 100">
+                  <defs><mask id="m"><rect width="200" height="100" fill="white"/></mask></defs>
+                  <rect width="200" height="100" fill="#223344" mask="url(#m)"/>
+                  <g>
+                    <animateTransform type="translate" values="0 0;10 0;0 0" dur="1s" repeatCount="indefinite"/>
+                    <g><circle cx="30" cy="30" r="12" fill="red"/></g>
+                    <g><circle cx="35" cy="35" r="10" fill="yellow"/></g>
+                    <g>
+                      <animateTransform type="rotate" values="0 60 50;90 60 50" dur="1s" repeatCount="indefinite"/>
+                      <rect x="50" y="40" width="20" height="20" fill="lime"/>
+                    </g>
+                    <g>
+                      <animateTransform type="rotate" values="0 120 50;-90 120 50" dur="1s" repeatCount="indefinite"/>
+                      <rect x="110" y="40" width="20" height="20" fill="cyan"/>
+                    </g>
+                    <ellipse cx="160" cy="50" rx="8" ry="0" fill="white">
+                      <animate attributeName="ry" values="0;8;0" dur="1s" repeatCount="indefinite"/>
+                    </ellipse>
+                  </g>
+                </svg>""");
+        var scene = SvgScene.compile(doc, 200, 100);
+        check(scene != null, "多静态与旋转图层编译成功");
+        // 同一父变换下的相邻重叠静态子组合并为一层：背景 + 合并圆 + 旋转矩形1 + 旋转矩形2 + 重绘椭圆 = 5 层。
+        check(scene.layers().size() == 5, "相邻重叠静态子组合并后共 5 层");
+
+        SvgAtlas atlas = scene.atlas();
+        check(!atlas.pages().isEmpty(), "静态小图层打包进纹理图集");
+        check(atlas.slotOf(4) == null, "局部重绘图层不打入静态图集");
+        for (SvgAtlas.Page page : atlas.pages()) {
+            check(page.width() <= 1024 && page.height() <= 1024, "图集页尺寸受限");
+            var slots = page.slots();
+            for (int i = 0; i < slots.size(); i++) {
+                SvgAtlas.Slot a = slots.get(i);
+                check(a.x() >= 1 && a.y() >= 1 && a.x() + a.width() + 1 <= page.width()
+                        && a.y() + a.height() + 1 <= page.height(), "图集槽位四周保留透明留边");
+                for (int j = i + 1; j < slots.size(); j++) {
+                    SvgAtlas.Slot b = slots.get(j);
+                    boolean disjoint = a.x() + a.width() + 1 <= b.x() || b.x() + b.width() + 1 <= a.x()
+                            || a.y() + a.height() + 1 <= b.y() || b.y() + b.height() + 1 <= a.y();
+                    check(disjoint, "同页图集槽位互不重叠且保留间隙");
+                }
+            }
+        }
+        // 验证 blitAbgr 写入正确且不污染留边透明像素。
+        SvgAtlas.Page firstPage = atlas.pages().getFirst();
+        int[] buf = new int[firstPage.width() * firstPage.height()];
+        SvgAtlas.Slot slot0 = firstPage.slots().getFirst();
+        BufferedImage tileImg = scene.layers().get(slot0.layerIndex()).texture(0);
+        SvgAtlas.blitAbgr(tileImg, buf, firstPage.width(), slot0.x(), slot0.y());
+        check(buf[(slot0.y() - 1) * firstPage.width() + slot0.x()] == 0, "图集上方留边保持完全透明");
+        check(buf[slot0.y() * firstPage.width() + (slot0.x() - 1)] == 0, "图集左侧留边保持完全透明");
+
+        // 验证 Frame 单帧矩阵缓存与 Layer.at(time) 在不同时刻及重复求值时完全一致。
+        SvgScene.Frame frame = scene.newFrame();
+        double[] mExpected = new double[6], mActual = new double[6];
+        for (long t : new long[]{0, 250, 250, 750}) {
+            frame.begin(t);
+            for (SvgScene.Layer layer : scene.layers()) {
+                SvgScene.Placement p = layer.at(t);
+                frame.evaluate(layer);
+                check(Math.abs(p.opacity() - frame.opacity()) < 1e-6f, "Frame 透明度与 at() 一致");
+                p.transform().getMatrix(mExpected);
+                frame.transform().getMatrix(mActual);
+                for (int k = 0; k < 6; k++) {
+                    check(Math.abs(mExpected[k] - mActual[k]) < 1e-9, "Frame 缓存矩阵与 at() 一致");
+                }
+            }
+        }
+    }
+
+    private static void subtreeSecurityAndScale() {
+        // 嵌套放大组应按实际像素倍率生成清晰纹理，圆角描边不应按 miterlimit 过度膨胀。
+        var scaled = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs><mask id="m"><rect width="100" height="100" fill="white"/></mask></defs>
+                  <rect width="100" height="100" fill="black" mask="url(#m)"/>
+                  <g transform="scale(4)">
+                    <g>
+                      <animateTransform type="rotate" from="0 10 10" to="90 10 10" dur="1s"/>
+                      <path d="M5 10H15" stroke="red" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                    </g>
+                  </g>
+                </svg>""");
+        var scaledScene = SvgScene.compile(scaled, 100, 100);
+        check(scaledScene != null && scaledScene.layers().size() == 2, "嵌套放大组可编译为高清图层");
+        SvgScene.Layer strokeLayer = scaledScene.layers().get(1);
+        check(strokeLayer.width() > 50 && strokeLayer.height() < 50, "按实际缩放倍率采样且圆角描边未按 miterlimit 膨胀");
+
+        // 恶意超大几何动画和极端缩放必须安全回退，不能突破纹理与像素预算。
+        var hugeGeo = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs><mask id="m"><rect width="100" height="100" fill="white"/></mask></defs>
+                  <rect width="100" height="100" fill="black" mask="url(#m)"/>
+                  <rect x="0" y="0" width="10" height="10" fill="red">
+                    <animate attributeName="width" from="10" to="1000000" dur="1s"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(hugeGeo, 100, 100) == null, "超大几何动画安全回退软件渲染");
+
+        var hugeScale = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs><mask id="m"><rect width="100" height="100" fill="white"/></mask></defs>
+                  <rect width="100" height="100" fill="black" mask="url(#m)"/>
+                  <g transform="scale(100000)">
+                    <g><animateTransform type="rotate" from="0" to="90" dur="1s"/><rect width="1" height="1" fill="red"/></g>
+                  </g>
+                </svg>""");
+        check(SvgScene.compile(hugeScale, 100, 100) == null, "极端缩放安全回退软件渲染");
+
+        var zeroScale = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs><mask id="m"><rect width="100" height="100" fill="white"/></mask></defs>
+                  <rect width="100" height="100" fill="black" mask="url(#m)"/>
+                  <g transform="scale(0)">
+                    <g><animateTransform type="rotate" from="0" to="90" dur="1s"/><rect width="10" height="10" fill="red"/></g>
+                  </g>
+                </svg>""");
+        check(SvgScene.compile(zeroScale, 100, 100) == null, "退化零缩放安全回退软件渲染");
+
+        // 大面积重绘超过单帧重绘像素上限时安全回退软件渲染。
+        var fullRepaint = SvgParser.parse("""
+                <svg viewBox="0 0 1000 1000">
+                  <defs><mask id="m"><rect width="1000" height="1000" fill="white"/></mask></defs>
+                  <rect width="1000" height="1000" fill="black" mask="url(#m)"/>
+                  <rect x="0" y="0" width="800" height="800" fill="red">
+                    <animate attributeName="width" from="700" to="900" dur="1s"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(fullRepaint, 800, 800) == null, "大面积局部重绘超过预算时安全回退软件渲染");
+    }
+
+    private static void softwarePlayback() {
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 40 20">
+                  <defs>
+                    <filter id="blur"><feGaussianBlur stdDeviation="1"/></filter>
+                    <mask id="left"><rect width="32" height="20" fill="white"/></mask>
+                    <rect id="instance" width="4" height="4" filter="url(#blur)" fill="red"/>
+                  </defs>
+                  <rect width="40" height="20" fill="blue" mask="url(#left)"/>
+                  <g>
+                    <animateTransform type="translate" begin=".2s" dur="1s" from="0 0" to="20 0"/>
+                    <rect width="6" height="6" filter="url(#blur)" fill="red"/>
+                    <use href="#instance" y="12"/>
+                  </g>
+                  <g opacity=".5">
+                    <circle cy="10" r="4" fill="lime">
+                      <animate attributeName="cx" from="0" to="40" dur="1s"/>
+                    </circle>
+                  </g>
+                  <rect x="12" y="8" width="4" height="4" fill="white" filter="url(#blur)"/>
+                </svg>""");
+        for (int width : new int[]{40, 120}) {
+            int height = width / 2;
+            var playback = new SvgRenderer.Playback(doc, width, height);
+            for (int t : new int[]{0, 500, 900, 1300, 0}) {
+                var expected = SvgRenderer.render(doc, width, height, t, false, false);
+                var actual = playback.frame(t);
+                check(Arrays.equals(expected.getRGB(0, 0, width, height, null, 0, width),
+                        actual.getRGB(0, 0, width, height, null, 0, width)), "缓存不能改变动画像素或图层顺序");
+                // 模拟上传前原地转换像素，下一帧必须完整清除上次写入的内容。
+                actual.setRGB(width - 1, height - 1, 0xff123456);
+            }
+            check(playback.cachedPixels() > 2 * width * height && playback.cachedPixels() <= 3 * width * height,
+                    "画布、静态蒙版和模糊图层按播放尺寸缓存");
+        }
+
+        String masked = "<rect width='4' height='4' fill='red' mask='url(#empty)'/>";
+        var limits = SvgParser.parse("<svg viewBox='0 0 4 4'><defs><mask id='empty'/></defs>"
+                + masked.repeat(65) + "<circle r='0'><animate attributeName='cx' to='1' dur='1s'/></circle></svg>");
+        var playback = new SvgRenderer.Playback(limits, 4, 4);
+        pixel(playback.frame(0), 2, 2, 0xffff0000);
+        pixel(playback.frame(250), 2, 2, 0xffff0000);
+        check(playback.cachedPixels() == 48, "达到缓存上限后继续正常绘制并保留蒙版预算");
+
+        var css = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <style>
+                    .slide {animation: slide 1s linear infinite}
+                    @keyframes slide {from {transform:translateX(0px)} to {transform:translateX(20px)}}
+                  </style>
+                  <g opacity=".5"><rect class="slide" width="6" height="10" fill="red"/></g>
+                </svg>""");
+        var sliding = new SvgRenderer.Playback(css, 20, 10);
+        pixel(sliding.frame(0), 2, 5, 0x80ff0000);
+        BufferedImage moved = sliding.frame(500);
+        pixel(moved, 2, 5, 0);
+        pixel(moved, 12, 5, 0x80ff0000);
     }
 
     private static void animatedStrokes() {

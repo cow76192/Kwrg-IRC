@@ -53,6 +53,10 @@ public final class SvgChatCheck {
     }
 
     private static void protocol() {
+        SvgImage loop = SvgImage.decode(SvgImage.encode("<svg><g><animateTransform attributeName='transform' "
+                + "type='rotate' values='0;360' dur='1s' repeatCount='indefinite'/></g></svg>"));
+        check(loop.animated() && loop.elapsed(1000) == 0 && loop.elapsed(601500) == 600500,
+                "聊天载荷往返后循环动画超过十分钟仍继续播放");
         SvgImage a = SvgImage.of(SMALL);
         SvgImage b = SvgImage.of(LARGE);
         JsonObject one = encode(new SvgMessage(List.of("", ""), List.of(a)));

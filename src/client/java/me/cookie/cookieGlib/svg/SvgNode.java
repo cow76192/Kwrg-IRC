@@ -4,6 +4,7 @@ import me.cookie.cookieGlib.svg.shape.SvgPath;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -22,6 +23,8 @@ public final class SvgNode {
     private SvgNode parent;
     private String text;
     private Map<String, SvgNode> index = Map.of();
+    // 延迟缓存路径边界，避免分层编译和滤镜区域计算重复扫描长路径。
+    private volatile Rectangle2D pathBounds;
 
     public SvgNode(String tag, Map<String, String> attributes) {
         this.tag = tag;
@@ -49,8 +52,29 @@ public final class SvgNode {
         return transform == null ? null : new AffineTransform(transform);
     }
 
+    /** 仅用于内部只读读取本地变换，避免渲染期频繁拷贝矩阵对象；调用方不得修改返回值。 */
+    public AffineTransform readTransform() {
+        return transform;
+    }
+
     public Path2D path() {
         return path == null || path.getCurrentPoint() == null ? null : (Path2D) path.clone();
+    }
+
+    /** 仅用于内部只读绘制，避免重复克隆大型路径；调用方不得修改返回路径。 */
+    public Path2D readPath() {
+        return path == null || path.getCurrentPoint() == null ? null : path;
+    }
+
+    /** 返回路径边界副本，首次查询后缓存结果。 */
+    public Rectangle2D pathBounds() {
+        if (path == null || path.getCurrentPoint() == null) return null;
+        Rectangle2D cached = pathBounds;
+        if (cached == null) {
+            cached = path.getBounds2D();
+            pathBounds = cached;
+        }
+        return (Rectangle2D) cached.clone();
     }
 
     public String tag() {

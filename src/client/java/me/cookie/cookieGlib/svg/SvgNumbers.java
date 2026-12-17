@@ -84,9 +84,18 @@ public final class SvgNumbers {
     public static double length(String raw, double basis, double fallback) {
         if (raw == null || raw.isBlank()) return fallback;
         SvgNumbers cursor = new SvgNumbers(raw.trim());
-        double number = cursor.number();
-        if (Double.isNaN(number)) return fallback;
-        String unit = cursor.text.substring(cursor.position).toLowerCase(Locale.ROOT);
+        double value = cursor.text.startsWith("calc(") ? cursor.operand(basis, 0) : cursor.dimension(basis);
+        return cursor.end() && Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
+    }
+
+    private double dimension(double basis) {
+        double number = number();
+        if (Double.isNaN(number)) return Double.NaN;
+        int start = position;
+        if (!take('%')) {
+            while (Character.isLetter(peek())) position++;
+        }
+        String unit = text.substring(start, position).toLowerCase(Locale.ROOT);
         double factor = switch (unit) {
             case "", "px" -> 1;
             case "%" -> basis / 100;
@@ -98,7 +107,33 @@ public final class SvgNumbers {
             case "pc" -> 16;
             default -> Double.NaN;
         };
-        double value = number * factor;
-        return Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
+        return number * factor;
+    }
+
+    // 只解析数值、长度和四则运算。乘除优先，限制括号深度，非法表达式使用调用方的默认值。
+    private double operand(double basis, int depth) {
+        spaces();
+        if (text.startsWith("calc(", position)) position += 4;
+        if (!take('(')) return dimension(basis);
+        if (depth >= 16) return Double.NaN;
+        double value = product(basis, depth + 1);
+        while (peek() == '+' || peek() == '-') {
+            char operation = text.charAt(position++);
+            double next = product(basis, depth + 1);
+            value = operation == '+' ? value + next : value - next;
+        }
+        return take(')') ? value : Double.NaN;
+    }
+
+    private double product(double basis, int depth) {
+        double value = operand(basis, depth);
+        spaces();
+        while (peek() == '*' || peek() == '/') {
+            char operation = text.charAt(position++);
+            double next = operand(basis, depth);
+            value = operation == '*' ? value * next : value / next;
+            spaces();
+        }
+        return value;
     }
 }

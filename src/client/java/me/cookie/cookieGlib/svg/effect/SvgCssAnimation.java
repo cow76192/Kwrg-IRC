@@ -71,12 +71,78 @@ public final class SvgCssAnimation {
         return new SvgCssAnimation(frames, duration, delay, iterations, curve);
     }
 
+    public boolean changesTransform() {
+        return frames.tracks.containsKey("transform");
+    }
+
     public boolean changesOpacity() {
         return frames.tracks.containsKey("opacity");
     }
 
     public boolean changesPaint() {
         return frames.tracks.keySet().stream().anyMatch(key -> !key.equals("transform") && !key.equals("opacity"));
+    }
+
+    /** 估算 CSS 变换动画在所有关键帧中的最大缩放倍率；存在超调缓动时返回 NaN 由调用方保守处理。 */
+    public double maxTransformScale(AffineTransform base) {
+        double best = SvgTransform.maxScale(base);
+        var track = frames.tracks.get("transform");
+        if (track == null) return best;
+        if (easing != null && (easing.y1 < 0 || easing.y1 > 1 || easing.y2 < 0 || easing.y2 > 1)) return Double.NaN;
+        AffineTransform scratch = new AffineTransform();
+        for (List<Operation> ops : track.values()) {
+            scratch.setToIdentity();
+            for (Operation op : ops) applyOperation(scratch, op.name, op.args);
+            double scale = SvgTransform.maxScale(scratch);
+            if (!Double.isFinite(scale)) return Double.NaN;
+            best = Math.max(best, scale);
+        }
+        return best;
+    }
+
+    /** 直接将当前时刻的 CSS 变换右乘到目标矩阵，避免在每帧构造临时样式和矩阵对象。 */
+    public void applyTransform(AffineTransform target, long timeMs, AffineTransform base) {
+        double cycle = (timeMs - delay) / duration;
+        if (!(cycle >= 0 && cycle < iterations)) {
+            if (base != null) target.concatenate(base);
+            return;
+        }
+        var track = frames.tracks.get("transform");
+        if (track == null) {
+            if (base != null) target.concatenate(base);
+            return;
+        }
+        double progress = cycle - Math.floor(cycle);
+        var from = track.floorEntry(progress);
+        var to = track.ceilingEntry(progress);
+        if (from == null || to == null) {
+            if (base != null) target.concatenate(base);
+            return;
+        }
+        double span = to.getKey() - from.getKey();
+        double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
+        if (easing != null) fraction = easing.map(fraction);
+        if (!concatenateInterpolated(target, from.getValue(), to.getValue(), fraction) && base != null) {
+            target.concatenate(base);
+        }
+    }
+
+    /** 直接采样当前时刻的 CSS 透明度，未处于活动区间时返回静态基础值。 */
+    public float opacityAt(long timeMs, float fallback) {
+        double cycle = (timeMs - delay) / duration;
+        if (!(cycle >= 0 && cycle < iterations)) return fallback;
+        var track = frames.tracks.get("opacity");
+        if (track == null) return fallback;
+        double progress = cycle - Math.floor(cycle);
+        var from = track.floorEntry(progress);
+        var to = track.ceilingEntry(progress);
+        if (from == null || to == null) return fallback;
+        double span = to.getKey() - from.getKey();
+        double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
+        if (easing != null) fraction = easing.map(fraction);
+        double a = from.getValue().getFirst().args[0];
+        double b = to.getValue().getFirst().args[0];
+        return (float) Math.clamp(a + (b - a) * fraction, 0.0, 1.0);
     }
 
     /** 仅当所有插值结果都在采样范围内时才缓存描边。 */
@@ -117,16 +183,44 @@ public final class SvgCssAnimation {
     }
 
     private static AffineTransform interpolate(List<Operation> a, List<Operation> b, double t) {
-        if (a.size() != b.size()) return null;
         AffineTransform result = new AffineTransform();
+        return concatenateInterpolated(result, a, b, t) ? result : null;
+    }
+
+    private static boolean concatenateInterpolated(AffineTransform target, List<Operation> a, List<Operation> b, double t) {
+        if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); i++) {
             Operation left = a.get(i), right = b.get(i);
-            if (!left.name.equals(right.name) || left.args.length != right.args.length) return null;
-            double[] args = new double[left.args.length];
-            for (int k = 0; k < args.length; k++) args[k] = left.args[k] + (right.args[k] - left.args[k]) * t;
-            result.concatenate(SvgTransform.build(left.name, args));
+            if (!left.name.equals(right.name) || left.args.length != right.args.length) return false;
         }
-        return result;
+        for (int i = 0; i < a.size(); i++) {
+            Operation left = a.get(i), right = b.get(i);
+            applyInterpolated(target, left.name, left.args, right.args, t);
+        }
+        return true;
+    }
+
+    private static void applyOperation(AffineTransform target, String name, double[] v) {
+        applyInterpolated(target, name, v, v, 0);
+    }
+
+    private static void applyInterpolated(AffineTransform target, String name, double[] a, double[] b, double t) {
+        int n = a.length;
+        double v0 = a[0] + (b[0] - a[0]) * t;
+        double v1 = n > 1 ? a[1] + (b[1] - a[1]) * t : 0;
+        double v2 = n > 2 ? a[2] + (b[2] - a[2]) * t : 0;
+        switch (name) {
+            case "translate" -> target.translate(v0, n == 2 ? v1 : 0);
+            case "scale" -> target.scale(v0, n == 2 ? v1 : v0);
+            case "rotate" -> target.rotate(Math.toRadians(v0), n == 3 ? v1 : 0, n == 3 ? v2 : 0);
+            case "skewX" -> target.shear(Math.tan(Math.toRadians(v0)), 0);
+            case "skewY" -> target.shear(0, Math.tan(Math.toRadians(v0)));
+            case "matrix" -> {
+                double[] m = new double[6];
+                for (int k = 0; k < 6; k++) m[k] = a[k] + (b[k] - a[k]) * t;
+                target.concatenate(new AffineTransform(m));
+            }
+        }
     }
 
     public static final class Keyframes {

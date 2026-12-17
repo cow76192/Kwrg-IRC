@@ -29,12 +29,12 @@ public final class SvgPaint {
             return style.color("color", Color.BLACK);
         }
         if (value.startsWith("url(")) {
-            return gradient(root, value, bounds);
+            return gradient(root, style.rules(), value, bounds);
         }
         return SvgStyle.parseColor(value);
     }
 
-    private static Paint gradient(SvgNode root, String raw, Rectangle2D bounds) {
+    private static Paint gradient(SvgNode root, List<SvgStyle.Rule> rules, String raw, Rectangle2D bounds) {
         String id = innerId(raw);
         if (id == null || root == null) {
             return null;
@@ -45,7 +45,7 @@ public final class SvgPaint {
         }
         List<Color> colors = new ArrayList<>();
         List<Float> stops = new ArrayList<>();
-        collectStops(root, node, colors, stops, 0);
+        collectStops(root, node, rules, colors, stops, 0);
         if (colors.isEmpty()) {
             return null;
         }
@@ -126,7 +126,8 @@ public final class SvgPaint {
         return (float) (origin + size * ratio);
     }
 
-    private static void collectStops(SvgNode root, SvgNode gradient, List<Color> colors, List<Float> stops, int depth) {
+    private static void collectStops(SvgNode root, SvgNode gradient, List<SvgStyle.Rule> rules,
+                                     List<Color> colors, List<Float> stops, int depth) {
         if (depth > 4) {
             return;
         }
@@ -137,9 +138,10 @@ public final class SvgPaint {
         if (href != null && href.startsWith("#")) {
             SvgNode base = root.index().get(href.substring(1));
             if (base != null && base != gradient) {
-                collectStops(root, base, colors, stops, depth + 1);
+                collectStops(root, base, rules, colors, stops, depth + 1);
             }
         }
+        SvgStyle parent = SvgStyle.definition(gradient, rules);
         for (SvgNode child : gradient.children()) {
             if (!"stop".equals(child.tag())) {
                 continue;
@@ -158,7 +160,7 @@ public final class SvgPaint {
             if (offset > 1.0f) {
                 offset = 1.0f;
             }
-            SvgStyle stop = SvgStyle.of(SvgStyle.root(), child, List.of(), java.util.Map.of());
+            SvgStyle stop = SvgStyle.of(parent, child, rules, java.util.Map.of());
             Color color = stop.color("stop-color", Color.BLACK);
             int a = Math.round(color.getAlpha() * stop.opacity("stop-opacity", 1.0f));
             colors.add(new Color(color.getRed(), color.getGreen(), color.getBlue(), a));

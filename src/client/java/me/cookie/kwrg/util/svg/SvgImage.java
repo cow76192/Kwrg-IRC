@@ -219,6 +219,6 @@ public final class SvgImage {
         if (firstSeenMs == 0L) {
             firstSeenMs = now;
         }
-        return Math.max(0L, Math.min(now - firstSeenMs, 600000L));
+        return Math.max(0L, now - firstSeenMs);
     }
 }

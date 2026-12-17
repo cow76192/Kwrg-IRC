@@ -22,8 +22,12 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.player.Player;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -63,6 +67,10 @@ public class CookieMain implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ParticleLyricsModule.stop());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> SvgChatRenderer.clear());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SvgChatRenderer.clear());
+        // 资源包与着色器重载时释放 SVG GPU 纹理与管线状态，下一帧自动重建。
+        ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(
+                Identifier.fromNamespaceAndPath(MOD_ID, "svg_compositor"),
+                (ResourceManagerReloadListener) manager -> SvgChatRenderer.reloadResources());
 
         CompletableFuture.runAsync(() -> {
             try {
