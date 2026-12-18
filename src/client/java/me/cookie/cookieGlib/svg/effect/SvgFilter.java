@@ -21,8 +21,80 @@ public final class SvgFilter {
     private static final String SOURCE_ALPHA = "SourceAlpha";
     private static final String BACKGROUND_IMAGE = "BackgroundImage";
     private static final int IMAGE_TYPE = BufferedImage.TYPE_INT_ARGB;
+    private static final ThreadLocal<Budget> FRAME_BUDGET = new ThreadLocal<>();
+
+    /** 单帧渲染共享的滤镜处理预算，同时限制累计原语执行次数与像素处理遍数，防止恶意滤镜链阻塞渲染线程。 */
+    public static final class Budget {
+        public static final int MAX_PRIMITIVES = 64;
+        public static final long MAX_PIXEL_OPS = 16_777_216L;
+
+        private int primitives;
+        private long pixelOps;
+
+        public int primitives() {
+            return primitives;
+        }
+
+        public long pixelOps() {
+            return pixelOps;
+        }
+
+        public void restore(int primitives, long pixelOps) {
+            this.primitives = primitives;
+            this.pixelOps = pixelOps;
+        }
+
+        boolean canFit(int primitiveCost, long pixelCost) {
+            return primitiveCost >= 0 && pixelCost >= 0
+                    && primitives <= MAX_PRIMITIVES - primitiveCost
+                    && pixelOps <= MAX_PIXEL_OPS - pixelCost;
+        }
+
+        boolean tryConsume(int primitiveCost, long pixelCost) {
+            if (!canFit(primitiveCost, pixelCost)) return false;
+            primitives += primitiveCost;
+            pixelOps += pixelCost;
+            return true;
+        }
+    }
+
     private SvgFilter() {
     }
+
+    /** 为当前线程开启一次渲染帧的滤镜处理预算。 */
+    public static Budget beginFrame() {
+        Budget budget = new Budget();
+        FRAME_BUDGET.set(budget);
+        return budget;
+    }
+
+    public static Budget currentBudget() {
+        return FRAME_BUDGET.get();
+    }
+
+    /** 清理当前线程的滤镜处理预算，避免线程复用时串帧。 */
+    public static void endFrame() {
+        FRAME_BUDGET.remove();
+    }
+
+    /** 在分配离屏滤镜缓冲前检查当前帧剩余预算是否足够执行首个滤镜原语。 */
+    public static boolean canStart(SvgNode filterNode, int width, int height, float rawScale) {
+        Budget budget = FRAME_BUDGET.get();
+        if (budget == null || filterNode == null || width <= 0 || height <= 0) return true;
+
+        List<SvgNode> children = filterNode.children();
+        if (children == null || children.isEmpty()) return false;
+
+        float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
+        long pixels = (long) width * height;
+        for (SvgNode child : children) {
+            if (child == null) continue;
+            String tag = lower(child.tag(), "");
+            return budget.canFit(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scale));
+        }
+        return true;
+    }
+
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D bounds, float scale) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
 
@@ -46,14 +118,26 @@ public final class SvgFilter {
         List<SvgNode> children = filterNode.children();
         if (children == null || children.isEmpty()) return copyOf(source);
 
+        // 渲染帧外直接调用时也使用独立预算，确保任何入口都不会被长滤镜链拖垮。
+        Budget budget = FRAME_BUDGET.get();
+        if (budget == null) budget = new Budget();
+        long pixels = (long) width * height;
+
         Map<String, BufferedImage> results = new LinkedHashMap<>();
         results.put(SOURCE_GRAPHIC, source);
 
         BufferedImage previous = null;
         for (SvgNode child : children) {
             if (child == null) continue;
+            String tag = lower(child.tag(), "");
+
+            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scale))) {
+                break;
+            }
+
             BufferedImage first = resolveInput(child, "in", results, previous, source);
-            BufferedImage produced = switch (lower(child.tag(), "")) {
+
+            BufferedImage produced = switch (tag) {
                 case "fegaussianblur" -> blur(first, child, scale);
                 case "feoffset" -> shift(first, number(attr(child, "dx"), 0.0) * scale, number(attr(child, "dy"), 0.0) * scale);
                 case "feflood" -> flood(child, width, height);
@@ -73,6 +157,36 @@ public final class SvgFilter {
             previous = produced;
         }
         return previous == null ? copyOf(source) : clip(previous, filterNode, box, scale);
+    }
+
+    private static int primitiveCount(String tag, SvgNode child) {
+        if ("femerge".equals(tag)) {
+            List<SvgNode> nodes = child.children();
+            return nodes == null || nodes.isEmpty() ? 1 : nodes.size();
+        }
+        return 1;
+    }
+
+    private static long primitivePixelCost(String tag, SvgNode child, long pixels, float scale) {
+        return switch (tag) {
+            case "fegaussianblur" -> {
+                double[] deviation = deviations(attr(child, "stdDeviation"));
+                // 3 轮水平/垂直盒式模糊加预乘拷贝共约 7 遍全图像素遍历。
+                yield (deviation[0] * scale > 0.0 || deviation[1] * scale > 0.0) ? 7L * pixels : pixels;
+            }
+            case "fedropshadow" -> {
+                double[] deviation = deviations(attr(child, "stdDeviation"));
+                // 投影含提取透明度、可选模糊、染色、平移和叠加合成。
+                yield (deviation[0] > 0.0 || deviation[1] > 0.0) ? 11L * pixels : 4L * pixels;
+            }
+            case "femerge" -> {
+                List<SvgNode> nodes = child.children();
+                yield (long) (nodes == null || nodes.isEmpty() ? 1 : nodes.size()) * pixels;
+            }
+            case "fecomposite", "fecolormatrix", "feblend" -> 2L * pixels;
+            case "feoffset", "feflood" -> pixels;
+            default -> 0L;
+        };
     }
     private static void trimResults(Map<String, BufferedImage> results, int width, int height) {
         int reserved = 1 + (results.containsKey(SOURCE_ALPHA) ? 1 : 0);

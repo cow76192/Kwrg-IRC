@@ -26,6 +26,8 @@ public final class SvgCheck {
         cssAnimation();
         strokeAndGlow();
         dashBudget();
+        filterBudget();
+        gradientTransforms();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -821,6 +823,151 @@ public final class SvgCheck {
         int mid = SvgRenderer.render(fadeColor, 10, 10, 500, false, false).getRGB(5, 5);
         int midA = (mid >>> 24) & 0xff, midR = (mid >>> 16) & 0xff;
         check(midA >= 126 && midA <= 129 && midR >= 126 && midR <= 129, "transparent 颜色插值正常");
+    }
+
+    private static void filterBudget() {
+        CompletableFuture.runAsync(() -> {
+            // 单滤镜链含 1500 个高斯模糊原语时，渲染级预算应及时截断，避免 512×512 画布长时间阻塞。
+            String blurChain = "<feGaussianBlur stdDeviation='1'/>".repeat(1500);
+            var heavy = SvgParser.parse("<svg viewBox='0 0 512 512'><defs><filter id='f'>"
+                    + blurChain + "</filter></defs><rect width='512' height='512' fill='red' filter='url(#f)'/></svg>");
+            BufferedImage heavyImg = SvgRenderer.render(heavy, 512, 512);
+            check((heavyImg.getRGB(256, 256) >>> 24) > 200, "超长滤镜链在预算内截断并返回有效图像");
+
+            // 跨节点重复应用滤镜也受同一帧渲染预算约束，不能通过拆分多个节点绕过限制。
+            var repeated = SvgParser.parse("<svg viewBox='0 0 512 512'><defs>"
+                    + "<filter id='b'><feGaussianBlur stdDeviation='1'/></filter></defs>"
+                    + "<rect width='512' height='512' fill='blue' filter='url(#b)'/>".repeat(120) + "</svg>");
+            BufferedImage repImg = SvgRenderer.render(repeated, 512, 512);
+            check((repImg.getRGB(256, 256) >>> 24) > 200, "多节点重复滤镜在渲染级预算内完成");
+
+            // feMerge 含大量子节点时同样按原语数量受预算拦截。
+            String mergeNodes = "<feMergeNode in='SourceGraphic'/>".repeat(1500);
+            var hugeMerge = SvgParser.parse("<svg viewBox='0 0 256 256'><defs><filter id='m'><feMerge>"
+                    + mergeNodes + "</feMerge></filter></defs><rect width='256' height='256' fill='lime' filter='url(#m)'/></svg>");
+            BufferedImage mergeImg = SvgRenderer.render(hugeMerge, 256, 256);
+            pixel(mergeImg, 128, 128, 0xff00ff00);
+
+            // Playback 缓存命中时同步扣除滤镜预算，保证首帧与后续帧逐像素一致。
+            var anim = SvgParser.parse("<svg viewBox='0 0 256 256'><defs>"
+                    + "<filter id='b'><feGaussianBlur stdDeviation='1'/></filter></defs>"
+                    + "<rect width='256' height='256' fill='#204060' filter='url(#b)'/>"
+                    + "<rect width='20' height='20' fill='red'><animate attributeName='x' from='0' to='100' dur='1s'/></rect>"
+                    + "</svg>");
+            var playback = new SvgRenderer.Playback(anim, 256, 256);
+            for (int t : new int[]{0, 500}) {
+                BufferedImage expected = SvgRenderer.render(anim, 256, 256, t, false, false);
+                BufferedImage actual = playback.frame(t);
+                check(Arrays.equals(expected.getRGB(0, 0, 256, 256, null, 0, 256),
+                        actual.getRGB(0, 0, 256, 256, null, 0, 256)), "含滤镜缓存的软件播放帧与直接绘制一致");
+            }
+        }).orTimeout(3, TimeUnit.SECONDS).join();
+    }
+
+    private static void gradientTransforms() {
+        // 默认 objectBoundingBox 下的 linearGradient + gradientTransform 必须在归一化 [0,1] 空间求值。
+        var linearTransformed = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <linearGradient id="g" gradientTransform="translate(.5 0)">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#g)"/>
+                </svg>""");
+        var linearEquivalent = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <linearGradient id="g" x1="50%" x2="150%">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#g)"/>
+                </svg>""");
+        BufferedImage linImg = SvgRenderer.render(linearTransformed, 100, 100);
+        BufferedImage linRef = SvgRenderer.render(linearEquivalent, 100, 100);
+        pixel(linImg, 25, 50, 0xffff0000);
+        for (int x : new int[]{10, 25, 50, 75, 95}) {
+            pixel(linImg, x, 50, linRef.getRGB(x, 50));
+        }
+
+        // objectBoundingBox 下旋转 90 度后，水平红→蓝渐变变为自上而下的红→蓝渐变。
+        var rotated = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <linearGradient id="g" gradientTransform="rotate(90 .5 .5)">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#g)"/>
+                </svg>""");
+        BufferedImage rotImg = SvgRenderer.render(rotated, 100, 100);
+        int topPx = rotImg.getRGB(50, 5), botPx = rotImg.getRGB(50, 95);
+        check(((topPx >> 16) & 0xff) > 220 && (topPx & 0xff) < 35, "旋转后的线性渐变顶部偏红");
+        check((botPx & 0xff) > 220 && ((botPx >> 16) & 0xff) < 35, "旋转后的线性渐变底部偏蓝");
+
+        // objectBoundingBox 下的 radialGradient + gradientTransform 同样在归一化空间复合包围盒映射。
+        var radialTransformed = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <radialGradient id="rg" cx=".5" cy=".5" r=".5" gradientTransform="translate(.5 0)">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </radialGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#rg)"/>
+                </svg>""");
+        var radialEquivalent = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <radialGradient id="rg" cx="100%" cy="50%" r="50%">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </radialGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#rg)"/>
+                </svg>""");
+        BufferedImage radImg = SvgRenderer.render(radialTransformed, 100, 100);
+        BufferedImage radRef = SvgRenderer.render(radialEquivalent, 100, 100);
+        pixel(radImg, 25, 50, 0xff0000ff);
+        for (int x : new int[]{25, 60, 80, 95}) {
+            pixel(radImg, x, 50, radRef.getRGB(x, 50));
+        }
+
+        // userSpaceOnUse 下 gradientTransform 直接在用户坐标系生效。
+        var userSpace = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <linearGradient id="ug" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"
+                                    gradientTransform="translate(50 0)">
+                      <stop offset="0" stop-color="red"/>
+                      <stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#ug)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(userSpace, 100, 100), 25, 50, 0xffff0000);
+
+        // 退化情形（零高水平线描边、奇异 scale(0) 变换）不应抛出 AWT 异常。
+        var degenerate = SvgParser.parse("""
+                <svg viewBox="0 0 100 40">
+                  <defs>
+                    <linearGradient id="lineG">
+                      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                    <linearGradient id="singular" gradientTransform="scale(0)">
+                      <stop offset="0" stop-color="lime"/><stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                  </defs>
+                  <line x1="0" y1="10" x2="100" y2="10" stroke="url(#lineG)" stroke-width="6"/>
+                  <rect y="20" width="100" height="20" fill="url(#singular)"/>
+                </svg>""");
+        BufferedImage degImg = SvgRenderer.render(degenerate, 100, 40);
+        check(((degImg.getRGB(5, 10) >> 16) & 0xff) > 200 && (degImg.getRGB(95, 10) & 0xff) > 200, "水平线渐变描边正常");
+        pixel(degImg, 50, 30, 0xff00ff00);
     }
 
     private static BufferedImage render(String xml) {

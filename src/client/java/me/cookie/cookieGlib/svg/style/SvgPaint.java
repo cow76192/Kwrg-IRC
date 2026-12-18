@@ -63,40 +63,64 @@ public final class SvgPaint {
         Color[] array = colors.toArray(new Color[0]);
         boolean userSpace = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
         AffineTransform transform = SvgTransform.parse(node.attribute("gradientTransform"));
-        Rectangle2D box = userSpace || bounds == null ? new Rectangle2D.Double(0, 0, 1, 1) : bounds;
+        AffineTransform paintTransform;
+        if (userSpace) {
+            paintTransform = transform == null ? new AffineTransform() : new AffineTransform(transform);
+        } else {
+            Rectangle2D box = bounds == null ? new Rectangle2D.Double(0, 0, 1, 1) : bounds;
+            double bw = box.getWidth();
+            double bh = box.getHeight();
+            if (!(bw > 0.0) && !(bh > 0.0)) {
+                return array[0];
+            }
+            // objectBoundingBox 渐变坐标与 gradientTransform 均位于 [0, 1] 归一化空间，复合后再映射到对象包围盒。
+            paintTransform = new AffineTransform(bw > 0.0 ? bw : 1.0, 0.0, 0.0, bh > 0.0 ? bh : 1.0,
+                    box.getX(), box.getY());
+            if (transform != null) {
+                paintTransform.concatenate(transform);
+            }
+        }
+
+        double det = paintTransform.getDeterminant();
+        if (!Double.isFinite(det) || Math.abs(det) <= 1.0e-12) {
+            return array[0];
+        }
 
         if ("radialgradient".equalsIgnoreCase(node.tag())) {
-            float cx = axis(node, "cx", 0.5f, box.getX(), box.getWidth(), userSpace);
-            float cy = axis(node, "cy", 0.5f, box.getY(), box.getHeight(), userSpace);
-            float radius = axis(node, "r", 0.5f, 0.0, Math.max(box.getWidth(), box.getHeight()), userSpace);
-            float fx = axis(node, "fx", Float.NaN, box.getX(), box.getWidth(), userSpace);
-            float fy = axis(node, "fy", Float.NaN, box.getY(), box.getHeight(), userSpace);
-            if (radius <= 0.001f) {
-                radius = 0.5f;
+            float cx = coord(node, "cx", 0.5f);
+            float cy = coord(node, "cy", 0.5f);
+            float radius = coord(node, "r", 0.5f);
+            float fx = coord(node, "fx", Float.NaN);
+            float fy = coord(node, "fy", Float.NaN);
+            if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(radius) || !(radius > 0.0f)) {
+                return array[array.length - 1];
             }
 
             Point2D center = new Point2D.Float(cx, cy);
-            Point2D focus = new Point2D.Float(Float.isNaN(fx) ? cx : fx, Float.isNaN(fy) ? cy : fy);
+            Point2D focus = new Point2D.Float(
+                    Float.isFinite(fx) ? fx : cx,
+                    Float.isFinite(fy) ? fy : cy);
             if (focus.distance(center) >= radius) {
                 focus = center;
             }
 
             return new RadialGradientPaint(center, radius, focus, fractions, array,
                     MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
-                    transform == null ? new AffineTransform() : transform);
+                    paintTransform);
         }
 
-        float x1 = axis(node, "x1", 0.0f, box.getX(), box.getWidth(), userSpace);
-        float y1 = axis(node, "y1", 0.0f, box.getY(), box.getHeight(), userSpace);
-        float x2 = axis(node, "x2", 1.0f, box.getX(), box.getWidth(), userSpace);
-        float y2 = axis(node, "y2", 0.0f, box.getY(), box.getHeight(), userSpace);
-        if (Math.abs(x1 - x2) < 0.001f && Math.abs(y1 - y2) < 0.001f) {
-            return array[0];
+        float x1 = coord(node, "x1", 0.0f);
+        float y1 = coord(node, "y1", 0.0f);
+        float x2 = coord(node, "x2", 1.0f);
+        float y2 = coord(node, "y2", 0.0f);
+        if (!Float.isFinite(x1) || !Float.isFinite(y1) || !Float.isFinite(x2) || !Float.isFinite(y2)
+                || (Math.abs(x1 - x2) < 1.0e-6f && Math.abs(y1 - y2) < 1.0e-6f)) {
+            return array[array.length - 1];
         }
 
         return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2), fractions, array,
                 MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
-                transform == null ? new AffineTransform() : transform);
+                paintTransform);
     }
 
     private static float[] normalizeStops(List<Float> stops) {
@@ -122,21 +146,15 @@ public final class SvgPaint {
         return fractions;
     }
 
-    private static float axis(SvgNode node, String key, float fallback, double origin, double size, boolean userSpace) {
+    private static float coord(SvgNode node, String key, float fallback) {
         String raw = node.attribute(key);
         if (raw == null || raw.isBlank()) {
-            return (float) (origin + size * fallback);
+            return fallback;
         }
-
         String value = raw.trim();
-        float ratio = value.endsWith("%")
+        return value.endsWith("%")
                 ? SvgStyle.parseNumber(value.substring(0, value.length() - 1), fallback * 100.0f) / 100.0f
                 : SvgStyle.parseNumber(value, fallback);
-        if (userSpace && !value.endsWith("%")) {
-            return ratio;
-        }
-
-        return (float) (origin + size * ratio);
     }
 
     private static void collectStops(SvgNode root, SvgNode gradient, List<SvgStyle.Rule> rules,

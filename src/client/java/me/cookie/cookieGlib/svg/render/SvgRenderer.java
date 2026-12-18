@@ -142,16 +142,20 @@ public final class SvgRenderer {
             pixels += size;
         }
 
-        // 命中缓存时也要扣除引用、蒙版和虚线的开销，不能改变后续节点的渲染预算。
-        private record Budget(int uses, int masks, int dashes) {
+        // 命中缓存时也要扣除引用、蒙版、虚线与滤镜预算，不能改变后续节点的渲染预算。
+        private record Budget(int uses, int masks, int dashes, int filterPrimitives, long filterPixelOps) {
             static Budget current() {
-                return new Budget(USE_EXPANSIONS.get()[0], MASK_APPLIES.get()[0], DASH_STEPS.get()[0]);
+                SvgFilter.Budget filter = SvgFilter.currentBudget();
+                return new Budget(USE_EXPANSIONS.get()[0], MASK_APPLIES.get()[0], DASH_STEPS.get()[0],
+                        filter == null ? 0 : filter.primitives(), filter == null ? 0L : filter.pixelOps());
             }
 
             void restore() {
                 USE_EXPANSIONS.get()[0] = uses;
                 MASK_APPLIES.get()[0] = masks;
                 DASH_STEPS.get()[0] = dashes;
+                SvgFilter.Budget filter = SvgFilter.currentBudget();
+                if (filter != null) filter.restore(filterPrimitives, filterPixelOps);
             }
         }
 
@@ -172,6 +176,7 @@ public final class SvgRenderer {
         Graphics2D g = image.createGraphics();
         DASH_STEPS.set(new int[1]);
         PATTERNS.set(new IdentityHashMap<>());
+        SvgFilter.beginFrame();
 
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -220,6 +225,7 @@ public final class SvgRenderer {
                 draw(g, document, child, style, timeMs, 0, viewport, playback);
             }
         } finally {
+            SvgFilter.endFrame();
             DASH_STEPS.remove();
             PATTERNS.remove();
             g.dispose();
@@ -227,7 +233,7 @@ public final class SvgRenderer {
         return image;
     }
 
-    // 同一帧的局部纹理共用引用展开、蒙版和虚线预算，分层不能放大单帧工作量。
+    // 同一帧的局部纹理共用引用展开、蒙版、虚线和滤镜预算，分层不能放大单帧工作量。
     static void rasterPass(Runnable paint) {
         if (DASH_STEPS.get() != null) {
             paint.run();
@@ -238,10 +244,12 @@ public final class SvgRenderer {
         MASK_APPLIES.get()[0] = 0;
         DASH_STEPS.set(new int[1]);
         PATTERNS.set(new IdentityHashMap<>());
+        SvgFilter.beginFrame();
 
         try {
             paint.run();
         } finally {
+            SvgFilter.endFrame();
             SKIP_ANIMATION.remove();
             DEVICE.remove();
             DASH_STEPS.remove();
@@ -439,6 +447,22 @@ public final class SvgRenderer {
                 g.setComposite(savedComposite);
                 if (clip != null) g.setClip(savedClip);
                 return;
+            }
+
+            if (filter != null) {
+                float filterScale = (float) Math.sqrt(Math.abs(g.getTransform().getDeterminant()));
+                if (!(filterScale > 0) || !Float.isFinite(filterScale)) filterScale = viewport.scale;
+                // 滤镜预算耗尽后直接跳过离屏滤镜缓冲分配，避免大量滤镜节点重复开辟整屏图像。
+                if (!SvgFilter.canStart(filter, (int) Math.ceil(area.getWidth()), (int) Math.ceil(area.getHeight()), filterScale)) {
+                    filter = null;
+                    if (maskRef == null && !((CONTAINERS.contains(tag) || "use".equals(tag)) && opacity < 0.999f)) {
+                        paintNode(g, document, node, tag, style, timeMs, depth, viewport, opacity, playback);
+                        g.setTransform(savedTransform);
+                        g.setComposite(savedComposite);
+                        if (clip != null) g.setClip(savedClip);
+                        return;
+                    }
+                }
             }
 
             var cached = playback == null ? null : playback.layers.get(node);
