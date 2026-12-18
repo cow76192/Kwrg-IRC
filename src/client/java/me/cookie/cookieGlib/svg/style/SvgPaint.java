@@ -21,13 +21,16 @@ public final class SvgPaint {
         if (raw == null) {
             return null;
         }
+
         String value = raw.trim();
         if (value.isEmpty() || value.equals("none")) {
             return null;
         }
+
         if (value.equals("currentColor")) {
             return style.color("color", Color.BLACK);
         }
+
         if (value.startsWith("url(")) {
             return gradient(root, style.rules(), value, bounds);
         }
@@ -39,19 +42,23 @@ public final class SvgPaint {
         if (id == null || root == null) {
             return null;
         }
+
         SvgNode node = root.index().get(id);
         if (node == null) {
             return null;
         }
+
         List<Color> colors = new ArrayList<>();
         List<Float> stops = new ArrayList<>();
         collectStops(root, node, rules, colors, stops, 0);
         if (colors.isEmpty()) {
             return null;
         }
+
         if (colors.size() == 1) {
             return colors.get(0);
         }
+
         float[] fractions = normalizeStops(stops);
         Color[] array = colors.toArray(new Color[0]);
         boolean userSpace = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
@@ -67,11 +74,13 @@ public final class SvgPaint {
             if (radius <= 0.001f) {
                 radius = 0.5f;
             }
+
             Point2D center = new Point2D.Float(cx, cy);
             Point2D focus = new Point2D.Float(Float.isNaN(fx) ? cx : fx, Float.isNaN(fy) ? cy : fy);
             if (focus.distance(center) >= radius) {
                 focus = center;
             }
+
             return new RadialGradientPaint(center, radius, focus, fractions, array,
                     MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
                     transform == null ? new AffineTransform() : transform);
@@ -84,6 +93,7 @@ public final class SvgPaint {
         if (Math.abs(x1 - x2) < 0.001f && Math.abs(y1 - y2) < 0.001f) {
             return array[0];
         }
+
         return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2), fractions, array,
                 MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
                 transform == null ? new AffineTransform() : transform);
@@ -101,6 +111,7 @@ public final class SvgPaint {
             fractions[i] = value;
             previous = value;
         }
+
         float last = fractions.length == 0 ? 0.0f : fractions[fractions.length - 1];
         if (last > 1.0f) {
             float factor = 1.0f / last;
@@ -116,6 +127,7 @@ public final class SvgPaint {
         if (raw == null || raw.isBlank()) {
             return (float) (origin + size * fallback);
         }
+
         String value = raw.trim();
         float ratio = value.endsWith("%")
                 ? SvgStyle.parseNumber(value.substring(0, value.length() - 1), fallback * 100.0f) / 100.0f
@@ -123,6 +135,7 @@ public final class SvgPaint {
         if (userSpace && !value.endsWith("%")) {
             return ratio;
         }
+
         return (float) (origin + size * ratio);
     }
 
@@ -131,21 +144,21 @@ public final class SvgPaint {
         if (depth > 4) {
             return;
         }
-        String href = gradient.attribute("href");
-        if (href == null) {
-            href = gradient.attribute("xlink:href");
-        }
+
+        String href = gradient.href();
         if (href != null && href.startsWith("#")) {
             SvgNode base = root.index().get(href.substring(1));
             if (base != null && base != gradient) {
                 collectStops(root, base, rules, colors, stops, depth + 1);
             }
         }
+
         SvgStyle parent = SvgStyle.definition(gradient, rules);
         for (SvgNode child : gradient.children()) {
             if (!"stop".equals(child.tag())) {
                 continue;
             }
+
             float offset = 0.0f;
             String rawOffset = child.attribute("offset");
             if (rawOffset != null) {
@@ -154,12 +167,14 @@ public final class SvgPaint {
                         ? SvgStyle.parseNumber(trimmed.substring(0, trimmed.length() - 1), 0.0f) / 100.0f
                         : SvgStyle.parseNumber(trimmed, 0.0f);
             }
+
             if (offset < 0.0f) {
                 offset = 0.0f;
             }
             if (offset > 1.0f) {
                 offset = 1.0f;
             }
+
             SvgStyle stop = SvgStyle.of(parent, child, rules, java.util.Map.of());
             Color color = stop.color("stop-color", Color.BLACK);
             int a = Math.round(color.getAlpha() * stop.opacity("stop-opacity", 1.0f));
@@ -170,8 +185,10 @@ public final class SvgPaint {
 
     public static String innerId(String raw) {
         if (raw == null || !raw.startsWith("url(")) return null;
+
         int close = raw.indexOf(')', 4);
         if (close < 0) return null;
+
         String ref = raw.substring(4, close).trim();
         if (ref.length() >= 2 && (ref.charAt(0) == '\'' || ref.charAt(0) == '"')
                 && ref.charAt(0) == ref.charAt(ref.length() - 1)) {

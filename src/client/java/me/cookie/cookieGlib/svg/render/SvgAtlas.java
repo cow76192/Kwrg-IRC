@@ -114,17 +114,30 @@ public final class SvgAtlas {
         return packedPixels;
     }
 
-    /** 将 ARGB 源图像逐行转换并写入图集 ABGR 像素缓冲区，避免中间数组分配。 */
-    public static void blitAbgr(BufferedImage source, int[] destAbgr, int destWidth, int destX, int destY) {
+    private static int[] rawArgb(BufferedImage source) {
         int w = source.getWidth(), h = source.getHeight();
-        int[] src;
         if (source.getType() == BufferedImage.TYPE_INT_ARGB
                 && source.getRaster().getDataBuffer() instanceof DataBufferInt buffer
                 && buffer.getOffset() == 0 && buffer.getData().length == w * h) {
-            src = buffer.getData();
-        } else {
-            src = source.getRGB(0, 0, w, h, null, 0, w);
+            return buffer.getData();
         }
+        return source.getRGB(0, 0, w, h, null, 0, w);
+    }
+
+    /** 将 ARGB 图像就地转换为 NativeImage 所需的 ABGR 像素数组，供单图和独立图层直接上传。 */
+    public static int[] toAbgr(BufferedImage source) {
+        int[] data = rawArgb(source);
+        for (int i = 0; i < data.length; i++) {
+            int argb = data[i];
+            data[i] = (argb & 0xff00ff00) | ((argb >>> 16) & 255) | ((argb & 255) << 16);
+        }
+        return data;
+    }
+
+    /** 将 ARGB 源图像逐行转换并写入图集 ABGR 像素缓冲区，避免中间数组分配。 */
+    public static void blitAbgr(BufferedImage source, int[] destAbgr, int destWidth, int destX, int destY) {
+        int w = source.getWidth(), h = source.getHeight();
+        int[] src = rawArgb(source);
         for (int row = 0; row < h; row++) {
             int srcOff = row * w;
             int dstOff = (destY + row) * destWidth + destX;

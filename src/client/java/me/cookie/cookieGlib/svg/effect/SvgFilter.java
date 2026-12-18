@@ -40,10 +40,12 @@ public final class SvgFilter {
         int height = source.getHeight();
         float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
         if (width <= 0 || height <= 0) return copyOf(source);
+
         Rectangle2D box = bounds != null && bounds.getWidth() > 0.0 && bounds.getHeight() > 0.0 ? bounds
                 : new Rectangle2D.Double(0.0, 0.0, width / (double) scale, height / (double) scale);
         List<SvgNode> children = filterNode.children();
         if (children == null || children.isEmpty()) return copyOf(source);
+
         Map<String, BufferedImage> results = new LinkedHashMap<>();
         results.put(SOURCE_GRAPHIC, source);
 
@@ -62,6 +64,7 @@ public final class SvgFilter {
                 case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
                 default -> first;
             };
+
             String name = attr(child, "result");
             if (name != null && !name.isEmpty()) {
                 results.put(name, produced);
@@ -80,6 +83,7 @@ public final class SvgFilter {
             }
             results.remove(eldest);
         }
+
         long pixels = (long) Math.max(1, width) * Math.max(1, height);
         while (results.size() > reserved && pixels * (results.size() - reserved) > MAX_RESULT_PIXELS) {
             String eldest = firstRemovable(results);
@@ -104,6 +108,7 @@ public final class SvgFilter {
         double sigmaX = deviation[0] * scale;
         double sigmaY = deviation[1] * scale;
         if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
+
         int width = input.getWidth();
         int height = input.getHeight();
         // 对预乘透明度后的颜色通道求平均，避免透明像素使光晕变暗。
@@ -114,6 +119,7 @@ public final class SvgFilter {
         } finally {
             graphics.dispose();
         }
+
         int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
         int[] scratch = new int[pixels.length];
         for (int pass = 0; pass < 3; pass++) {
@@ -132,6 +138,7 @@ public final class SvgFilter {
             System.arraycopy(pixels, 0, out, 0, pixels.length);
             return;
         }
+
         int taps = span * 2 + 1;
         int lines = horizontal ? height : width, stride = horizontal ? 1 : width, run = horizontal ? width : height;
         for (int line = 0; line < lines; line++) {
@@ -144,6 +151,7 @@ public final class SvgFilter {
                 sg += (argb >> 8) & 0xFF;
                 sb += argb & 0xFF;
             }
+
             for (int step = 0; step < run; step++) {
                 out[base + step * stride] = (sa / taps << 24) | (sr / taps << 16) | (sg / taps << 8) | (sb / taps);
                 int leaving = step < span ? 0 : pixels[base + (step - span) * stride];
@@ -158,11 +166,14 @@ public final class SvgFilter {
     private static BufferedImage shift(BufferedImage input, double dx, double dy) {
         int width = input.getWidth();
         int height = input.getHeight();
+
         int offsetX = (int) Math.round(dx);
         int offsetY = (int) Math.round(dy);
         if (offsetX == 0 && offsetY == 0) return copyOf(input);
+
         int[] source = pixelsOf(input);
         int[] out = new int[source.length];
+
         int x0 = Math.max(0, offsetX), y0 = Math.max(0, offsetY);
         int x1 = Math.min(width, width + offsetX), y1 = Math.min(height, height + offsetY);
         for (int y = y0; y < y1; y++) {
@@ -173,7 +184,7 @@ public final class SvgFilter {
     }
     private static BufferedImage flood(SvgNode node, int width, int height) {
         Color color = color(node, "flood-color", Color.BLACK);
-        double alpha = clamp01(opacity(attr(node, "flood-opacity"), 1.0) * (color.getAlpha() / 255.0));
+        double alpha = Math.clamp(opacity(attr(node, "flood-opacity"), 1.0) * (color.getAlpha() / 255.0), 0.0, 1.0);
         int[] pixels = new int[width * height];
         Arrays.fill(pixels, ((int) Math.round(alpha * 255.0) << 24) | (color.getRGB() & 0x00FFFFFF));
         return imageOf(pixels, width, height);
@@ -183,23 +194,36 @@ public final class SvgFilter {
         boolean arithmetic = "arithmetic".equals(operator);
         double k1 = number(attr(node, "k1"), 0.0), k2 = number(attr(node, "k2"), 0.0);
         double k3 = number(attr(node, "k3"), 0.0), k4 = number(attr(node, "k4"), 0.0);
+
         int[] front = pixelsOf(first), back = pixelsOf(second), out = new int[front.length];
         for (int i = 0; i < front.length; i++) {
-            double[] f = premultiplied(front[i]);
-            double[] b = premultiplied(i < back.length ? back[i] : 0);
-            double[] factor = switch (operator) {
-                case "in" -> new double[] {b[3], 0.0};
-                case "out" -> new double[] {1.0 - b[3], 0.0};
-                case "atop" -> new double[] {b[3], 1.0 - f[3]};
-                case "xor" -> new double[] {1.0 - b[3], 1.0 - f[3]};
-                default -> new double[] {1.0, 1.0 - f[3]};
-            };
-            double[] result = new double[4];
-            for (int c = 0; c < 4; c++) {
-                result[c] = arithmetic ? k1 * f[c] * b[c] + k2 * f[c] + k3 * b[c] + k4 : f[c] * factor[0] + b[c] * factor[1];
+            int fp = front[i], bp = i < back.length ? back[i] : 0;
+            double fa = (fp >>> 24) / 255.0, ba = (bp >>> 24) / 255.0;
+            double fr = ((fp >> 16) & 0xFF) / 255.0 * fa, fg = ((fp >> 8) & 0xFF) / 255.0 * fa, fb = (fp & 0xFF) / 255.0 * fa;
+            double br = ((bp >> 16) & 0xFF) / 255.0 * ba, bg = ((bp >> 8) & 0xFF) / 255.0 * ba, bb = (bp & 0xFF) / 255.0 * ba;
+            double rr, rg, rb, ra;
+            if (arithmetic) {
+                rr = k1 * fr * br + k2 * fr + k3 * br + k4;
+                rg = k1 * fg * bg + k2 * fg + k3 * bg + k4;
+                rb = k1 * fb * bb + k2 * fb + k3 * bb + k4;
+                ra = k1 * fa * ba + k2 * fa + k3 * ba + k4;
+            } else {
+                double cf = switch (operator) {
+                    case "in", "atop" -> ba;
+                    case "out", "xor" -> 1.0 - ba;
+                    default -> 1.0;
+                };
+                double cb = switch (operator) {
+                    case "in", "out" -> 0.0;
+                    default -> 1.0 - fa;
+                };
+                rr = fr * cf + br * cb;
+                rg = fg * cf + bg * cb;
+                rb = fb * cf + bb * cb;
+                ra = fa * cf + ba * cb;
             }
-            double alpha = clamp01(result[3]);
-            out[i] = alpha <= 0.0 ? 0 : pack(result[0] / alpha, result[1] / alpha, result[2] / alpha, alpha);
+            double alpha = Math.clamp(ra, 0.0, 1.0);
+            out[i] = alpha <= 0.0 ? 0 : pack(rr / alpha, rg / alpha, rb / alpha, alpha);
         }
         return imageOf(out, first.getWidth(), first.getHeight());
     }
@@ -221,25 +245,27 @@ public final class SvgFilter {
         double[] deviation = deviations(attr(node, "stdDeviation"));
         BufferedImage alpha = alphaOf(input);
         BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, node, scale) : alpha;
+
         shadow = tint(shadow, color(node, "flood-color", Color.BLACK), opacity(attr(node, "flood-opacity"), 1.0));
         shadow = shift(shadow, number(attr(node, "dx"), 0.0) * scale, number(attr(node, "dy"), 0.0) * scale);
+
         int[] top = pixelsOf(input), bottom = pixelsOf(shadow);
         for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);
         return imageOf(top, input.getWidth(), input.getHeight());
     }
     private static BufferedImage colorMatrix(BufferedImage input, SvgNode node) {
-        double[] matrix = matrixFor(lower(attr(node, "type"), "matrix"), SvgNumbers.list(attr(node, "values")));
+        double[] m = matrixFor(lower(attr(node, "type"), "matrix"), SvgNumbers.list(attr(node, "values")));
         int[] pixels = pixelsOf(input);
         for (int i = 0; i < pixels.length; i++) {
             int argb = pixels[i];
-            double[] channels = {((argb >> 16) & 0xFF) / 255.0, ((argb >> 8) & 0xFF) / 255.0, (argb & 0xFF) / 255.0, (argb >>> 24) / 255.0};
-            double[] result = new double[4];
-            for (int row = 0; row < 4; row++) {
-                double sum = matrix[row * 5 + 4];
-                for (int column = 0; column < 4; column++) sum += matrix[row * 5 + column] * channels[column];
-                result[row] = clamp01(sum);
-            }
-            pixels[i] = pack(result[0], result[1], result[2], result[3]);
+            double r = ((argb >> 16) & 0xFF) / 255.0, g = ((argb >> 8) & 0xFF) / 255.0;
+            double b = (argb & 0xFF) / 255.0, a = (argb >>> 24) / 255.0;
+            pixels[i] = pack(
+                    m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4],
+                    m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9],
+                    m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14],
+                    m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]
+            );
         }
         return imageOf(pixels, input.getWidth(), input.getHeight());
     }
@@ -248,11 +274,13 @@ public final class SvgFilter {
             double s = values.length > 0 ? values[0] : 1.0;
             return new double[] {0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0, 0.0, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0, 0.0, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
         }
+
         if ("huerotate".equals(type)) {
             double radians = Math.toRadians(values.length > 0 ? values[0] : 0.0);
             double cos = Math.cos(radians), sin = Math.sin(radians);
             return new double[] {0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928, 0.0, 0.0, 0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283, 0.0, 0.0, 0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
         }
+
         if ("luminancetoalpha".equals(type)) {
             return new double[] {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2125, 0.7154, 0.0721, 0.0, 0.0};
         }
@@ -264,17 +292,15 @@ public final class SvgFilter {
         for (int i = 0; i < top.length; i++) {
             int front = top[i], back = i < bottom.length ? bottom[i] : 0;
             double fa = (front >>> 24) / 255.0, ba = (back >>> 24) / 255.0;
-            double[] source = {((front >> 16) & 0xFF) / 255.0, ((front >> 8) & 0xFF) / 255.0, (front & 0xFF) / 255.0};
-            double[] backdrop = {((back >> 16) & 0xFF) / 255.0, ((back >> 8) & 0xFF) / 255.0, (back & 0xFF) / 255.0};
-            double[] result = new double[3];
             double backgroundAlpha = ba * (1.0 - fa);
             double alpha = fa + backgroundAlpha;
             if (alpha == 0.0) continue;
-            for (int c = 0; c < 3; c++) {
-                double blended = (1.0 - ba) * source[c] + ba * blendChannel(mode, backdrop[c], source[c]);
-                result[c] = (fa * blended + backgroundAlpha * backdrop[c]) / alpha;
-            }
-            out[i] = pack(result[0], result[1], result[2], alpha);
+            double sr = ((front >> 16) & 0xFF) / 255.0, sg = ((front >> 8) & 0xFF) / 255.0, sb = (front & 0xFF) / 255.0;
+            double br = ((back >> 16) & 0xFF) / 255.0, bg = ((back >> 8) & 0xFF) / 255.0, bb = (back & 0xFF) / 255.0;
+            double rr = (fa * ((1.0 - ba) * sr + ba * blendChannel(mode, br, sr)) + backgroundAlpha * br) / alpha;
+            double rg = (fa * ((1.0 - ba) * sg + ba * blendChannel(mode, bg, sg)) + backgroundAlpha * bg) / alpha;
+            double rb = (fa * ((1.0 - ba) * sb + ba * blendChannel(mode, bb, sb)) + backgroundAlpha * bb) / alpha;
+            out[i] = pack(rr, rg, rb, alpha);
         }
         return imageOf(out, first.getWidth(), first.getHeight());
     }
@@ -299,15 +325,20 @@ public final class SvgFilter {
 
     private static BufferedImage clip(BufferedImage image, SvgNode filterNode, Rectangle2D bounds, float scale) {
         Rectangle2D region = region(filterNode, bounds);
+
         double left = region.getMinX(), top = region.getMinY(), right = region.getMaxX(), bottom = region.getMaxY();
         double bx = bounds.getX(), by = bounds.getY();
         int width = image.getWidth(), height = image.getHeight();
+
         int x0 = (int) Math.max(0.0, Math.min(width, Math.floor((left - bx) * scale)));
         int y0 = (int) Math.max(0.0, Math.min(height, Math.floor((top - by) * scale)));
         int x1 = (int) Math.max(0.0, Math.min(width, Math.ceil((right - bx) * scale)));
         int y1 = (int) Math.max(0.0, Math.min(height, Math.ceil((bottom - by) * scale)));
+
         if (x1 <= x0 || y1 <= y0) return new BufferedImage(width, height, IMAGE_TYPE);
+
         if (x0 == 0 && y0 == 0 && x1 == width && y1 == height) return image;
+
         int[] pixels = pixelsOf(image);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
@@ -324,10 +355,12 @@ public final class SvgFilter {
             percent = true;
             value = defaultPercent;
         }
+
         if (percent) {
             double computed = extent * value / 100.0;
             return measure ? computed : origin + computed;
         }
+
         if (measure) return userSpace ? value : extent * value;
         return userSpace ? value : origin + extent * value;
     }
@@ -337,23 +370,24 @@ public final class SvgFilter {
     private static BufferedImage resolveInput(SvgNode node, String key, Map<String, BufferedImage> results, BufferedImage previous, BufferedImage source) {
         String name = attr(node, key);
         if (name == null || name.isEmpty()) return previous == null ? source : previous;
+
         if (SOURCE_GRAPHIC.equalsIgnoreCase(name)) return source;
+
         if (SOURCE_ALPHA.equals(name)) return results.computeIfAbsent(name, k -> alphaOf(source));
+
         BufferedImage known = results.get(name);
         return known == null ? new BufferedImage(source.getWidth(), source.getHeight(), IMAGE_TYPE) : known;
     }
     private static String attr(SvgNode node, String key) {
         if (node == null || key == null) return null;
-        Map<String, String> values = node.attributes();
-        String style = values == null ? null : values.get("style");
+
+        String style = node.attribute("style");
         if (style != null) {
-            for (String part : style.split(";")) {
-                int colon = part.indexOf(':');
-                if (colon > 0 && part.substring(0, colon).trim().equalsIgnoreCase(key)) return part.substring(colon + 1).trim();
-            }
+            String inline = SvgStyle.parseDeclarations(style).get(key.toLowerCase(Locale.ROOT));
+            if (inline != null) return inline;
         }
-        String direct = values == null ? null : values.get(key);
-        if (direct == null && node.attribute(key) != null) direct = node.attribute(key);
+
+        String direct = node.attribute(key);
         return direct == null ? null : direct.trim();
     }
     private static double number(String raw, double fallback) {
@@ -369,11 +403,12 @@ public final class SvgFilter {
     private static double opacity(String raw, double fallback) {
         if (raw == null || raw.isBlank()) return fallback;
         String text = raw.trim();
-        return clamp01(text.endsWith("%") ? number(text, fallback * 100.0) / 100.0 : number(text, fallback));
+        return Math.clamp(text.endsWith("%") ? number(text, fallback * 100.0) / 100.0 : number(text, fallback), 0.0, 1.0);
     }
     private static Color color(SvgNode node, String key, Color fallback) {
         String raw = attr(node, key);
         if (raw == null || raw.isEmpty()) return fallback;
+
         try {
             Color parsed = SvgStyle.parseColor(raw);
             return parsed == null ? fallback : parsed;
@@ -383,8 +418,9 @@ public final class SvgFilter {
     }
     private static BufferedImage tint(BufferedImage input, Color color, double opacity) {
         int[] pixels = pixelsOf(input);
-        double factor = clamp01(opacity) * (color.getAlpha() / 255.0);
+        double factor = Math.clamp(opacity, 0.0, 1.0) * (color.getAlpha() / 255.0);
         int rgb = color.getRGB() & 0x00FFFFFF;
+
         for (int i = 0; i < pixels.length; i++) {
             pixels[i] = ((int) Math.round((pixels[i] >>> 24) * factor) << 24) | rgb;
         }
@@ -401,33 +437,41 @@ public final class SvgFilter {
     private static int[] pixelsOf(BufferedImage image) {
         int width = image.getWidth(), height = image.getHeight();
         int[] pixels = new int[Math.max(1, width) * Math.max(1, height)];
-        if (width > 0 && height > 0) image.getRGB(0, 0, width, height, pixels, 0, width);
+        if (width > 0 && height > 0) {
+            // 直通 ARGB 缓冲直接拷贝，预乘或其他格式交由 getRGB 自动解预乘。
+            if (image.getType() == IMAGE_TYPE && image.getRaster().getDataBuffer() instanceof DataBufferInt db
+                    && db.getOffset() == 0 && db.getData().length == pixels.length) {
+                System.arraycopy(db.getData(), 0, pixels, 0, pixels.length);
+            } else {
+                image.getRGB(0, 0, width, height, pixels, 0, width);
+            }
+        }
         return pixels;
     }
     private static BufferedImage imageOf(int[] pixels, int width, int height) {
         BufferedImage image = new BufferedImage(Math.max(1, width), Math.max(1, height), IMAGE_TYPE);
-        if (width > 0 && height > 0) image.setRGB(0, 0, width, height, pixels, 0, width);
+        if (width > 0 && height > 0) {
+            int[] dst = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+            System.arraycopy(pixels, 0, dst, 0, Math.min(pixels.length, dst.length));
+        }
         return image;
     }
     private static int over(int front, int back) {
         int alpha = front >>> 24;
         if (alpha == 0) return back;
         if (alpha == 255) return front;
-        double fa = alpha / 255.0, ba = (back >>> 24) / 255.0;
-        double result = fa + ba * (1.0 - fa);
-        double[] f = premultiplied(front), b = premultiplied(back);
-        return pack((f[0] + b[0] * (1.0 - fa)) / result, (f[1] + b[1] * (1.0 - fa)) / result, (f[2] + b[2] * (1.0 - fa)) / result, result);
-    }
-    private static double[] premultiplied(int argb) {
-        double alpha = (argb >>> 24) / 255.0;
-        return new double[] {((argb >> 16) & 0xFF) / 255.0 * alpha, ((argb >> 8) & 0xFF) / 255.0 * alpha, (argb & 0xFF) / 255.0 * alpha, alpha};
+
+        double fa = alpha / 255.0, ba = (back >>> 24) / 255.0, inv = 1.0 - fa;
+        double outA = fa + ba * inv;
+        double fr = ((front >> 16) & 0xFF) / 255.0 * fa, fg = ((front >> 8) & 0xFF) / 255.0 * fa, fb = (front & 0xFF) / 255.0 * fa;
+        double br = ((back >> 16) & 0xFF) / 255.0 * ba, bg = ((back >> 8) & 0xFF) / 255.0 * ba, bb = (back & 0xFF) / 255.0 * ba;
+        return pack((fr + br * inv) / outA, (fg + bg * inv) / outA, (fb + bb * inv) / outA, outA);
     }
     private static int pack(double red, double green, double blue, double alpha) {
-        int a = (int) Math.round(clamp01(alpha) * 255.0), r = (int) Math.round(clamp01(red) * 255.0);
-        int g = (int) Math.round(clamp01(green) * 255.0), b = (int) Math.round(clamp01(blue) * 255.0);
+        int a = (int) Math.round(Math.clamp(alpha, 0.0, 1.0) * 255.0);
+        int r = (int) Math.round(Math.clamp(red, 0.0, 1.0) * 255.0);
+        int g = (int) Math.round(Math.clamp(green, 0.0, 1.0) * 255.0);
+        int b = (int) Math.round(Math.clamp(blue, 0.0, 1.0) * 255.0);
         return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    private static double clamp01(double value) {
-        return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
     }
 }

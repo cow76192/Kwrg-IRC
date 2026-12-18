@@ -3,6 +3,7 @@ package me.cookie.cookieGlib.svg.effect;
 import me.cookie.cookieGlib.svg.SvgNumbers;
 import me.cookie.cookieGlib.svg.style.SvgStyle;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
+
 import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,7 +14,9 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 解析单个 CSS 动画简写，支持数值属性和函数列表匹配的变换动画。 */
+/**
+ * 解析单个 CSS 动画简写，支持数值属性和函数列表匹配的变换动画。
+ */
 public final class SvgCssAnimation {
     private static final Pattern TOKEN = Pattern.compile("cubic-bezier\\([^)]*\\)|\\S+");
     private static final Pattern FUNCTION = Pattern.compile("\\G\\s*([a-zA-Z]+)\\(([^()]*)\\)");
@@ -83,7 +86,23 @@ public final class SvgCssAnimation {
         return frames.tracks.keySet().stream().anyMatch(key -> !key.equals("transform") && !key.equals("opacity"));
     }
 
-    /** 估算 CSS 变换动画在所有关键帧中的最大缩放倍率；存在超调缓动时返回 NaN 由调用方保守处理。 */
+    /**
+     * 判断 CSS 变换动画是否包含旋转、错切或矩阵变换，用于决定是否需要提高静态瓦片采样率。
+     */
+    public boolean rotates() {
+        var track = frames.tracks.get("transform");
+        if (track == null) return false;
+        for (List<Operation> ops : track.values()) {
+            for (Operation op : ops) {
+                if (!"translate".equals(op.name) && !"scale".equals(op.name)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 估算 CSS 变换动画在所有关键帧中的最大缩放倍率；存在超调缓动时返回 NaN 由调用方保守处理。
+     */
     public double maxTransformScale(AffineTransform base) {
         double best = SvgTransform.maxScale(base);
         var track = frames.tracks.get("transform");
@@ -100,7 +119,9 @@ public final class SvgCssAnimation {
         return best;
     }
 
-    /** 直接将当前时刻的 CSS 变换右乘到目标矩阵，避免在每帧构造临时样式和矩阵对象。 */
+    /**
+     * 直接将当前时刻的 CSS 变换右乘到目标矩阵，避免在每帧构造临时样式和矩阵对象。
+     */
     public void applyTransform(AffineTransform target, long timeMs, AffineTransform base) {
         double cycle = (timeMs - delay) / duration;
         if (!(cycle >= 0 && cycle < iterations)) {
@@ -127,25 +148,40 @@ public final class SvgCssAnimation {
         }
     }
 
-    /** 直接采样当前时刻的 CSS 透明度，未处于活动区间时返回静态基础值。 */
-    public float opacityAt(long timeMs, float fallback) {
+    /**
+     * 直接采样当前时刻的单个 CSS 数值属性，未处于活动区间时返回静态基础值。
+     */
+    public double numberAt(String property, long timeMs, double fallback) {
         double cycle = (timeMs - delay) / duration;
         if (!(cycle >= 0 && cycle < iterations)) return fallback;
-        var track = frames.tracks.get("opacity");
+
+        var track = frames.tracks.get(property);
         if (track == null) return fallback;
+
         double progress = cycle - Math.floor(cycle);
         var from = track.floorEntry(progress);
         var to = track.ceilingEntry(progress);
         if (from == null || to == null) return fallback;
+
         double span = to.getKey() - from.getKey();
         double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
         if (easing != null) fraction = easing.map(fraction);
+
         double a = from.getValue().getFirst().args[0];
         double b = to.getValue().getFirst().args[0];
-        return (float) Math.clamp(a + (b - a) * fraction, 0.0, 1.0);
+        return a + (b - a) * fraction;
     }
 
-    /** 仅当所有插值结果都在采样范围内时才缓存描边。 */
+    /**
+     * 直接采样当前时刻的 CSS 透明度，未处于活动区间时返回静态基础值。
+     */
+    public float opacityAt(long timeMs, float fallback) {
+        return (float) Math.clamp(numberAt("opacity", timeMs, fallback), 0.0, 1.0);
+    }
+
+    /**
+     * 仅当所有插值结果都在采样范围内时才缓存描边。
+     */
     public boolean onlyPaintChange(String property) {
         if (easing != null && (easing.y1 < 0 || easing.y1 > 1 || easing.y2 < 0 || easing.y2 > 1)) return false;
         return frames.tracks.containsKey(property) && frames.tracks.keySet().stream()
@@ -157,19 +193,24 @@ public final class SvgCssAnimation {
         return widths == null ? 0 : widths.values().stream().mapToDouble(ops -> ops.getFirst().args[0]).max().orElse(0);
     }
 
-    /** 各属性独立采样，避免仅设置透明度的关键帧打断位移动画。 */
+    /**
+     * 各属性独立采样，避免仅设置透明度的关键帧打断位移动画。
+     */
     public AffineTransform apply(SvgStyle style, long timeMs, AffineTransform base) {
         double cycle = (timeMs - delay) / duration;
         if (!(cycle >= 0 && cycle < iterations)) return base;
+
         double progress = cycle - Math.floor(cycle);
         for (var entry : frames.tracks.entrySet()) {
             var track = entry.getValue();
             var from = track.floorEntry(progress);
             var to = track.ceilingEntry(progress);
             if (from == null || to == null) continue;
+
             double span = to.getKey() - from.getKey();
             double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
             if (easing != null) fraction = easing.map(fraction);
+
             List<Operation> a = from.getValue(), b = to.getValue();
             if ("transform".equals(entry.getKey())) {
                 AffineTransform value = interpolate(a, b, fraction);
@@ -240,12 +281,14 @@ public final class SvgCssAnimation {
                     }
                 }
             });
+
             for (String token : selectors.split(",")) {
                 String selector = token.trim();
                 double offset = switch (selector) {
                     case "from" -> 0;
                     case "to" -> 1;
-                    default -> selector.endsWith("%") ? scalar(selector.substring(0, selector.length() - 1)) / 100 : Double.NaN;
+                    default ->
+                            selector.endsWith("%") ? scalar(selector.substring(0, selector.length() - 1)) / 100 : Double.NaN;
                 };
                 if (offset >= 0 && offset <= 1) {
                     values.forEach((key, value) -> tracks.computeIfAbsent(key, ignored -> new TreeMap<>()).put(offset, value));
@@ -271,13 +314,16 @@ public final class SvgCssAnimation {
             end = matcher.end();
             String name = matcher.group(1);
             String body = matcher.group(2);
+
             if (name.startsWith("translate")) body = body.replace("px", "");
             if (name.equals("rotate") || name.startsWith("skew")) body = body.replace("deg", "");
+
             double[] args = SvgNumbers.list(body);
             if (args.length == 1 && ("translateX".equals(name) || "translateY".equals(name))) {
                 args = "translateX".equals(name) ? new double[]{args[0], 0} : new double[]{0, args[0]};
                 name = "translate";
             }
+
             if (SvgTransform.build(name, args) == null) return List.of();
             ops.add(new Operation(name, args));
         }

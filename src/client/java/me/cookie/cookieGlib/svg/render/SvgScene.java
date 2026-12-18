@@ -5,17 +5,14 @@ import me.cookie.cookieGlib.svg.SvgNumbers;
 import me.cookie.cookieGlib.svg.SvgParser;
 import me.cookie.cookieGlib.svg.SvgViewBox;
 import me.cookie.cookieGlib.svg.effect.SvgAnimation;
-import me.cookie.cookieGlib.svg.effect.SvgCssAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgFilter;
 import me.cookie.cookieGlib.svg.style.SvgPaint;
 import me.cookie.cookieGlib.svg.style.SvgStyle;
-import me.cookie.cookieGlib.svg.style.SvgTransform;
 
 import java.awt.AlphaComposite;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
-import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Rectangle2D;
@@ -25,13 +22,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-/** 将独立图形或静态子树编译成局部坐标系下的图层。遇到无法独立合成的内容时，
- * 整个文档交给软件渲染器绘制，以保留原有的图层顺序。 */
+/** 将 SVG 统一按静态子树与专用着色器叶节点编译成局部坐标系图层；无法独立合成时返回 null 回退软件渲染。 */
 public final class SvgScene {
-    static final Set<String> DEFINITIONS = Set.of("defs", "title", "desc", "metadata", "style",
-            "lineargradient", "radialgradient", "clippath", "filter", "mask", "symbol");
     static final int MAX_LAYERS = 64;
     static final int MAX_PIXELS = 4 * 1024 * 1024;
     static final int MAX_TILE_SIZE = 1024;
@@ -56,36 +49,38 @@ public final class SvgScene {
         SvgNode root = document.root();
         var box = root.viewBox();
         if (!document.animated() || width <= 0 || height <= 0
+                || width > MAX_TILE_SIZE || height > MAX_TILE_SIZE
                 || SvgNumbers.length(root.attribute("width"), width, width) == 0
                 || SvgNumbers.length(root.attribute("height"), height, height) == 0) return null;
+
         if (box == null) {
             double w = SvgNumbers.length(root.attribute("width"), Double.NaN, 0);
             double h = SvgNumbers.length(root.attribute("height"), Double.NaN, 0);
             if (w <= 0 || h <= 0 || Math.abs(w / h - (double) width / height) > .001) return null;
             box = SvgViewBox.implicit(0, 0, w, h);
         }
+
         if (box.width() <= 0 || box.height() <= 0) return null;
+
         AffineTransform base = box.transform(width, height);
         if (root.readTransform() != null) base.preConcatenate(root.readTransform());
+
         float scale = (float) Math.sqrt(Math.abs(base.getDeterminant()));
         if (!(scale > 0) || !Float.isFinite(scale)) return null;
+
         var scene = new SvgScene(document, new SvgRenderer.Viewport(box.width(), box.height(), scale));
         SvgStyle style = SvgStyle.of(SvgStyle.root(), root, document.rules(), Map.of());
         if (!style.visible()) return null;
-        Motion origin = scene.makeMotion(null, base, null, style, null);
-        for (SvgNode child : root.children()) {
-            if (!scene.add(child, style, origin, null)) {
-                if (width > MAX_TILE_SIZE || height > MAX_TILE_SIZE) return null;
-                var plan = SvgSubtree.compile(document, scene.viewport, base, style, width, height);
-                if (plan == null) return null;
-                scene.transformCount = plan.transformCount();
-                if (!scene.buildBatches(plan.batches(), width, height, 1.5)
-                        && !scene.buildBatches(plan.batches(), width, height, 1)) return null;
-                break;
-            }
-        }
+
+        var plan = SvgSubtree.compile(document, scene.viewport, base, style, width, height);
+        if (plan == null) return null;
+        scene.transformCount = plan.transformCount();
+        if (!scene.buildBatches(plan.batches(), width, height, 1.5)
+                && !scene.buildBatches(plan.batches(), width, height, 1)) return null;
+
         for (Layer layer : scene.layers) if (layer.repaint()) scene.repainting.add(layer);
         if (scene.layers.isEmpty()) return null;
+
         scene.atlas = SvgAtlas.pack(scene.layers, scene.pixels, MAX_PIXELS);
         scene.pixels = scene.pixels - scene.atlas.packedTilePixels() + scene.atlas.atlasPixels();
         return scene;
@@ -93,10 +88,16 @@ public final class SvgScene {
 
     /** 按线帽与拐角类型计算描边外扩量，圆角和斜切不再乘以 miterlimit 造成纹理膨胀。 */
     static double strokePad(SvgStyle style) {
+        return strokePad(style, 0);
+    }
+
+    static double strokePad(SvgStyle style, double extraWidth) {
         if ("none".equals(style.get("stroke", "none"))) return 0;
-        double width = Math.max(1, style.number("stroke-width", 1));
+
+        double width = Math.max(1, Math.max(style.number("stroke-width", 1), extraWidth));
         String join = style.get("stroke-linejoin", "miter");
         String cap = style.get("stroke-linecap", "butt");
+
         double factor;
         if (!"round".equals(join) && !"bevel".equals(join)) {
             double miter = style.number("stroke-miterlimit", 4);
@@ -107,27 +108,54 @@ public final class SvgScene {
         return width * factor / 2.0;
     }
 
-    private Motion makeMotion(Motion parent, AffineTransform base, SvgCssAnimation animation, SvgStyle style, SvgNode smil) {
-        return new Motion(transformCount++, parent, base, animation, style, smil);
+    // 只有先模糊再将原图覆盖到模糊结果上的滤镜才适用 GPU 两次模糊绘制。
+    static double glowSigma(SvgNode filter) {
+        if (filter == null || filter.children().size() != 2) return 0;
+        SvgNode blur = filter.children().getFirst(), merge = filter.children().getLast();
+        if (!"fegaussianblur".equals(blur.tag()) || blur.attribute("in") != null
+                || !"femerge".equals(merge.tag()) || merge.children().size() != 2
+                || blur.attribute("result") == null
+                || !blur.attribute("result").equals(merge.children().getFirst().attribute("in"))
+                || !"SourceGraphic".equals(merge.children().getLast().attribute("in"))) return 0;
+        double[] sigma = SvgNumbers.list(blur.attribute("stdDeviation"));
+        return sigma.length == 1 ? sigma[0] : 0;
     }
 
     private boolean buildBatches(List<SvgSubtree.Batch> batches, int width, int height, double sampling) {
         layers.clear();
         pixels = 0;
-        // 限制单帧局部重绘总像素，防止大面积几何动画退化为比软件渲染更重的纹理上传。
+        // 限制单帧局部重绘总像素，防止大面积重绘退化为比软件渲染更重的纹理上传。
         int maxRepaintPixels = Math.max(65536, (width * height) / 2);
         int repaintPixels = 0;
         for (var batch : batches) {
             Tile tile = batchTile(batch, width, height, sampling);
             if (tile == null) return false;
+
+            var special = batch.special();
+            Tile mask = null;
+            double sigma = 0;
+            if (special != null) {
+                if (special.clipShape() != null) {
+                    mask = Tile.of(special.clipShape().getBounds2D(), batch.transform().parent.maxScale, 1);
+                    if (mask == null) return false;
+                }
+
+                double blur = glowSigma(special.filter()) * tile.scale;
+                if (blur >= 0.5 && blur <= 12.0) sigma = blur;
+            }
+
+            Layer layer = new Layer(batch, tile, mask, sigma);
             int area = tile.width * tile.height;
-            pixels += area;
+            pixels += area * ((sigma > 0 ? 3 : 1) + (layer.dash == null ? 0 : 1));
+            if (mask != null) pixels += mask.width * mask.height;
             if (pixels > MAX_PIXELS) return false;
-            if (batch.repaint()) {
+
+            if (layer.repaint()) {
                 repaintPixels += area;
                 if (repaintPixels > maxRepaintPixels) return false;
             }
-            layers.add(new Layer(batch, tile));
+
+            layers.add(layer);
         }
         return true;
     }
@@ -135,13 +163,18 @@ public final class SvgScene {
     private Tile batchTile(SvgSubtree.Batch batch, int width, int height, double sampling) {
         Rectangle2D box = batch.bounds();
         if (box == null) return new Tile(0, 0, width, height, 1);
+
         double side = Math.max(box.getWidth(), box.getHeight());
         // 使用祖先变换链的最大像素缩放倍率，避免嵌套缩放组模糊或超出瓦片上限。
         double targetScale = batch.transform().maxScale;
         if (!(targetScale > 0) || !Double.isFinite(targetScale) || !(side > 0)) return null;
+
+        if (batch.special() != null) {
+            return Tile.of(box, targetScale, TILE_PADDING);
+        }
         double scale = targetScale;
-        // 小型运动部件只栅格化一次，提高采样率可减轻旋转时的细线模糊。超预算时整组按原倍率重试。
-        if (!batch.repaint() && !batch.transform().fixed() && side * scale <= MAX_TILE_SIZE / 2.0) {
+        // 小型旋转部件只栅格化一次，提高采样率可减轻斜边和细线旋转模糊；超预算时按原倍率重试。
+        if (!batch.geometryRepaint() && batch.transform().rotates && side * scale <= MAX_TILE_SIZE / 2.0) {
             scale *= sampling;
         }
         // 为线性采样和边界向外取整留出透明像素。
@@ -166,94 +199,6 @@ public final class SvgScene {
     /** 创建渲染线程独占的单帧矩阵求值器，复用于同一场景的连续帧合成。 */
     public Frame newFrame() {
         return new Frame(transformCount);
-    }
-
-    private boolean add(SvgNode node, SvgStyle parent, Motion ancestor, Shape clip) {
-        String tag = node.tag();
-        if (DEFINITIONS.contains(tag) || SvgAnimation.isAnimation(tag)) return true;
-        if (layers.size() >= MAX_LAYERS) return false;
-        boolean group = "g".equals(tag) || "a".equals(tag);
-        boolean smil = false;
-        for (SvgNode child : node.children()) {
-            if (!SvgAnimation.isAnimation(child.tag())) continue;
-            String key = child.attribute("attributeName");
-            if (!"animatetransform".equals(child.tag()) && !"transform".equals(key)
-                    && (group || !"opacity".equals(key))) return false;
-            smil = true;
-        }
-        SvgStyle style = SvgStyle.of(parent, node, document.rules(), Map.of());
-        if (!style.visible()) return true;
-        if (style.get("mask") != null) return false;
-        String shorthand = style.get("animation");
-        SvgCssAnimation animation = shorthand == null ? null : document.animations().get(shorthand);
-        Motion motion = makeMotion(ancestor, node.transform(), animation, style, smil ? node : null);
-        SvgNode filter = SvgRenderer.resolve(document, style.get("filter"));
-        if (group) {
-            if (clip != null || filter != null || style.opacity("opacity", 1) != 1
-                    || animation != null && (animation.changesPaint() || animation.changesOpacity())) return false;
-            Shape groupClip = SvgRenderer.clipShape(document, style, viewport);
-            for (SvgNode child : node.children()) {
-                if (!add(child, style, motion, groupClip)) return false;
-            }
-            return true;
-        }
-        if (style.get("clip-path") != null) return false;
-        if ("use".equals(tag)) {
-            SvgNode target = SvgRenderer.resolve(document, node.attribute("href"));
-            if (target == null || target.readTransform() != null || SvgAnimation.animated(target)
-                    || viewport.length(node, style, "x", 0) != 0 || viewport.length(node, style, "y", 0) != 0) return false;
-            style = SvgStyle.of(style, target, document.rules(), Map.of());
-            if (style.get("filter") != null || style.get("mask") != null || style.get("clip-path") != null
-                    || style.get("animation") != null || style.opacity("opacity", 1) != 1 || !style.visible()) return false;
-            node = target;
-        }
-        Shape shape = SvgRenderer.shapeOf(node, viewport, style);
-        if (shape == null) return false;
-        Rectangle2D bounds = shape.getBounds2D();
-        if (clip != null && (!(shape instanceof Rectangle2D) || filter != null
-                || !"none".equals(style.get("stroke", "none")) || clip.getBounds2D().isEmpty())) return false;
-        if (filter != null) {
-            if (!"filter".equals(filter.tag()) || "userSpaceOnUse".equals(filter.attribute("filterUnits"))
-                    || bounds.isEmpty()) return false;
-            bounds = SvgFilter.region(filter, bounds);
-        }
-        double padSvg = strokePad(style);
-        if (animation != null && !"none".equals(style.get("stroke", "none"))) {
-            double maxStroke = animation.maxStrokeWidth();
-            if (maxStroke > 0) {
-                double miter = style.number("stroke-miterlimit", 4);
-                if (miter < 1) miter = 4;
-                String join = style.get("stroke-linejoin", "miter");
-                double factor = (!"round".equals(join) && !"bevel".equals(join)) ? miter
-                        : ("square".equals(style.get("stroke-linecap", "butt")) ? SQRT2 : 1);
-                padSvg = Math.max(padSvg, maxStroke * factor / 2.0);
-            }
-        }
-        double pad = Math.ceil(padSvg * viewport.scale()) + 2;
-        Tile tile = Tile.of(bounds, viewport.scale(), pad);
-        Tile mask = clip == null ? null : Tile.of(clip.getBounds2D(), viewport.scale(), 1);
-        if (tile == null || clip != null && mask == null) return false;
-        double blur = glowSigma(filter) * viewport.scale();
-        if (blur < .5 || blur > 12) blur = 0;
-        Layer layer = new Layer(shape, style, node.pathLengthScale(), motion, tile, clip, mask, filter, blur);
-        pixels += tile.width * tile.height * ((blur > 0 ? 3 : 1) + (layer.dash == null ? 0 : 1));
-        if (mask != null) pixels += mask.width * mask.height;
-        if (pixels > MAX_PIXELS) return false;
-        layers.add(layer);
-        return true;
-    }
-
-    // 只有先模糊再将原图覆盖到模糊结果上的滤镜才适用这两次 GPU 绘制。
-    private static double glowSigma(SvgNode filter) {
-        if (filter == null || filter.children().size() != 2) return 0;
-        SvgNode blur = filter.children().getFirst(), merge = filter.children().getLast();
-        if (!"fegaussianblur".equals(blur.tag()) || blur.attribute("in") != null
-                || !"femerge".equals(merge.tag()) || merge.children().size() != 2
-                || blur.attribute("result") == null
-                || !blur.attribute("result").equals(merge.children().getFirst().attribute("in"))
-                || !"SourceGraphic".equals(merge.children().getLast().attribute("in"))) return 0;
-        double[] sigma = SvgNumbers.list(blur.attribute("stdDeviation"));
-        return sigma.length == 1 ? sigma[0] : 0;
     }
 
     private static final class Tile {
@@ -305,46 +250,6 @@ public final class SvgScene {
         }
     }
 
-    private record Motion(int id, Motion parent, AffineTransform base, SvgCssAnimation animation,
-                          SvgStyle style, SvgNode smil) {
-        AffineTransform local(long time, SvgStyle sampled) {
-            AffineTransform transform = base;
-            if (smil != null) {
-                var values = SvgAnimation.overrides(smil, time);
-                if (values.containsKey("transform")) transform = SvgTransform.parse(values.get("transform"));
-                if (values.containsKey("opacity")) sampled.props().put("opacity", values.get("opacity"));
-            }
-            return animation == null ? transform : animation.apply(sampled, time, transform);
-        }
-
-        AffineTransform world(long time) {
-            AffineTransform result = parent == null ? new AffineTransform() : parent.world(time);
-            AffineTransform transform = local(time, animation == null ? style : style.copy());
-            if (transform != null) result.concatenate(transform);
-            return result;
-        }
-
-        /** 使用单帧缓存计算祖先世界变换，共享父组的图形只求值一次。 */
-        void evalWorld(long time, AffineTransform[] cache, boolean[] valid, AffineTransform out) {
-            if (!valid[id]) {
-                AffineTransform slot = cache[id];
-                if (parent == null) {
-                    slot.setToIdentity();
-                } else {
-                    parent.evalWorld(time, cache, valid, slot);
-                }
-                if (smil == null && animation != null) {
-                    animation.applyTransform(slot, time, base);
-                } else {
-                    AffineTransform transform = local(time, animation == null ? style : style.copy());
-                    if (transform != null) slot.concatenate(transform);
-                }
-                valid[id] = true;
-            }
-            out.setTransform(cache[id]);
-        }
-    }
-
     /** transform 将图层像素映射到视口，uv 将裁剪蒙版的像素映射到源纹理坐标。 */
     public record Placement(AffineTransform transform, float opacity, AffineTransform uv, float strokeValue) {}
 
@@ -367,6 +272,7 @@ public final class SvgScene {
         private final AffineTransform[] cache;
         private final boolean[] valid;
         private final AffineTransform transform = new AffineTransform();
+        private final AffineTransform localScratch = new AffineTransform();
         private long time = Long.MIN_VALUE;
         private boolean hasTransform;
         private float opacity;
@@ -389,35 +295,29 @@ public final class SvgScene {
         public void evaluate(Layer layer) {
             uv = null;
             strokeValue = 0;
-            if (layer.batch != null) {
-                if (layer.batch.bounds() == null) {
-                    hasTransform = false;
-                } else {
-                    layer.batch.transform().eval(time, cache, valid, transform);
-                    transform.concatenate(layer.tile.local);
-                    hasTransform = true;
-                }
-                opacity = layer.batch.opacityAt(time);
+            var batch = layer.batch;
+            opacity = batch.opacityAt(time);
+            if (batch.bounds() == null) {
+                hasTransform = false;
                 return;
             }
-            var motion = layer.motion;
-            if (layer.mask == null && layer.dash == null && layer.strokeColor == null
-                    && motion.smil == null) {
-                // 单图形纯变换/透明度快速路径：避免拷贝样式和创建临时 Placement。
-                motion.evalWorld(time, cache, valid, transform);
+
+            if (layer.mask == null) {
+                batch.transform().eval(time, cache, valid, transform);
                 transform.concatenate(layer.tile.local);
-                hasTransform = true;
-                opacity = motion.animation == null
-                        ? motion.style.opacity("opacity", 1)
-                        : motion.animation.opacityAt(time, motion.style.opacity("opacity", 1));
-                return;
+            } else {
+                // 裁剪蒙版固定在父组坐标系，源纹理 UV 通过子图形自身局部变换的逆矩阵映射。
+                batch.transform().parent.eval(time, cache, valid, transform);
+                transform.concatenate(layer.mask.local);
+                uv = layer.computeMaskUv(time, localScratch);
+                if (uv == null) {
+                    hasTransform = true;
+                    opacity = 0;
+                    return;
+                }
             }
-            Placement placement = layer.at(time);
-            transform.setTransform(placement.transform());
             hasTransform = true;
-            opacity = placement.opacity();
-            uv = placement.uv();
-            strokeValue = placement.strokeValue();
+            strokeValue = layer.strokeValueAt(time);
         }
 
         public AffineTransform transform() {
@@ -452,74 +352,63 @@ public final class SvgScene {
     }
 
     public final class Layer {
-        private final Shape geometry;
-        private final SvgStyle paint;
-        private final double pathScale;
-        private final Motion motion;
+        private final SvgSubtree.Batch batch;
         private final Tile tile;
-        private final Shape clip;
         private final Tile mask;
-        private final SvgNode filter;
         private final double sigma;
         private final boolean repaint;
         private final SvgDashPath dash;
         private final Color strokeColor;
         private final double maxWidth;
-        private final SvgSubtree.Batch batch;
+        private final float baseStrokeWidth;
+        private final float baseDashOffset;
 
-        private Layer(SvgSubtree.Batch batch, Tile tile) {
+        private Layer(SvgSubtree.Batch batch, Tile tile, Tile mask, double sigma) {
             this.batch = batch;
             this.tile = tile;
-            repaint = batch.repaint();
-            geometry = clip = null;
-            paint = null;
-            motion = null;
-            mask = null;
-            filter = null;
-            dash = null;
-            strokeColor = null;
-            pathScale = 1;
-            sigma = maxWidth = 0;
-        }
-
-        private Layer(Shape geometry, SvgStyle paint, double pathScale, Motion motion, Tile tile,
-                      Shape clip, Tile mask, SvgNode filter, double sigma) {
-            batch = null;
-            this.geometry = geometry;
-            this.paint = paint;
-            this.pathScale = pathScale;
-            this.motion = motion;
-            this.tile = tile;
-            this.clip = clip;
             this.mask = mask;
-            this.filter = filter;
             this.sigma = sigma;
-            var animation = motion.animation;
-            boolean animatedPaint = animation != null && animation.changesPaint();
+            var special = batch.special();
+            if (special == null) {
+                repaint = batch.geometryRepaint();
+                dash = null;
+                strokeColor = null;
+                maxWidth = 0;
+                baseStrokeWidth = 1;
+                baseDashOffset = 0;
+                return;
+            }
+
+            var paint = special.style();
+            var css = special.css();
+            baseStrokeWidth = paint.number("stroke-width", 1);
+            baseDashOffset = paint.number("stroke-dashoffset", 0);
+            boolean animatedPaint = css != null && css.changesPaint();
             boolean strokeOnly = animatedPaint && mask == null && "none".equals(paint.get("fill"))
                     && !"none".equals(paint.get("stroke", "none"));
-            maxWidth = strokeOnly ? Math.max(paint.number("stroke-width", 1), animation.maxStrokeWidth()) : 0;
+            maxWidth = strokeOnly ? Math.max(baseStrokeWidth, css.maxStrokeWidth()) : 0;
             // 细的纯色描边使用四档覆盖率采样。较宽的描边和复杂着色仍由软件绘制。
-            strokeColor = strokeOnly && filter == null && animation.onlyPaintChange("stroke-width")
+            strokeColor = strokeOnly && special.filter() == null && css.onlyPaintChange("stroke-width")
                     && maxWidth > 0 && maxWidth * tile.scale <= 4
-                    && SvgPaint.of(document.root(), paint, paint.get("stroke"), geometry.getBounds2D()) instanceof Color c
+                    && SvgPaint.of(document.root(), paint, paint.get("stroke"), special.shape().getBounds2D()) instanceof Color c
                     ? c : null;
-            dash = strokeOnly && sigma > 0 && animation.onlyPaintChange("stroke-dashoffset")
-                    ? SvgDashPath.compile(geometry, SvgRenderer.strokeOf(paint, pathScale, geometry), pathScale, tile.toPixels()) : null;
+            dash = strokeOnly && sigma > 0 && css.onlyPaintChange("stroke-dashoffset")
+                    ? SvgDashPath.compile(special.shape(), SvgRenderer.strokeOf(paint, special.pathScale(), special.shape()),
+                            special.pathScale(), tile.toPixels()) : null;
             repaint = animatedPaint && strokeColor == null && dash == null;
         }
 
-        public Clip clip() { return batch == null ? null : batch.clip(); }
+        public Clip clip() { return batch.clip(); }
 
         /** 是否适合打入静态纹理图集（带透明边距、非重绘且不使用专用着色器）。 */
         boolean atlasEligible() {
             return !repaint && sigma == 0 && mask == null && strokeColor == null && dash == null
-                    && (batch == null || batch.bounds() != null);
+                    && batch.bounds() != null;
         }
 
         private boolean changed(long previous, long time) {
             if (!repaint || previous == time) return false;
-            if (batch == null) return true;
+            if (batch.special() != null) return true;
             for (SvgAnimation.Track track : batch.geometry()) {
                 if (Double.compare(track.value(previous), track.value(time)) != 0) return true;
             }
@@ -536,7 +425,7 @@ public final class SvgScene {
         public BufferedImage mask() {
             return mask == null ? null : mask.draw(g -> {
                 g.setColor(Color.WHITE);
-                g.fill(clip);
+                g.fill(batch.special().clipShape());
             });
         }
 
@@ -544,11 +433,14 @@ public final class SvgScene {
         public BufferedImage texture(long time) {
             if (strokeColor != null) return coverage();
             if (dash == null) return raster(time);
+
+            var special = batch.special();
             return tile.draw(g -> {
-                var color = SvgPaint.of(document.root(), paint, paint.get("stroke"), geometry.getBounds2D());
+                var color = SvgPaint.of(document.root(), special.style(), special.style().get("stroke"),
+                        special.shape().getBounds2D());
                 if (color == null) return;
                 g.setPaint(color);
-                g.setComposite(AlphaComposite.Src.derive(paint.opacity("stroke-opacity", 1)));
+                g.setComposite(AlphaComposite.Src.derive(special.style().opacity("stroke-opacity", 1)));
                 g.fill(new Rectangle2D.Double(tile.x / tile.scale, tile.y / tile.scale,
                         tile.width / tile.scale, tile.height / tile.scale));
             });
@@ -556,12 +448,14 @@ public final class SvgScene {
 
         // RGBA 四个通道分别存储最大线宽的四分之一、二分之一、四分之三和全宽时的覆盖率。
         private BufferedImage coverage() {
+            var special = batch.special();
             var packed = new BufferedImage(tile.width, tile.height, BufferedImage.TYPE_INT_ARGB);
             int[] data = ((DataBufferInt) packed.getRaster().getDataBuffer()).getData();
-            SvgStyle sample = paint.copy();
+            SvgStyle sample = special.style().copy();
             for (int i = 0; i < 4; i++) {
                 sample.props().put("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
-                var image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sample, geometry, 1, pathScale));
+                var image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sample,
+                        special.shape(), 1, special.pathScale()));
                 int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
                 int shift = ((2 - i) & 3) * 8;
                 for (int j = 0; j < pixels.length; j++) data[j] |= (pixels[j] >>> 24) << shift;
@@ -570,53 +464,73 @@ public final class SvgScene {
         }
 
         public BufferedImage raster(long time) {
-            if (batch != null) return tile.draw(g -> SvgRenderer.drawBatch(g, document, batch, viewport,
-                    tile.width, tile.height, time));
-            boolean animated = motion.animation != null && motion.animation.changesPaint();
-            SvgStyle sampled = animated ? paint.copy() : paint;
-            if (animated) motion.local(time, sampled);
-            BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sampled, geometry, 1, pathScale));
-            if (filter == null || sigma > 0) return image;
-            return SvgFilter.apply(filter, image, new Rectangle2D.Double(0, 0,
-                    tile.width / tile.scale, tile.height / tile.scale), viewport.scale());
+            var special = batch.special();
+            if (special == null) {
+                return tile.draw(g -> SvgRenderer.drawBatch(g, document, batch, viewport,
+                        tile.width, tile.height, time));
+            }
+
+            boolean animated = special.css() != null && special.css().changesPaint();
+            SvgStyle sampled = animated ? special.style().copy() : special.style();
+            if (animated) special.css().apply(sampled, time, null);
+
+            BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sampled,
+                    special.shape(), 1, special.pathScale()));
+            if (special.filter() == null || sigma > 0) return image;
+            return SvgFilter.apply(special.filter(), image, new Rectangle2D.Double(0, 0,
+                    tile.width / tile.scale, tile.height / tile.scale), (float) tile.scale);
+        }
+
+        private float strokeValueAt(long time) {
+            var special = batch.special();
+            if (special == null || special.css() == null) return 0;
+
+            if (dash != null) {
+                return (float) special.css().numberAt("stroke-dashoffset", time, baseDashOffset);
+            }
+
+            if (strokeColor != null) {
+                double width = special.css().numberAt("stroke-width", time, baseStrokeWidth);
+                return (float) (4.0 * (width <= 0 ? 1.0 : width) / maxWidth);
+            }
+            return 0;
+        }
+
+        private AffineTransform computeMaskUv(long time, AffineTransform scratch) {
+            batch.transform().localAt(time, scratch);
+
+            AffineTransform uv = AffineTransform.getScaleInstance(1.0 / tile.width, 1.0 / tile.height);
+            uv.translate(-tile.x, -tile.y);
+            uv.scale(tile.scale, tile.scale);
+
+            try {
+                if (!scratch.isIdentity()) uv.concatenate(scratch.createInverse());
+            } catch (NoninvertibleTransformException e) {
+                return null;
+            }
+
+            uv.concatenate(mask.local);
+            return uv;
         }
 
         public Placement at(long time) {
-            if (batch != null) {
-                AffineTransform world = new AffineTransform();
-                if (batch.bounds() != null) {
-                    world = batch.transform().world(time);
-                    world.concatenate(tile.local);
-                }
-                return new Placement(world, batch.opacityAt(time), null, 0);
+            if (batch.bounds() == null) {
+                return new Placement(new AffineTransform(), batch.opacityAt(time), null, 0);
             }
-            SvgStyle sampled = motion.animation == null && motion.smil == null ? motion.style : motion.style.copy();
-            AffineTransform transform = motion.parent.world(time);
-            AffineTransform local = motion.local(time, sampled);
+
+            AffineTransform world;
             AffineTransform uv = null;
+            float opacity = batch.opacityAt(time);
             if (mask == null) {
-                if (local != null) transform.concatenate(local);
-                transform.concatenate(tile.local);
+                world = batch.transform().world(time);
+                world.concatenate(tile.local);
             } else {
-                transform.concatenate(mask.local);
-                uv = AffineTransform.getScaleInstance(1.0 / tile.width, 1.0 / tile.height);
-                uv.translate(-tile.x, -tile.y);
-                uv.scale(tile.scale, tile.scale);
-                try {
-                    if (local != null) uv.concatenate(local.createInverse());
-                } catch (NoninvertibleTransformException e) {
-                    return new Placement(transform, 0, null, 0);
-                }
-                uv.concatenate(mask.local);
+                world = batch.transform().parent.world(time);
+                world.concatenate(mask.local);
+                uv = computeMaskUv(time, new AffineTransform());
+                if (uv == null) return new Placement(world, 0, null, 0);
             }
-            float strokeValue = 0;
-            if (dash != null) {
-                strokeValue = sampled.number("stroke-dashoffset", paint.number("stroke-dashoffset", 0));
-            } else if (strokeColor != null) {
-                float width = sampled.number("stroke-width", paint.number("stroke-width", 1));
-                strokeValue = (float) (4 * (width <= 0 ? 1 : width) / maxWidth);
-            }
-            return new Placement(transform, sampled.opacity("opacity", 1), uv, strokeValue);
+            return new Placement(world, opacity, uv, strokeValueAt(time));
         }
     }
 }

@@ -5,8 +5,6 @@ import me.cookie.kwrg.irc.manager.AutoLManager;
 import me.cookie.kwrg.irc.manager.PlayerFinderManager;
 import me.cookie.kwrg.module.modules.functions.AutoPurchasePassModule;
 import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
-import me.cookie.kwrg.util.svg.SvgImage;
-import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil; // 导入新工具类
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -47,25 +45,6 @@ public abstract class ClientPacketListenerMixin {
         PlayerFinderManager.onCommandSent(command);
 
         String lower = command.trim().toLowerCase();
-        if (lower.startsWith("svg ")) {
-            if (!IrcClient.isIrcChatActive) {
-                ChatNotifier.send("§e[SVG] 仅在 IRC 聊天或 IRC 频道内生效", NotificationType.ERR);
-                return;
-            }
-            String path = command.trim().substring(4).trim();
-            SvgImage image = SvgImage.Draft.fromPath(path);
-            if (image == null) {
-                ChatNotifier.send("§c[SVG] 读取失败: " + path, NotificationType.ERR);
-            } else {
-                try {
-                    IrcClient.sendMessage(SvgImage.Draft.put(image, ""));
-                } finally {
-                    SvgImage.Draft.clear();
-                }
-            }
-            ci.cancel();
-            return;
-        }
         if (lower.equals("ac") || lower.startsWith("ac ") ||
                 lower.equals("cc") || lower.startsWith("cc ") ||
                 lower.equals("pc") || lower.startsWith("pc ")) {

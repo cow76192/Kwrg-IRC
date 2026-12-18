@@ -17,7 +17,6 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferInt;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -88,13 +87,6 @@ public final class SvgCompositor implements AutoCloseable {
     }
 
     public void draw(GuiGraphicsExtractor graphics, SvgParser.Document document, int x, int y,
-                     int width, int height, int alpha, long elapsed) {
-        var pose = graphics.pose();
-        double scale = Math.max(Math.hypot(pose.m00(), pose.m01()), Math.hypot(pose.m10(), pose.m11()));
-        draw(graphics, document, x, y, width, height, alpha, elapsed, scale);
-    }
-
-    public void draw(GuiGraphicsExtractor graphics, SvgParser.Document document, int x, int y,
                      int width, int height, int alpha, long elapsed, double displayScale) {
         if (width < 1 || height < 1 || alpha <= 0) return;
         double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
@@ -156,21 +148,8 @@ public final class SvgCompositor implements AutoCloseable {
     private record Pixels(int width, int height, int[] abgr) {
         static Pixels of(BufferedImage image) {
             if (image == null) return null;
-            int w = image.getWidth(), h = image.getHeight();
-            // 同一条目在上传完成前不会提交下一帧，可原地转换画布的像素格式。
-            int[] data;
-            if (image.getType() == BufferedImage.TYPE_INT_ARGB
-                    && image.getRaster().getDataBuffer() instanceof DataBufferInt buffer
-                    && buffer.getOffset() == 0 && buffer.getData().length == w * h) {
-                data = buffer.getData();
-            } else {
-                data = image.getRGB(0, 0, w, h, null, 0, w);
-            }
-            for (int i = 0; i < data.length; i++) {
-                int argb = data[i];
-                data[i] = (argb & 0xff00ff00) | ((argb >>> 16) & 255) | ((argb & 255) << 16);
-            }
-            return new Pixels(w, h, data);
+            // 同一条目在上传完成前不会提交下一帧，可就地转换画布的像素格式。
+            return new Pixels(image.getWidth(), image.getHeight(), SvgAtlas.toAbgr(image));
         }
 
         void upload(DynamicTexture texture) {
@@ -472,7 +451,8 @@ public final class SvgCompositor implements AutoCloseable {
         void draw(GuiGraphicsExtractor graphics, SvgScene.Frame frameCache, long time, int alpha) {
             if (layer == null) {
                 var image = paint.getPixels();
-                SvgQuad.submit(graphics, setup, image.getWidth(), image.getHeight(), null, alpha, null, 0xffffff, -1);
+                SvgQuad.submit(graphics, setup, 0, 0, image.getWidth(), image.getHeight(),
+                        0, 0, 1, 1, null, alpha, null, 0xffffff, -1);
                 return;
             }
             AffineTransform transform;

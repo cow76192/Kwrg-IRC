@@ -52,16 +52,12 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
         return RenderSystem.getDevice().precompilePipeline(CLIP).isValid();
     }
 
-    static void submit(GuiGraphicsExtractor graphics, TextureSetup texture, int width, int height,
-                       AffineTransform transform, int alpha, AffineTransform uv, int rgb, float strokeLevel) {
-        submit(graphics, texture, 0, 0, width, height, 0, 0, 1, 1, transform, alpha, uv, rgb, strokeLevel);
-    }
-
     static void submit(GuiGraphicsExtractor graphics, TextureSetup texture,
                        float x0, float y0, float x1, float y1,
                        float u0, float v0, float u1, float v1,
                        AffineTransform transform, int alpha, AffineTransform uv, int rgb, float strokeLevel) {
         if (alpha <= 0 || !(x1 > x0 && y1 > y0)) return;
+
         Matrix3x2f pose = new Matrix3x2f(graphics.pose());
         if (transform != null) {
             SCRATCH.set((float) transform.getScaleX(), (float) transform.getShearY(),
@@ -69,6 +65,7 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
                     (float) transform.getTranslateX(), (float) transform.getTranslateY());
             pose.mul(SCRATCH);
         }
+
         var clip = GuiRenderContext.scissor(graphics);
         var bounds = GuiRenderContext.bounds(pose, x0, y0, x1 - x0, y1 - y0, clip);
         if (bounds != null) {
@@ -99,6 +96,7 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
         } else {
             vertices.addVertexWith2DPose(pose, x, y);
         }
+
         if (uv == null) {
             vertices.setUv(u, v).setColor(color);
         } else {

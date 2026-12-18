@@ -97,10 +97,12 @@ public final class SvgImage {
             if (text == null) {
                 return false;
             }
+
             String value = text.trim();
             if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {
                 return false;
             }
+
             String lower = value.toLowerCase(java.util.Locale.ROOT);
             return lower.startsWith("data:image/svg+xml;base64,")
                     || lower.startsWith("data:image/svg+xml,")
@@ -112,22 +114,27 @@ public final class SvgImage {
             if (text == null) {
                 return null;
             }
+
             String value = text.trim();
             if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {
                 return null;
             }
+
             try {
                 String lower = value.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("data:image/svg+xml;base64,")) {
                     byte[] bytes = Base64.getDecoder().decode(value.substring("data:image/svg+xml;base64,".length()));
                     return of(new String(bytes, StandardCharsets.UTF_8));
                 }
+
                 if (lower.startsWith("data:image/svg+xml,")) {
                     return of(value.substring("data:image/svg+xml,".length()));
                 }
+
                 if (lower.contains("<svg")) {
                     return of(value.substring(lower.indexOf("<svg")));
                 }
+
                 if (value.startsWith("v1:")) {
                     return decode(value);
                 }
@@ -135,36 +142,6 @@ public final class SvgImage {
                 return null;
             }
             return null;
-        }
-
-        public static SvgImage fromPath(String rawPath) {
-            if (rawPath == null) {
-                return null;
-            }
-            String value = rawPath.trim();
-            if (value.isEmpty()) {
-                return null;
-            }
-            if (value.length() > 2 && value.startsWith("\"") && value.endsWith("\"")) {
-                value = value.substring(1, value.length() - 1).trim();
-            }
-            if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".svg")) {
-                return null;
-            }
-            try {
-                java.nio.file.Path path = java.nio.file.Path.of(value).toAbsolutePath().normalize();
-                if (!java.nio.file.Files.isRegularFile(path) || !java.nio.file.Files.isReadable(path)) {
-                    return null;
-                }
-                long size = java.nio.file.Files.size(path);
-                if (size <= 0L || size > SvgParser.MAX_SOURCE) {
-                    return null;
-                }
-                byte[] bytes = java.nio.file.Files.readAllBytes(path);
-                return of(new String(bytes, StandardCharsets.UTF_8));
-            } catch (java.io.IOException | RuntimeException e) {
-                return null;
-            }
         }
     }
 
@@ -184,6 +161,7 @@ public final class SvgImage {
                 pending = null;
                 return draftText;
             }
+
             pending = message;
             return new String(message.content());
         }
@@ -194,6 +172,7 @@ public final class SvgImage {
             SvgMessage message = pending;
             pending = null;
             if (storedEntry == null) return;
+
             if (message == null) {
                 ENTRIES.remove(new WeakIdentityKey(storedEntry, null));
             } else {
@@ -250,14 +229,17 @@ public final class SvgImage {
         if (payload == null || payload.isBlank()) {
             throw new IllegalArgumentException("empty payload");
         }
+
         String raw = payload.trim();
         if (!raw.startsWith("v1:")) {
             throw new IllegalArgumentException("unsupported payload version");
         }
+
         String body = raw.substring(3);
         if (body.length() > MAX_PAYLOAD_CHARS) {
             throw new IllegalArgumentException("payload too large");
         }
+
         byte[] compressed = Base64.getDecoder().decode(body);
         String source;
         try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
@@ -290,6 +272,7 @@ public final class SvgImage {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("empty svg");
         }
+
         try {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             try (GZIPOutputStream out = new GZIPOutputStream(buffer)) {

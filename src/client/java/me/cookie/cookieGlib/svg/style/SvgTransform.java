@@ -15,12 +15,15 @@ public final class SvgTransform {
         while (start < raw.length()) {
             int open = raw.indexOf('(', start);
             if (open < 0) return null;
+
             int close = raw.indexOf(')', open);
             if (close < 0) return null;
+
             String name = raw.substring(start, open).trim();
             double[] args = SvgNumbers.list(raw.substring(open + 1, close));
             AffineTransform transform = build(name, args);
             if (transform == null) return null;
+
             result.concatenate(transform);
             start = close + 1;
             while (start < raw.length() && Character.isWhitespace(raw.charAt(start))) start++;
@@ -28,6 +31,7 @@ public final class SvgTransform {
                 if (++start == raw.length()) return null;
             }
         }
+
         double[] matrix = new double[6];
         result.getMatrix(matrix);
         for (double value : matrix) {
@@ -66,15 +70,9 @@ public final class SvgTransform {
         return maxSq > 0 && Double.isFinite(maxSq) ? Math.sqrt(maxSq) : 0.0;
     }
 
-    public static float[] numbers(String body) {
-        double[] values = SvgNumbers.list(body);
-        float[] result = new float[values.length];
-        for (int i = 0; i < values.length; i++) result[i] = (float) values[i];
-        return result;
-    }
-
     public static float[] lengthList(String body) {
         if (body == null || body.isBlank()) return new float[0];
+
         String[] parts = body.trim().split("[\\s,]+");
         float[] result = new float[parts.length];
         for (int i = 0; i < parts.length; i++) {

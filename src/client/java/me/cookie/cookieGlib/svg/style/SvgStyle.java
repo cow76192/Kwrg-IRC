@@ -18,10 +18,6 @@ public final class SvgStyle {
     public record Rule(String selector, Map<String, String> declarations, int order, int specificity) {
     }
 
-    public static List<Rule> parseCss(String css) {
-        return css == null ? List.of() : parseCss(css, new HashMap<>());
-    }
-
     public static List<Rule> parseCss(String css, Map<String, SvgCssAnimation.Keyframes> definitions) {
         List<Rule> rules = new ArrayList<>();
         String text = css.replaceAll("(?s)/\\*.*?\\*/", " ");
@@ -54,7 +50,9 @@ public final class SvgStyle {
                 if (ch == '{') depth++;
                 else if (ch == '}') depth--;
             }
+
             if (depth != 0) break;
+
             consumer.accept(text.substring(start, open).trim(), text.substring(open + 1, end - 1));
             start = end;
         }
@@ -70,13 +68,16 @@ public final class SvgStyle {
             if (colon <= 0) {
                 continue;
             }
+
             String key = part.substring(0, colon).trim();
             if (!key.startsWith("--")) key = key.toLowerCase(Locale.ROOT);
+
             String value = part.substring(colon + 1).trim();
             int important = value.toLowerCase(Locale.ROOT).indexOf("!important");
             if (important >= 0) {
                 value = value.substring(0, important).trim();
             }
+
             if (key.isEmpty() || value.isEmpty()) {
                 continue;
             }
@@ -89,20 +90,25 @@ public final class SvgStyle {
         if (node == null || selector == null) {
             return false;
         }
+
         String value = selector.trim();
         if (value.equals(":root")) return node.parent() == null;
+
         int pseudo = value.indexOf(':');
         if (pseudo >= 0) {
             value = value.substring(0, pseudo).trim();
         }
+
         if (value.isEmpty()) {
             return false;
         }
+
         String[] compounds = value.split("\\s+");
         SvgNode current = node;
         if (!matchCompound(current, compounds[compounds.length - 1])) {
             return false;
         }
+
         int remaining = compounds.length - 2;
         while (remaining >= 0) {
             SvgNode walk = current.parent();
@@ -114,9 +120,11 @@ public final class SvgStyle {
                 }
                 walk = walk.parent();
             }
+
             if (hit == null) {
                 return false;
             }
+
             current = hit;
             remaining--;
         }
@@ -127,10 +135,12 @@ public final class SvgStyle {
         if (compound.isEmpty() || compound.equals("*")) {
             return true;
         }
+
         int i = 0;
         while (i < compound.length() && compound.charAt(i) != '.' && compound.charAt(i) != '#') {
             i++;
         }
+
         String tag = compound.substring(0, i);
         String id = null;
         List<String> classes = new ArrayList<>();
@@ -141,6 +151,7 @@ public final class SvgStyle {
             while (i < compound.length() && compound.charAt(i) != '.' && compound.charAt(i) != '#') {
                 i++;
             }
+
             String piece = compound.substring(start, i);
             if (kind == '#') {
                 id = piece;
@@ -148,12 +159,15 @@ public final class SvgStyle {
                 classes.add(piece);
             }
         }
+
         if (!tag.isEmpty() && !tag.equals(node.tag())) {
             return false;
         }
+
         if (id != null && !id.equals(node.id())) {
             return false;
         }
+
         if (!classes.isEmpty()) {
             String raw = node.attribute("class");
             if (raw == null) {
@@ -177,15 +191,18 @@ public final class SvgStyle {
             while (i < compound.length() && compound.charAt(i) != '.' && compound.charAt(i) != '#') {
                 i++;
             }
+
             if (i > 0) {
                 tags = 1;
             }
+
             while (i < compound.length()) {
                 char kind = compound.charAt(i);
                 i++;
                 while (i < compound.length() && compound.charAt(i) != '.' && compound.charAt(i) != '#') {
                     i++;
                 }
+
                 if (kind == '#') {
                     ids++;
                 } else if (kind == '.') {
@@ -212,81 +229,36 @@ public final class SvgStyle {
             "opacity", "display", "clip-path", "mask", "filter", "stop-color", "stop-opacity", "letter-spacing"
     );
 
-    private static final Map<String, Color> NAMED = new HashMap<>();
+    private static final Map<String, Color> NAMED = namedColors();
 
     // 根样式包含 13 个继承属性，初始容量 32 可避免每个节点创建样式时立刻扩容。
     private final Map<String, String> props = new HashMap<>(32);
     private Map<String, String> variables = Map.of();
     private List<Rule> rules = List.of();
 
-    static {
-        NAMED.put("black", new Color(0x000000));
-        NAMED.put("white", new Color(0xFFFFFF));
-        NAMED.put("red", new Color(0xFF0000));
-        NAMED.put("lime", new Color(0x00FF00));
-        NAMED.put("green", new Color(0x008000));
-        NAMED.put("blue", new Color(0x0000FF));
-        NAMED.put("yellow", new Color(0xFFFF00));
-        NAMED.put("cyan", new Color(0x00FFFF));
-        NAMED.put("aqua", new Color(0x00FFFF));
-        NAMED.put("magenta", new Color(0xFF00FF));
-        NAMED.put("fuchsia", new Color(0xFF00FF));
-        NAMED.put("silver", new Color(0xC0C0C0));
-        NAMED.put("gray", new Color(0x808080));
-        NAMED.put("grey", new Color(0x808080));
-        NAMED.put("maroon", new Color(0x800000));
-        NAMED.put("olive", new Color(0x808000));
-        NAMED.put("navy", new Color(0x000080));
-        NAMED.put("teal", new Color(0x008080));
-        NAMED.put("purple", new Color(0x800080));
-        NAMED.put("orange", new Color(0xFFA500));
-        NAMED.put("pink", new Color(0xFFC0CB));
-        NAMED.put("brown", new Color(0xA52A2A));
-        NAMED.put("gold", new Color(0xFFD700));
-        NAMED.put("violet", new Color(0xEE82EE));
-        NAMED.put("indigo", new Color(0x4B0082));
-        NAMED.put("tomato", new Color(0xFF6347));
-        NAMED.put("coral", new Color(0xFF7F50));
-        NAMED.put("salmon", new Color(0xFA8072));
-        NAMED.put("crimson", new Color(0xDC143C));
-        NAMED.put("khaki", new Color(0xF0E68C));
-        NAMED.put("wheat", new Color(0xF5DEB3));
-        NAMED.put("tan", new Color(0xD2B48C));
-        NAMED.put("azure", new Color(0xF0FFFF));
-        NAMED.put("beige", new Color(0xF5F5DC));
-        NAMED.put("ivory", new Color(0xFFFFF0));
-        NAMED.put("whitesmoke", new Color(0xF5F5F5));
-        NAMED.put("lightgray", new Color(0xD3D3D3));
-        NAMED.put("lightgrey", new Color(0xD3D3D3));
-        NAMED.put("darkgray", new Color(0xA9A9A9));
-        NAMED.put("darkgrey", new Color(0xA9A9A9));
-        NAMED.put("skyblue", new Color(0x87CEEB));
-        NAMED.put("lightblue", new Color(0xADD8E6));
-        NAMED.put("royalblue", new Color(0x4169E1));
-        NAMED.put("steelblue", new Color(0x4682B4));
-        NAMED.put("dodgerblue", new Color(0x1E90FF));
-        NAMED.put("deepskyblue", new Color(0x00BFFF));
-        NAMED.put("slateblue", new Color(0x6A5ACD));
-        NAMED.put("midnightblue", new Color(0x191970));
-        NAMED.put("seagreen", new Color(0x2E8B57));
-        NAMED.put("forestgreen", new Color(0x228B22));
-        NAMED.put("springgreen", new Color(0x00FF7F));
-        NAMED.put("yellowgreen", new Color(0x9ACD32));
-        NAMED.put("olivedrab", new Color(0x6B8E23));
-        NAMED.put("orangered", new Color(0xFF4500));
-        NAMED.put("firebrick", new Color(0xB22222));
-        NAMED.put("darkorange", new Color(0xFF8C00));
-        NAMED.put("darkred", new Color(0x8B0000));
-        NAMED.put("darkgreen", new Color(0x006400));
-        NAMED.put("darkblue", new Color(0x00008B));
-        NAMED.put("goldenrod", new Color(0xDAA520));
-        NAMED.put("turquoise", new Color(0x40E0D0));
-        NAMED.put("orchid", new Color(0xDA70D6));
-        NAMED.put("plum", new Color(0xDDA0DD));
-        NAMED.put("chocolate", new Color(0xD2691E));
-        NAMED.put("peru", new Color(0xCD853F));
-        NAMED.put("sienna", new Color(0xA0522D));
-        NAMED.put("mintcream", new Color(0xF5FFFA));
+    private static Map<String, Color> namedColors() {
+        String[] entries = {
+                "black", "000000", "white", "FFFFFF", "red", "FF0000", "lime", "00FF00", "green", "008000",
+                "blue", "0000FF", "yellow", "FFFF00", "cyan", "00FFFF", "aqua", "00FFFF", "magenta", "FF00FF",
+                "fuchsia", "FF00FF", "silver", "C0C0C0", "gray", "808080", "grey", "808080", "maroon", "800000",
+                "olive", "808000", "navy", "000080", "teal", "008080", "purple", "800080", "orange", "FFA500",
+                "pink", "FFC0CB", "brown", "A52A2A", "gold", "FFD700", "violet", "EE82EE", "indigo", "4B0082",
+                "tomato", "FF6347", "coral", "FF7F50", "salmon", "FA8072", "crimson", "DC143C", "khaki", "F0E68C",
+                "wheat", "F5DEB3", "tan", "D2B48C", "azure", "F0FFFF", "beige", "F5F5DC", "ivory", "FFFFF0",
+                "whitesmoke", "F5F5F5", "lightgray", "D3D3D3", "lightgrey", "D3D3D3", "darkgray", "A9A9A9",
+                "darkgrey", "A9A9A9", "skyblue", "87CEEB", "lightblue", "ADD8E6", "royalblue", "4169E1",
+                "steelblue", "4682B4", "dodgerblue", "1E90FF", "deepskyblue", "00BFFF", "slateblue", "6A5ACD",
+                "midnightblue", "191970", "seagreen", "2E8B57", "forestgreen", "228B22", "springgreen", "00FF7F",
+                "yellowgreen", "9ACD32", "olivedrab", "6B8E23", "orangered", "FF4500", "firebrick", "B22222",
+                "darkorange", "FF8C00", "darkred", "8B0000", "darkgreen", "006400", "darkblue", "00008B",
+                "goldenrod", "DAA520", "turquoise", "40E0D0", "orchid", "DA70D6", "plum", "DDA0DD",
+                "chocolate", "D2691E", "peru", "CD853F", "sienna", "A0522D", "mintcream", "F5FFFA"
+        };
+        Map<String, Color> map = new HashMap<>(entries.length);
+        for (int i = 0; i < entries.length; i += 2) {
+            map.put(entries[i], new Color(Integer.parseInt(entries[i + 1], 16)));
+        }
+        return Map.copyOf(map);
     }
 
     private SvgStyle() {
@@ -326,6 +298,7 @@ public final class SvgStyle {
                 style.props.put(entry.getKey(), entry.getValue());
             }
         }
+
         boolean hasCustom = false;
         boolean hasVar = false;
         for (Map.Entry<String, String> entry : node.attributes().entrySet()) {
@@ -336,6 +309,7 @@ public final class SvgStyle {
                 if (value.contains("var(")) hasVar = true;
             }
         }
+
         if (rules != null && !rules.isEmpty()) {
             List<Rule> matched = null;
             for (Rule rule : rules) {
@@ -344,6 +318,7 @@ public final class SvgStyle {
                     matched.add(rule);
                 }
             }
+
             if (matched != null) {
                 // 使用稳定排序，让优先级相同的规则在多个 style 元素之间保持文档顺序。
                 if (matched.size() > 1) matched.sort(java.util.Comparator.comparingInt(Rule::specificity));
@@ -357,6 +332,7 @@ public final class SvgStyle {
                 }
             }
         }
+
         String inline = node.attribute("style");
         if (inline != null) {
             for (Map.Entry<String, String> entry : parseDeclarations(inline).entrySet()) {
@@ -366,6 +342,7 @@ public final class SvgStyle {
                 else if (value.contains("var(")) hasVar = true;
             }
         }
+
         if (overrides != null && !overrides.isEmpty()) {
             for (Map.Entry<String, String> entry : overrides.entrySet()) {
                 String key = entry.getKey(), value = entry.getValue();
@@ -409,33 +386,14 @@ public final class SvgStyle {
         return parseNumber(props.get(key), fallback);
     }
 
-    public float ratio(String key, float fallback) {
-        String value = props.get(key);
-        if (value == null) {
-            return fallback;
-        }
-        String trimmed = value.trim();
-        if (trimmed.endsWith("%")) {
-            return parseNumber(trimmed.substring(0, trimmed.length() - 1), fallback * 100.0f) / 100.0f;
-        }
-        return parseNumber(trimmed, fallback);
-    }
-
     public float opacity(String key, float fallback) {
         String value = props.get(key);
-        if (value == null) {
-            return fallback;
-        }
-        float parsed = value.trim().endsWith("%")
-                ? parseNumber(value.trim().substring(0, value.trim().length() - 1), fallback * 100.0f) / 100.0f
-                : parseNumber(value, fallback);
-        if (parsed < 0.0f) {
-            return 0.0f;
-        }
-        if (parsed > 1.0f) {
-            return 1.0f;
-        }
-        return parsed;
+        if (value == null) return fallback;
+        String trimmed = value.trim();
+        float parsed = trimmed.endsWith("%")
+                ? parseNumber(trimmed.substring(0, trimmed.length() - 1), fallback * 100.0f) / 100.0f
+                : parseNumber(trimmed, fallback);
+        return Math.clamp(parsed, 0.0f, 1.0f);
     }
 
     public boolean visible() {
@@ -467,13 +425,16 @@ public final class SvgStyle {
         if (raw == null) {
             return null;
         }
+
         String value = raw.trim().toLowerCase(Locale.ROOT);
         if (value.isEmpty() || value.equals("none") || value.equals("transparent")) {
             return null;
         }
+
         if (value.startsWith("#")) {
             return parseHex(value.substring(1));
         }
+
         if (value.startsWith("rgb")) {
             return parseRgb(value);
         }
@@ -482,32 +443,22 @@ public final class SvgStyle {
 
     private static Color parseHex(String hex) {
         try {
-            if (hex.length() == 3) {
-                int r = Integer.parseInt(hex.substring(0, 1), 16) * 17;
-                int g = Integer.parseInt(hex.substring(1, 2), 16) * 17;
-                int b = Integer.parseInt(hex.substring(2, 3), 16) * 17;
-                return new Color(r, g, b);
+            int len = hex.length();
+            if (len == 3 || len == 4) {
+                int r = Character.digit(hex.charAt(0), 16) * 17;
+                int g = Character.digit(hex.charAt(1), 16) * 17;
+                int b = Character.digit(hex.charAt(2), 16) * 17;
+                int a = len == 4 ? Character.digit(hex.charAt(3), 16) * 17 : 255;
+                return (r | g | b | a) < 0 ? null : new Color(r, g, b, a);
             }
-            if (hex.length() == 4) {
-                int r = Integer.parseInt(hex.substring(0, 1), 16) * 17;
-                int g = Integer.parseInt(hex.substring(1, 2), 16) * 17;
-                int b = Integer.parseInt(hex.substring(2, 3), 16) * 17;
-                int a = Integer.parseInt(hex.substring(3, 4), 16) * 17;
-                return new Color(r, g, b, a);
+
+            if (len == 6) return new Color((int) Long.parseUnsignedLong(hex, 16));
+            if (len == 8) {
+                long p = Long.parseUnsignedLong(hex, 16);
+                return new Color((int) ((p >> 24) & 0xFF), (int) ((p >> 16) & 0xFF),
+                        (int) ((p >> 8) & 0xFF), (int) (p & 0xFF));
             }
-            if (hex.length() == 6) {
-                return new Color((int) Long.parseLong(hex, 16));
-            }
-            if (hex.length() == 8) {
-                long packed = Long.parseLong(hex, 16);
-                int r = (int) ((packed >> 24) & 0xFF);
-                int g = (int) ((packed >> 16) & 0xFF);
-                int b = (int) ((packed >> 8) & 0xFF);
-                int a = (int) (packed & 0xFF);
-                return new Color(r, g, b, a);
-            }
-        } catch (NumberFormatException e) {
-            return null;
+        } catch (NumberFormatException ignored) {
         }
         return null;
     }
@@ -518,6 +469,7 @@ public final class SvgStyle {
         if (open < 0 || close <= open) {
             return null;
         }
+
         String[] parts = raw.substring(open + 1, close).replace("/", " ").split("[, ]+");
         float[] channels = {0.0f, 0.0f, 0.0f, 1.0f};
         int count = 0;
@@ -526,6 +478,7 @@ public final class SvgStyle {
             if (token.isEmpty() || count >= 4) {
                 continue;
             }
+
             if (token.endsWith("%")) {
                 float ratio = parseNumber(token.substring(0, token.length() - 1), 0.0f) / 100.0f;
                 channels[count] = count < 3 ? ratio * 255.0f : ratio;
@@ -534,6 +487,7 @@ public final class SvgStyle {
             }
             count++;
         }
+
         if (count < 3) {
             return null;
         }
@@ -541,12 +495,6 @@ public final class SvgStyle {
     }
 
     private static int clamp255(float value) {
-        if (value < 0.0f) {
-            return 0;
-        }
-        if (value > 255.0f) {
-            return 255;
-        }
-        return Math.round(value);
+        return Math.round(Math.clamp(value, 0.0f, 255.0f));
     }
 }

@@ -101,6 +101,12 @@ public final class SvgNode {
         return attributes.get("id");
     }
 
+    /** 读取元素引用链接，兼容 href 与 xlink:href。 */
+    public String href() {
+        String value = attribute("href");
+        return value != null ? value : attribute("xlink:href");
+    }
+
     public SvgNode parent() {
         return parent;
     }

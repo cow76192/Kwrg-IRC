@@ -33,6 +33,7 @@ public final class SvgCheck {
         subtreeSecurityAndScale();
         softwarePlayback();
         animatedStrokes();
+        unifiedMixedPipeline();
         SvgChatCheck.run();
     }
 
@@ -747,6 +748,79 @@ public final class SvgCheck {
         check(buffer.getFloat(0) == 2, "等效的负相位");
         var fallback = SvgScene.compile(SvgParser.parse(source.replace("H40V80", "Q40 0 40 80")), 200, 200);
         check(fallback.layers().stream().allMatch(SvgScene.Layer::repaint), "宽描边和曲线虚线保留软件绘制");
+    }
+
+    private static void unifiedMixedPipeline() {
+        // 统一管线应能在同一文档内混排静态蒙版、非矩形 svg_clip、svg_stroke、虚线辉光与 SMIL 局部重绘。
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <style>
+                    .move { animation: move 1s linear infinite }
+                    .pulse { animation: pulse 1s linear infinite }
+                    .flow { animation: flow 1s linear infinite }
+                    @keyframes move { from { transform: translateX(0px) } to { transform: translateX(10px) } }
+                    @keyframes pulse { from { stroke-width: 1px } to { stroke-width: 4px } }
+                    @keyframes flow { from { stroke-dashoffset: 0 } to { stroke-dashoffset: -10 } }
+                  </style>
+                  <defs>
+                    <mask id="bgMask"><rect width="100" height="100" fill="white"/></mask>
+                    <clipPath id="roundWin"><circle cx="20" cy="20" r="10"/></clipPath>
+                    <filter id="glow">
+                      <feGaussianBlur stdDeviation="2" result="b"/>
+                      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                    </filter>
+                  </defs>
+                  <rect width="100" height="100" fill="#112233" mask="url(#bgMask)"/>
+                  <g clip-path="url(#roundWin)"><rect class="move" x="10" y="10" width="10" height="20" fill="yellow"/></g>
+                  <path class="pulse" d="M10 50H50" fill="none" stroke="#ff0080"/>
+                  <path class="flow" d="M10 70H50V90" pathLength="10" fill="none" stroke="cyan"
+                        stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+                        stroke-dasharray="3 7" filter="url(#glow)"/>
+                  <ellipse cx="80" cy="50" rx="6" ry="0" fill="white">
+                    <animate attributeName="ry" values="0;6;0" dur="1s" repeatCount="indefinite"/>
+                  </ellipse>
+                </svg>""");
+        var scene = SvgScene.compile(doc, 100, 100);
+        check(scene != null && scene.layers().size() == 5, "混合特性文档应在统一管线编译为 5 层");
+        var layers = scene.layers();
+        check(!layers.get(0).repaint() && layers.get(0).mask() == null, "蒙版背景缓存为静态层");
+        check(layers.get(1).mask() != null && !layers.get(1).repaint(), "非矩形裁剪走 svg_clip 蒙版");
+        check(layers.get(2).strokeColor() != null && !layers.get(2).repaint(), "细描边动画走 svg_stroke");
+        check(layers.get(3).dash() != null && layers.get(3).sigma() == 2 && !layers.get(3).repaint(),
+                "虚线加辉光走 SvgDashPath + SvgGlow");
+        check(layers.get(4).repaint(), "仅 SMIL 几何动画层标记为局部重绘");
+
+        // 校验 Frame 与 Layer.at 在全部特殊层（含 UV 与 strokeValue）上完全一致。
+        var frame = scene.newFrame();
+        double[] expectedM = new double[6], actualM = new double[6];
+        double[] expectedUv = new double[6], actualUv = new double[6];
+        frame.begin(500);
+        for (SvgScene.Layer layer : layers) {
+            var p = layer.at(500);
+            frame.evaluate(layer);
+            check(Math.abs(p.opacity() - frame.opacity()) < 1e-6f, "统一管线透明度一致");
+            check(Math.abs(p.strokeValue() - frame.strokeValue()) < 1e-6f, "统一管线描边参数一致");
+            p.transform().getMatrix(expectedM);
+            frame.transform().getMatrix(actualM);
+            for (int k = 0; k < 6; k++) check(Math.abs(expectedM[k] - actualM[k]) < 1e-9, "统一管线矩阵一致");
+            check((p.uv() == null) == (frame.uv() == null), "统一管线 UV 存在性一致");
+            if (p.uv() != null) {
+                p.uv().getMatrix(expectedUv);
+                frame.uv().getMatrix(actualUv);
+                for (int k = 0; k < 6; k++) check(Math.abs(expectedUv[k] - actualUv[k]) < 1e-9, "统一管线 UV 矩阵一致");
+            }
+        }
+
+        // 验证 SvgAnimation 复用 SvgStyle 颜色解析后的 transparent 与命名色插值。
+        var fadeColor = SvgParser.parse("""
+                <svg viewBox="0 0 10 10">
+                  <rect width="10" height="10" fill="red">
+                    <animate attributeName="fill" from="red" to="transparent" dur="1s"/>
+                  </rect>
+                </svg>""");
+        int mid = SvgRenderer.render(fadeColor, 10, 10, 500, false, false).getRGB(5, 5);
+        int midA = (mid >>> 24) & 0xff, midR = (mid >>> 16) & 0xff;
+        check(midA >= 126 && midA <= 129 && midR >= 126 && midR <= 129, "transparent 颜色插值正常");
     }
 
     private static BufferedImage render(String xml) {
