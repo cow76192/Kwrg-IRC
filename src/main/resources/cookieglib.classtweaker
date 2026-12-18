@@ -2,8 +2,3 @@ classTweaker v1 official
 
 # 允许 CookieGLib 读取原版 GUI 的裁剪状态。
 accessible class net/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack
-
-# ESP reads the base texture of the original model submission.
-accessible field net/minecraft/client/renderer/rendertype/RenderType state Lnet/minecraft/client/renderer/rendertype/RenderSetup;
-accessible field net/minecraft/client/renderer/rendertype/RenderSetup textures Ljava/util/Map;
-accessible class net/minecraft/client/renderer/rendertype/RenderSetup$TextureBinding

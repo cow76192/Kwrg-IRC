@@ -1,23 +1,16 @@
 package me.cookie.kwrg.irc.manager;
 
-import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
-import com.mojang.blaze3d.vertex.PoseStack;
 import me.cookie.kwrg.irc.manager.slayer.SlayerESPManager;
 import me.cookie.kwrg.module.modules.cheat.ESPModule;
-import me.cookie.kwrg.module.modules.cheat.ESPModule.Style;
 import me.cookie.kwrg.module.modules.cheat.GlaciteAdventurerModule;
-import me.cookie.kwrg.render.ESPMarkerRenderer;
-import me.cookie.kwrg.render.ESPModelRenderer;
+import me.cookie.kwrg.render.EntityOutlineRenderer;
 import me.cookie.kwrg.render.WaypointRenderer;
 import me.cookie.kwrg.render.WorldOverlayRender;
 import me.cookie.kwrg.util.ServerPlayerList;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.SubmitNodeStorage;
-import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
-import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.util.ARGB;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,133 +21,105 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.AbstractChestBlock;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 public final class ESPManager {
     public enum Target { PLAYER, MONSTER, ANIMAL, NPC, OTHER, SLAYER, TREVOR }
 
-    private static final Pattern TREVOR_RARITY = Pattern.compile(
-            "\\b(?:Trackable|Untrackable|Undetected|Endangered|Elusive)\\b");
+    private enum TrevorRarity {
+        TRACKABLE("Trackable", 0xFFFFFFFF),
+        UNTRACKABLE("Untrackable", 0xFF55FF55),
+        UNDETECTED("Undetected", 0xFF5555FF),
+        ENDANGERED("Endangered", 0xFFAA00AA),
+        ELUSIVE("Elusive", 0xFFFFAA00);
+
+        private static final TrevorRarity[] RARITIES = values();
+        private final Pattern pattern;
+        private final int color;
+
+        TrevorRarity(String name, int color) {
+            this.pattern = Pattern.compile("\\b" + name + "\\b");
+            this.color = color;
+        }
+
+        static TrevorRarity fromLabel(Entity label) {
+            if (label == null || label.isRemoved()) return null;
+            var text = label instanceof Display.TextDisplay display ? display.getText() : label.getCustomName();
+            if (text == null) return null;
+            String name = ChatFormatting.stripFormatting(text.getString());
+            for (var rarity : RARITIES) {
+                if (rarity.pattern.matcher(name).find()) return rarity;
+            }
+            return null;
+        }
+    }
 
     private ESPManager() {}
 
     public static void init() {
+        WorldOverlayRender.BEFORE_GIZMOS.register(ESPManager::render);
         SlayerESPManager.init();
     }
 
-    public static @Nullable Frame beginFrame(CameraRenderState camera, boolean shaderPackInUse) {
+    private static void render(WorldOverlayRender.Context context) {
         Minecraft client = Minecraft.getInstance();
-        var settings = ESPModule.CONFIG.get();
-        if (client.level == null || client.player == null || !camera.initialized
-                || settings.espEntityOutlineOpacity == 0) return null;
+        if (client.level == null || client.player == null || !context.camera().initialized) return;
 
+        boolean manual = ESPModule.isEnabled();
         boolean adventurer = GlaciteAdventurerModule.isEnabled();
-        if (!settings.espEnabled && !adventurer) return null;
+        if (!manual && !adventurer) return;
         boolean mineshaft = SkyblockLocation.inMineshaft(client);
         boolean automatic = mineshaft && adventurer;
-        if (!settings.espEnabled && !automatic) return null;
+        if (!manual && !automatic) return;
+
+        float fillOpacity = ESPModule.entityOutlineOpacity() / 100.0f;
 
         var targets = automatic ? EnumSet.of(Target.MONSTER, Target.ANIMAL) : EnumSet.allOf(Target.class);
-        if (!automatic) targets.removeAll(settings.espHiddenTargets);
+        if (!automatic) targets.removeIf(target -> !ESPModule.showsTarget(target));
         boolean showSlayer = targets.remove(Target.SLAYER);
         boolean showTrevor = targets.remove(Target.TREVOR) && "farming_1".equals(SkyblockLocation.island());
-        var slayers = showSlayer ? SlayerESPManager.highlights(client) : List.<SlayerESPManager.Highlight>of();
+        List<SlayerESPManager.Highlight> slayers = showSlayer ? SlayerESPManager.highlights(client) : List.of();
+        if (targets.isEmpty() && slayers.isEmpty() && !showTrevor) return;
 
-        var frame = new Frame(settings, shaderPackInUse);
-        for (var entity : client.level.entitiesForRendering()) {
-            if (entity == client.player || entity.isRemoved()) continue;
-            if (showTrevor && entity instanceof LivingEntity && entity.isAlive()
-                    && isTrevorLabel(client.level.getEntity(entity.getId() + 1))) {
-                var bounds = renderBounds(client, entity);
-                frame.put(entity, bounds);
-                if (settings.espTracers) frame.tracers.add(bounds.getCenter());
-                continue;
-            }
-            if (!targets.contains(category(entity, mineshaft))) continue;
-            if (showSlayer && SlayerESPManager.isEncounterEntity(client, entity)) continue;
-            frame.put(entity, renderBounds(client, entity));
-        }
-
-        if (targets.contains(Target.OTHER)) collectChests(client, frame);
-        for (var slayer : slayers) {
-            var bounds = renderBounds(client, slayer.mob());
-            frame.put(slayer.mob(), bounds);
-            if (settings.espTracers) frame.tracers.add(slayerTracer(client, slayer, bounds.getCenter()));
-        }
-
-        return frame.entities.isEmpty() && frame.chests.isEmpty() ? null : frame;
-    }
-
-    public static final class Frame {
-        private final Map<Integer, Marker> entities = new LinkedHashMap<>();
-        private final List<Vec3> chests = new ArrayList<>();
-        private final List<Vec3> tracers = new ArrayList<>();
-        private final Style style;
-        private final int color;
-        private final float ringSize;
-        private final @Nullable ESPModelRenderer models;
-
-        private Frame(ESPModule.Settings settings, boolean shaderPackInUse) {
-            style = settings.espStyle;
-            color = settings.argb();
-            ringSize = settings.espRingSize;
-            models = style.usesModel() && !shaderPackInUse && ESPModelRenderer.supportsModelPasses()
-                    ? new ESPModelRenderer(style, color, settings.espHaloRadius, settings.espScanSpeed)
-                    : null;
-        }
-
-        private void put(Entity entity, AABB bounds) {
-            entities.put(entity.getId(), new Marker(bounds.getBottomCenter(),
-                    (float) bounds.getYsize(), (float) Math.max(bounds.getXsize(), bounds.getZsize())));
-        }
-
-        public void captureEntity(int entityId, EntityRenderState state, double cameraRelativeY, Runnable submit) {
-            if (models != null && entities.containsKey(entityId)) {
-                models.capture(entityId, cameraRelativeY, state.boundingBoxHeight, submit);
-            } else {
-                submit.run();
-            }
-        }
-
-        public void render(CameraRenderState camera, GraphicsResourceAllocator allocator, FeatureRenderDispatcher dispatcher) {
-            if (models != null) models.draw(allocator, dispatcher);
-
-            var overlays = new SubmitNodeStorage();
-            var context = new WorldOverlayRender.Context(camera, new PoseStack(), overlays);
-            var markers = new ESPMarkerRenderer(context, color);
-            for (var entry : entities.entrySet()) {
-                var marker = entry.getValue();
-                if (style == Style.RING) {
-                    markers.ring(marker.feet, Math.max(0.43f, marker.width * 0.78f) * ringSize);
-                } else if (models == null || !models.hasModel(entry.getKey())) {
-                    markers.beacon(marker.feet.add(0, marker.height + 0.32, 0));
+        var outlines = new EntityOutlineRenderer();
+        var trevorOutlines = showTrevor ? new EntityOutlineRenderer() : null;
+        var tracer = showTrevor || !slayers.isEmpty() ? new WaypointRenderer(context, 0.0f) : null;
+        int color = ESPModule.entityOutlineColor();
+        if (!targets.isEmpty() || showTrevor) {
+            for (var entity : client.level.entitiesForRendering()) {
+                if (entity == client.player || entity.isRemoved()) continue;
+                if (showTrevor && entity instanceof LivingEntity && entity.isAlive()) {
+                    TrevorRarity rarity = TrevorRarity.fromLabel(client.level.getEntity(entity.getId() + 1));
+                    if (rarity != null) {
+                        if (fillOpacity > 0) {
+                            AABB bounds = renderBounds(client, entity);
+                            int tint = ARGB.multiplyAlpha(rarity.color, fillOpacity);
+                            trevorOutlines.outline(bounds, tint);
+                            tracer.tracer(bounds.getCenter(), tint);
+                        }
+                        continue;
+                    }
                 }
+                if (!targets.contains(category(entity, mineshaft))) continue;
+                if (showSlayer && SlayerESPManager.isEncounterEntity(client, entity)) continue;
+                outlines.outline(renderBounds(client, entity), color);
             }
-            for (Vec3 chest : chests) markers.beacon(chest);
-            markers.draw();
-
-            if (!tracers.isEmpty()) {
-                var waypoint = new WaypointRenderer(context, 0.0f);
-                for (Vec3 destination : tracers) waypoint.tracer(destination, color);
-                waypoint.draw();
-            }
-            if (!overlays.getSubmitsPerOrder().isEmpty()) dispatcher.renderAllFeatures(overlays);
         }
 
-        private record Marker(Vec3 feet, float height, float width) {}
-    }
+        if (targets.contains(Target.OTHER)) outlineChests(client, outlines, color);
+        for (var slayer : slayers) {
+            AABB bounds = renderBounds(client, slayer.mob());
+            outlines.outline(bounds, color);
+            tracer.tracer(slayerTracer(client, slayer, bounds.getCenter()), color);
+        }
 
-    private static boolean isTrevorLabel(@Nullable Entity label) {
-        if (label == null || label.isRemoved()) return false;
-        var text = label instanceof Display.TextDisplay display ? display.getText() : label.getCustomName();
-        return text != null && TREVOR_RARITY.matcher(ChatFormatting.stripFormatting(text.getString())).find();
+        if (tracer != null) tracer.draw();
+        outlines.draw(context, fillOpacity);
+
+        if (trevorOutlines != null) trevorOutlines.draw(context, 1.0f);
     }
 
     static Target category(Entity entity, boolean mineshaft) {
@@ -190,7 +155,7 @@ public final class ESPManager {
         return flying == null ? mobCenter : renderBounds(client, flying).getCenter();
     }
 
-    private static void collectChests(Minecraft client, Frame frame) {
+    private static void outlineChests(Minecraft client, EntityOutlineRenderer outlines, int color) {
         var level = client.level;
         var center = client.player.chunkPosition();
         var chunks = level.getChunkSource();
@@ -202,7 +167,9 @@ public final class ESPManager {
                 for (var blockEntity : chunk.getBlockEntities().values()) {
                     var state = blockEntity.getBlockState();
                     if (blockEntity.isRemoved() || !(state.getBlock() instanceof AbstractChestBlock<?>)) continue;
-                    frame.chests.add(Vec3.atCenterOf(blockEntity.getBlockPos()).add(0, 0.75, 0));
+                    var pos = blockEntity.getBlockPos();
+                    var shape = state.getShape(level, pos);
+                    if (!shape.isEmpty()) outlines.outline(shape.bounds().move(pos), color);
                 }
             }
         }
