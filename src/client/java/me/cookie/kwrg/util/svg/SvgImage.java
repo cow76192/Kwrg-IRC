@@ -28,6 +28,9 @@ public final class SvgImage {
     }
 
     public static final class Draft {
+        private static final String DATA_URL = "data:image/svg+xml,";
+        private static final String BASE64_URL = "data:image/svg+xml;base64,";
+
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
         private static final Map<Character, SvgImage> images = new HashMap<>();
         private static char next = '\uE000';
@@ -51,6 +54,26 @@ public final class SvgImage {
 
         public static boolean has() {
             return !images.isEmpty();
+        }
+
+        public static SvgMessage snapshot(String text) {
+            if (!has()) return null;
+            SvgMessage message = SvgMessage.fromDraft(text);
+            return message.images().isEmpty() ? null : message;
+        }
+
+        public static SvgImage nearest(String text, int cursor) {
+            SvgImage nearest = null;
+            int distance = Integer.MAX_VALUE;
+            for (int i = 0; i < text.length(); i++) {
+                SvgImage image = get(text.charAt(i));
+                int delta = Math.abs(i + 1 - cursor);
+                if (image != null && delta < distance) {
+                    nearest = image;
+                    distance = delta;
+                }
+            }
+            return nearest;
         }
 
         public static int count(String text) {
@@ -103,11 +126,21 @@ public final class SvgImage {
                 return false;
             }
 
-            String lower = value.toLowerCase(java.util.Locale.ROOT);
-            return lower.startsWith("data:image/svg+xml;base64,")
-                    || lower.startsWith("data:image/svg+xml,")
-                    || lower.contains("<svg")
-                    || value.startsWith("v1:");
+            // 不为长按连发复制整份剪贴板，也不要把普通的版本说明当作压缩图片。
+            if (value.startsWith("v1:H4sI")) return true;
+            if (value.regionMatches(true, 0, DATA_URL, 0, DATA_URL.length())
+                    || value.regionMatches(true, 0, BASE64_URL, 0, BASE64_URL.length())) return true;
+            return (value.startsWith("<") || value.startsWith("\uFEFF<") || value.endsWith(">"))
+                    && svgStart(value) >= 0;
+        }
+
+        private static int svgStart(String value) {
+            for (int i = value.indexOf('<'); i >= 0; i = value.indexOf('<', i + 1)) {
+                if (!value.regionMatches(true, i, "<svg", 0, 4) || i + 4 >= value.length()) continue;
+                char next = value.charAt(i + 4);
+                if (Character.isWhitespace(next) || next == '>' || next == '/') return i;
+            }
+            return -1;
         }
 
         public static SvgImage fromClipboard(String text) {
@@ -121,23 +154,20 @@ public final class SvgImage {
             }
 
             try {
-                String lower = value.toLowerCase(java.util.Locale.ROOT);
-                if (lower.startsWith("data:image/svg+xml;base64,")) {
-                    byte[] bytes = Base64.getDecoder().decode(value.substring("data:image/svg+xml;base64,".length()));
+                if (value.regionMatches(true, 0, BASE64_URL, 0, BASE64_URL.length())) {
+                    byte[] bytes = Base64.getDecoder().decode(value.substring(BASE64_URL.length()));
                     return of(new String(bytes, StandardCharsets.UTF_8));
                 }
 
-                if (lower.startsWith("data:image/svg+xml,")) {
-                    return of(value.substring("data:image/svg+xml,".length()));
-                }
-
-                if (lower.contains("<svg")) {
-                    return of(value.substring(lower.indexOf("<svg")));
+                if (value.regionMatches(true, 0, DATA_URL, 0, DATA_URL.length())) {
+                    return of(value.substring(DATA_URL.length()));
                 }
 
                 if (value.startsWith("v1:")) {
                     return decode(value);
                 }
+                int start = svgStart(value);
+                if (start >= 0) return of(value.substring(start));
             } catch (RuntimeException e) {
                 return null;
             }
@@ -156,14 +186,8 @@ public final class SvgImage {
 
         /** 在写入原版历史前提取 SVG 快照；含图片时返回独立字符串实例，避免与旧的 [svg] 条目引用冲突。 */
         public static String prepare(String draftText) {
-            SvgMessage message = SvgMessage.fromDraft(draftText);
-            if (message.images().isEmpty()) {
-                pending = null;
-                return draftText;
-            }
-
-            pending = message;
-            return new String(message.content());
+            pending = Draft.snapshot(draftText);
+            return pending == null ? draftText : new String(pending.content());
         }
 
         /** 在原版 addRecentChat 完成后绑定到队列尾部实际保留的字符串对象（兼容连续相同文本去重）。 */
@@ -171,7 +195,7 @@ public final class SvgImage {
             expunge();
             SvgMessage message = pending;
             pending = null;
-            if (storedEntry == null) return;
+            if (storedEntry == null || (message == null && ENTRIES.isEmpty())) return;
 
             if (message == null) {
                 ENTRIES.remove(new WeakIdentityKey(storedEntry, null));

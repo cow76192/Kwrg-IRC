@@ -2,7 +2,9 @@ package me.cookie.kwrg.util.svg;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import me.cookie.kwrg.util.ChatTextCheck;
 import me.cookie.kwrg.util.svg.render.SvgChatLayout;
+import me.cookie.kwrg.util.svg.render.SvgIslandLayout;
 
 import java.util.ArrayDeque;
 import java.util.List;
@@ -13,11 +15,13 @@ public final class SvgChatCheck {
 
     public static void run() {
         try {
+            ChatTextCheck.run();
             draft();
             history();
             protocol();
             ordering();
             scrolling();
+            island();
         } finally {
             SvgImage.Draft.clear();
             SvgImage.History.clear();
@@ -25,6 +29,12 @@ public final class SvgChatCheck {
     }
 
     private static void draft() {
+        check(!SvgImage.Draft.looksLikeSvg("普通聊天 :smile:") && !SvgImage.Draft.looksLikeSvg("v1: 版本说明")
+                && !SvgImage.Draft.looksLikeSvg("关于 <svg> 标签的说明"), "普通文本允许长按粘贴");
+        for (String source : List.of(SMALL, "<?xml version='1.0'?>" + SMALL, SvgImage.encode(SMALL),
+                "data:image/svg+xml," + SMALL, "data:image/svg+xml;base64,PHN2Zy8+")) {
+            check(SvgImage.Draft.looksLikeSvg(source), "图片只允许首次粘贴");
+        }
         SvgImage a = SvgImage.Draft.fromClipboard(SMALL);
         SvgImage b = SvgImage.Draft.fromClipboard("data:image/svg+xml," + LARGE);
         check(a != null && b != null, "剪贴板解析");
@@ -32,6 +42,9 @@ public final class SvgChatCheck {
         String second = SvgImage.Draft.put(b, "左" + first + "右");
         check(first.length() == 1 && second.length() == 1 && !first.equals(second), "独立的单字符图片");
         String value = "左" + second + "中" + first + "右";
+        check(SvgImage.Draft.nearest(value, 0) == b && SvgImage.Draft.nearest(value, value.length()) == a,
+                "预览跟随光标选取最近的图片");
+        check(SvgImage.Draft.nearest(value, 3) == b, "等距时预览光标左侧的图片");
         SvgMessage draft = SvgMessage.fromDraft(value);
         check(draft.images().equals(List.of(b, a)), "中途插图按光标位置排序");
         check(draft.text().equals(List.of("左", "中", "右")), "文字分段");
@@ -40,6 +53,7 @@ public final class SvgChatCheck {
         int caret = value.indexOf(second) + 1;
         String after = new StringBuilder(value).deleteCharAt(caret - 1).toString();
         SvgImage.Draft.retain(after);
+        check(SvgImage.Draft.nearest(after, 0) == a, "退格后预览切换到剩余图片");
         check(SvgImage.Draft.get(second.charAt(0)) == null, "退格即移除对应载荷");
         check(SvgMessage.fromDraft(after).images().equals(List.of(a)), "删除后保留另一张图");
         SvgImage.Draft.retain("替换选区");
@@ -156,6 +170,35 @@ public final class SvgChatCheck {
         queue.clear();
         jobs.removeFirst().run();
         check(!display.toString().contains("过期"), "断开后不显示旧连接的图片");
+    }
+
+    private static void island() {
+        var layout = new SvgIslandLayout();
+        int previous = 0;
+        for (int i = 0; i < 40; i++) {
+            layout.advance(true, .01f);
+            if (i == 17) check(Math.abs(layout.ease() - .875f) < .001f, "展开用时过半时已展开八分之七");
+            float width = layout.width(72, 198, 320);
+            float height = layout.height(36, true, 111, 240);
+            var clip = layout.clip(160.25f - width / 2, 7.5f, width, height, 36);
+            int visible = Math.max(0, clip.bottom() - clip.top());
+            check(clip.top() == 44 && visible >= previous && visible <= 111, "展开期间不盖住通知，不改变图片原点");
+            previous = visible;
+        }
+        check(previous == 111 && layout.ease() == 1, "展开后显示完整高度");
+        float width = layout.width(38, 198, 320);
+        var clip = layout.clip(160.25f - width / 2, 7, width, layout.height(20, false, 111, 240), 0);
+        check(clip.left() <= 61 && clip.right() >= 259 && clip.bottom() - clip.top() == 111,
+                "临时预览保留圆角内边距且不裁掉图片边缘");
+        layout.advance(false, .12f);
+        check(Math.abs(layout.ease() - .125f) < .001f, "收起用时过半时只剩八分之一");
+        float before = layout.ease();
+        layout.advance(true, 0f);
+        check(layout.ease() == before, "反向时保持当前展开比例");
+        layout.advance(true, .01f);
+        check(layout.ease() > before && layout.ease() < before + .1f, "快速反向时不跳帧");
+        layout.advance(false, .24f);
+        check(layout.ease() == 0 && layout.width(72, 198, 320) == 72, "收起恢复原宽度");
     }
 
     private static void scrolling() {

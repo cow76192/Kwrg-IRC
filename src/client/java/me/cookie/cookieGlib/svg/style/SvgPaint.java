@@ -50,7 +50,16 @@ public final class SvgPaint {
 
         List<Color> colors = new ArrayList<>();
         List<Float> stops = new ArrayList<>();
-        collectStops(root, node, rules, colors, stops, 0);
+        // 逐级查找缺省属性，色标只采用最近一组。限制引用深度并截断循环。
+        List<SvgNode> chain = new ArrayList<>();
+        for (SvgNode current = node; current != null && chain.size() < 32; ) {
+            if (chain.contains(current) || !("lineargradient".equals(current.tag())
+                    || "radialgradient".equals(current.tag()))) break;
+            chain.add(current);
+            if (colors.isEmpty()) collectStops(current, rules, colors, stops);
+            String href = current.href();
+            current = href != null && href.startsWith("#") ? root.index().get(href.substring(1)) : null;
+        }
         if (colors.isEmpty()) {
             return null;
         }
@@ -61,8 +70,13 @@ public final class SvgPaint {
 
         float[] fractions = normalizeStops(stops);
         Color[] array = colors.toArray(new Color[0]);
-        boolean userSpace = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
-        AffineTransform transform = SvgTransform.parse(node.attribute("gradientTransform"));
+        boolean userSpace = "userSpaceOnUse".equals(attribute(chain, "gradientUnits"));
+        AffineTransform transform = SvgTransform.parse(attribute(chain, "gradientTransform"));
+        MultipleGradientPaint.CycleMethod cycle = switch (attribute(chain, "spreadMethod")) {
+            case "repeat" -> MultipleGradientPaint.CycleMethod.REPEAT;
+            case "reflect" -> MultipleGradientPaint.CycleMethod.REFLECT;
+            case null, default -> MultipleGradientPaint.CycleMethod.NO_CYCLE;
+        };
         AffineTransform paintTransform;
         if (userSpace) {
             paintTransform = transform == null ? new AffineTransform() : new AffineTransform(transform);
@@ -87,11 +101,11 @@ public final class SvgPaint {
         }
 
         if ("radialgradient".equalsIgnoreCase(node.tag())) {
-            float cx = coord(node, "cx", 0.5f);
-            float cy = coord(node, "cy", 0.5f);
-            float radius = coord(node, "r", 0.5f);
-            float fx = coord(node, "fx", Float.NaN);
-            float fy = coord(node, "fy", Float.NaN);
+            float cx = coord(chain, "cx", 0.5f);
+            float cy = coord(chain, "cy", 0.5f);
+            float radius = coord(chain, "r", 0.5f);
+            float fx = coord(chain, "fx", Float.NaN);
+            float fy = coord(chain, "fy", Float.NaN);
             if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(radius) || !(radius > 0.0f)) {
                 return array[array.length - 1];
             }
@@ -105,21 +119,21 @@ public final class SvgPaint {
             }
 
             return new RadialGradientPaint(center, radius, focus, fractions, array,
-                    MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
+                    cycle, MultipleGradientPaint.ColorSpaceType.SRGB,
                     paintTransform);
         }
 
-        float x1 = coord(node, "x1", 0.0f);
-        float y1 = coord(node, "y1", 0.0f);
-        float x2 = coord(node, "x2", 1.0f);
-        float y2 = coord(node, "y2", 0.0f);
+        float x1 = coord(chain, "x1", 0.0f);
+        float y1 = coord(chain, "y1", 0.0f);
+        float x2 = coord(chain, "x2", 1.0f);
+        float y2 = coord(chain, "y2", 0.0f);
         if (!Float.isFinite(x1) || !Float.isFinite(y1) || !Float.isFinite(x2) || !Float.isFinite(y2)
                 || (Math.abs(x1 - x2) < 1.0e-6f && Math.abs(y1 - y2) < 1.0e-6f)) {
             return array[array.length - 1];
         }
 
         return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2), fractions, array,
-                MultipleGradientPaint.CycleMethod.NO_CYCLE, MultipleGradientPaint.ColorSpaceType.SRGB,
+                cycle, MultipleGradientPaint.ColorSpaceType.SRGB,
                 paintTransform);
     }
 
@@ -146,8 +160,16 @@ public final class SvgPaint {
         return fractions;
     }
 
-    private static float coord(SvgNode node, String key, float fallback) {
-        String raw = node.attribute(key);
+    private static String attribute(List<SvgNode> chain, String key) {
+        for (SvgNode gradient : chain) {
+            String value = gradient.attribute(key);
+            if (value != null) return value;
+        }
+        return null;
+    }
+
+    private static float coord(List<SvgNode> chain, String key, float fallback) {
+        String raw = attribute(chain, key);
         if (raw == null || raw.isBlank()) {
             return fallback;
         }
@@ -157,20 +179,9 @@ public final class SvgPaint {
                 : SvgStyle.parseNumber(value, fallback);
     }
 
-    private static void collectStops(SvgNode root, SvgNode gradient, List<SvgStyle.Rule> rules,
-                                     List<Color> colors, List<Float> stops, int depth) {
-        if (depth > 4) {
-            return;
-        }
-
-        String href = gradient.href();
-        if (href != null && href.startsWith("#")) {
-            SvgNode base = root.index().get(href.substring(1));
-            if (base != null && base != gradient) {
-                collectStops(root, base, rules, colors, stops, depth + 1);
-            }
-        }
-
+    private static void collectStops(SvgNode gradient, List<SvgStyle.Rule> rules,
+                                     List<Color> colors, List<Float> stops) {
+        if (gradient.children().stream().noneMatch(child -> "stop".equals(child.tag()))) return;
         SvgStyle parent = SvgStyle.definition(gradient, rules);
         for (SvgNode child : gradient.children()) {
             if (!"stop".equals(child.tag())) {

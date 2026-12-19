@@ -3,6 +3,7 @@ package me.cookie.kwrg.util.svg.render;
 import com.google.common.collect.MapMaker;
 import me.cookie.cookieGlib.svg.gpu.SvgCompositor;
 import me.cookie.kwrg.mixin.accessor.EditBoxAccessor;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.svg.SvgMessage;
@@ -11,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -21,20 +23,17 @@ import net.minecraft.util.Mth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class SvgChatRenderer {
     private static final int INDENT = 4;
     private static final System.Logger LOGGER = System.getLogger("kwrg-svg");
     private static boolean reportedDrawError;
-    private static final ExecutorService WORKER = Executors.newFixedThreadPool(2, runnable -> {
-        Thread thread = new Thread(runnable, "kwrg-svg-raster");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private static final SvgCompositor COMPOSITOR = new SvgCompositor(WORKER);
-    public static final SvgMessageQueue MESSAGES = new SvgMessageQueue(WORKER, task -> Minecraft.getInstance().execute(task));
+    // 光栅化可能占满两个线程，收件解码独立执行，仍由消息队列限制在途任务数。
+    private static final SvgCompositor COMPOSITOR = new SvgCompositor(Executors.newFixedThreadPool(2,
+            Thread.ofPlatform().daemon().name("kwrg-svg-raster-", 0).factory()));
+    public static final SvgMessageQueue MESSAGES = new SvgMessageQueue(Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("kwrg-svg-decode").factory()), task -> Minecraft.getInstance().execute(task));
     // 按组件身份关联排版数据，聊天历史淘汰后即可回收。
     private static final Map<Component, Layout> ACTIVE = new MapMaker().weakKeys().makeMap();
 
@@ -100,7 +99,7 @@ public final class SvgChatRenderer {
             Component part = layout.parts.get(i);
             if (!part.getString().isEmpty()) {
                 GuiMessage text = new GuiMessage(message.addedTime(), part, message.signature(), message.source(), message.tag());
-                lines.addAll(text.splitLines(mc.font, maxWidth));
+                lines.addAll(ChatNotifier.splitLines(text, mc.font, maxWidth));
             }
             if (i < layout.images.size()) {
                 for (int row = 0; row < size.rows(); row++) {
@@ -111,12 +110,16 @@ public final class SvgChatRenderer {
         return lines;
     }
 
+    /** 聊天记录、灵动岛和输入栏共享上传预算，必须在提交任何一处的绘制指令之前推进。 */
+    public static void beginFrame() {
+        if (SvgImage.Draft.has() || !ACTIVE.isEmpty()) COMPOSITOR.beginFrame();
+    }
+
     public static void draw(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
                             int scrollPos, int linesPerPage, int guiTicks, boolean foreground) {
-        if (ACTIVE.isEmpty() && !SvgImage.Draft.has()) return;
-        COMPOSITOR.beginFrame();
+        if (ACTIVE.isEmpty()) return;
         int visible = Math.min(trimmed.size() - scrollPos, linesPerPage);
-        if (visible <= 0 || ACTIVE.isEmpty()) return;
+        if (visible <= 0) return;
         float scale = mc.options.chatScale().get().floatValue();
         int bottom = Mth.floor((graphics.guiHeight() - 40) / scale);
         SvgChatLayout viewport = size(mc);
@@ -156,26 +159,36 @@ public final class SvgChatRenderer {
         }
     }
 
+    public record Preview(SvgImage image, int width, int height) {
+        public void draw(GuiGraphicsExtractor graphics, int x, int y, int alpha) {
+            drawImage(graphics, image, x, y, width, height, alpha, System.currentTimeMillis(), 1f);
+        }
+    }
+
+    public static Preview islandPreview(Minecraft mc) {
+        if (!SvgImage.Draft.has() || !(mc.gui.screen() instanceof ChatScreen chat)
+                || !(chat.getFocused() instanceof EditBox input) || !input.isVisible() || !SvgInChatModule.enabled()) return null;
+        return preview(mc, input, size(mc));
+    }
+
+    private static Preview preview(Minecraft mc, EditBox input, SvgChatLayout size) {
+        SvgImage image = SvgImage.Draft.nearest(input.getValue(), input.getCursorPosition());
+        if (image == null) return null;
+        float scale = size.previewScale(mc.options.chatScale().get().floatValue());
+        return new Preview(image, Math.max(1, Math.round(size.width() * scale)),
+                Math.max(1, Math.round(size.height() * scale)));
+    }
+
     public static void drawDraft(GuiGraphicsExtractor graphics, Minecraft mc, EditBox input) {
         if (!SvgImage.Draft.has() || !input.isVisible()) return;
         String value = input.getValue();
-        int cursor = input.getCursorPosition();
         int first = ((EditBoxAccessor) input).kwrg$getDisplayPos();
         var font = mc.fontFilterFishy;
         int end = first + font.plainSubstrByWidth(value.substring(first), input.getInnerWidth()).length();
         SvgChatLayout size = size(mc);
-        float scale = size.previewScale(mc.options.chatScale().get().floatValue());
+        Preview preview = preview(mc, input, size);
+        if (preview == null) return;
         long now = System.currentTimeMillis();
-        int nearest = -1;
-        for (int i = 0; i < value.length(); i++) {
-            if (SvgImage.Draft.get(value.charAt(i)) == null) continue;
-            if (nearest < 0 || Math.abs(i + 1 - cursor) < Math.abs(nearest + 1 - cursor)) nearest = i;
-        }
-        if (nearest < 0) return;
-        SvgImage preview = SvgImage.Draft.get(value.charAt(nearest));
-        // 将预览尺寸对齐到整数 GUI 像素，避免小数矩阵缩放导致 Scissor 边缘裁切和重采样发虚。
-        int previewW = Math.max(1, Math.round(size.width() * scale));
-        int previewH = Math.max(1, Math.round(size.height() * scale));
         for (int i = first; i < end; i++) {
             SvgImage image = SvgImage.Draft.get(value.charAt(i));
             if (image == null) continue;
@@ -188,9 +201,9 @@ public final class SvgChatRenderer {
             var pose = graphics.pose();
             pose.pushMatrix();
             try {
-                boolean sharePreview = image == preview;
-                int drawW = sharePreview ? previewW : size.width();
-                int drawH = sharePreview ? previewH : size.height();
+                boolean sharePreview = image == preview.image();
+                int drawW = sharePreview ? preview.width() : size.width();
+                int drawH = sharePreview ? preview.height() : size.height();
                 float factor = Math.min((float) width / drawW, 8f / drawH);
                 pose.translate(x + (width - drawW * factor) / 2, y + (8 - drawH * factor) / 2);
                 pose.scale(factor, factor);
@@ -199,12 +212,5 @@ public final class SvgChatRenderer {
                 pose.popMatrix();
             }
         }
-
-        // 预览固定在输入栏右上方，直接使用整数 GUI 坐标绘制与裁剪。
-        int padding = SvgChatLayout.PREVIEW_PADDING;
-        int boxX = graphics.guiWidth() - INDENT - previewW - padding;
-        int boxY = input.getY() - 6 - previewH - padding;
-        graphics.fill(boxX - padding, boxY - padding, boxX + previewW + padding, boxY + previewH + padding, 0xE0101216);
-        drawImage(graphics, preview, boxX, boxY, previewW, previewH, 255, now, 1f);
     }
 }

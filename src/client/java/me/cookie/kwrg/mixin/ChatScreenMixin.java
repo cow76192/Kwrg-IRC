@@ -79,8 +79,7 @@ public class ChatScreenMixin {
         this.kwrg$historyMoved = next != this.historyPos;
         if (this.kwrg$historyMoved && this.historyPos == size) {
             // 首次离开当前输入草稿进入历史记录时，保存其中的 SVG 图片快照。
-            SvgMessage current = SvgMessage.fromDraft(this.input.getValue());
-            this.kwrg$draftBuffer = current.images().isEmpty() ? null : current;
+            this.kwrg$draftBuffer = SvgImage.Draft.snapshot(this.input.getValue());
         }
     }
 

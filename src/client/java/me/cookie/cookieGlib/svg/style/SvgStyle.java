@@ -226,7 +226,7 @@ public final class SvgStyle {
             "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
-            "opacity", "display", "clip-path", "mask", "filter", "stop-color", "stop-opacity", "letter-spacing"
+            "opacity", "display", "clip-path", "mask", "mask-type", "filter", "stop-color", "stop-opacity", "letter-spacing"
     );
 
     private static final Map<String, Color> NAMED = namedColors();

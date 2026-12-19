@@ -1,6 +1,7 @@
 package me.cookie.kwrg;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.TpsTracker;
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.IrcCommand;
@@ -101,8 +102,8 @@ public class CookieMain implements ClientModInitializer {
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
             String configuredFont = FontModule.CONFIG.get().guiFont;
-            if (configuredFont != null && !configuredFont.isBlank() && !me.cookie.kwrg.gui.util.FontManagerHelper.DEFAULT_FONT.equalsIgnoreCase(configuredFont)) {
-                me.cookie.kwrg.gui.util.FontManagerHelper.applyFont(configuredFont);
+            if (configuredFont != null && !configuredFont.isBlank() && !FontManagerHelper.DEFAULT_FONT.equalsIgnoreCase(configuredFont)) {
+                FontManagerHelper.applyFont(configuredFont);
             }
         });
 
@@ -116,19 +117,19 @@ public class CookieMain implements ClientModInitializer {
             IrcClient.disconnect();
             GemstoneESPManager.onDisconnect();
             WormLavaESPManager.onDisconnect();
-            me.cookie.kwrg.irc.manager.IrcCapeManager.clearAll();
+            IrcCapeManager.clearAll();
         });
 
         ClientEntityEvents.ENTITY_LOAD.register((entity, world) -> {
             if (entity instanceof Player player && player != Minecraft.getInstance().player) {
                 PlayerCustomizationManager.preloadIrcPlayer(player.getGameProfile().name());
-                me.cookie.kwrg.irc.manager.IrcCapeManager.onEntityLoad(player);
+                IrcCapeManager.onEntityLoad(player);
             }
         });
 
         ClientEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
             if (entity instanceof Player player && player != Minecraft.getInstance().player) {
-                me.cookie.kwrg.irc.manager.IrcCapeManager.onEntityUnload(player);
+                IrcCapeManager.onEntityUnload(player);
             }
         });
 

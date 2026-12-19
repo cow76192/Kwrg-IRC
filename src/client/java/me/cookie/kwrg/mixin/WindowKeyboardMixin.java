@@ -1,5 +1,6 @@
 package me.cookie.kwrg.mixin;
 
+import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.window.render.WorldWindow;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
@@ -21,10 +22,10 @@ public abstract class WindowKeyboardMixin {
             ci.cancel();
             return;
         }
-        // 聊天界面收到按键时已无法区分首次按下和长按连发，在分发前过滤粘贴连发。
-        if (action == GLFW.GLFW_REPEAT && event.isPaste() && Minecraft.getInstance().gui.screen() instanceof ChatScreen) {
-            ci.cancel();
-        }
+        // 仅拦截 SVG 的长按连发，普通文字继续按原版逻辑粘贴。
+        if (action != GLFW.GLFW_REPEAT || !event.isPaste()) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gui.screen() instanceof ChatScreen && SvgImage.Draft.looksLikeSvg(mc.keyboardHandler.getClipboard())) ci.cancel();
     }
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
     private void kwrg$windowCharacter(long window, CharacterEvent event, CallbackInfo ci) {

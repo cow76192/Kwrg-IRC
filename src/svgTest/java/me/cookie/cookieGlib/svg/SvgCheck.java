@@ -28,6 +28,8 @@ public final class SvgCheck {
         dashBudget();
         filterBudget();
         gradientTransforms();
+        gradientReferences();
+        maskAnimationAndColor();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -862,6 +864,69 @@ public final class SvgCheck {
                         actual.getRGB(0, 0, 256, 256, null, 0, 256)), "含滤镜缓存的软件播放帧与直接绘制一致");
             }
         }).orTimeout(3, TimeUnit.SECONDS).join();
+    }
+
+    private static void gradientReferences() {
+        String svg = """
+                <svg xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 20 10">
+                  <defs>
+                    <linearGradient id="base" gradientUnits="userSpaceOnUse" x2="0" y2="6"
+                            gradientTransform="translate(0 1)">
+                      <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                    <linearGradient id="middle" xlink:href="#base" y2="8"/>
+                    <linearGradient id="derived" href="#middle"/>
+                    <linearGradient id="local" href="#base"><stop stop-color="lime"/></linearGradient>
+                    <linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/>
+                    <radialGradient id="radial" cx=".25" cy=".5" r=".2" href="#base"
+                            gradientUnits="objectBoundingBox" gradientTransform="translate(0 0)"/>
+                    <radialGradient id="center" href="#radial"/>
+                  </defs>
+                  <rect width="20" height="10" fill="url(#derived)"/>
+                </svg>""";
+        BufferedImage inherited = render(svg);
+        BufferedImage explicit = render(svg.replace("href=\"#middle\"", """
+                href="#base" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 1)" x2="0" y2="8"
+                """));
+        for (int y = 0; y < 10; y++) pixel(inherited, 12, y, explicit.getRGB(12, y));
+        pixel(inherited, 12, 0, 0xffff0000);
+        pixel(inherited, 12, 9, 0xff0000ff);
+        pixel(render(svg.replace("#derived", "#local")), 5, 5, 0xff00ff00);
+        pixel(render(svg.replace("#derived", "#a")), 5, 5, 0);
+        pixel(render(svg.replace("#derived", "#center")), 5, 5, 0xffff0000);
+    }
+
+    private static void maskAnimationAndColor() {
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs><mask id="m"><rect width="100" height="100" fill="white">
+                    <animate attributeName="x" from="0" to="100" dur="1s"/>
+                  </rect></mask></defs>
+                  <g opacity=".5"><rect width="100" height="100" fill="red" mask="url(#m)"/></g>
+                </svg>""");
+        var playback = new SvgRenderer.Playback(doc, 100, 100);
+        pixel(playback.frame(0), 25, 50, 0x80ff0000);
+        BufferedImage moved = playback.frame(500);
+        pixel(moved, 25, 50, 0);
+        pixel(moved, 75, 50, 0x80ff0000);
+        pixel(SvgRenderer.render(doc, 100, 100, 500, false, false), 25, 50, 0);
+        pixel(playback.frame(0), 25, 50, 0x80ff0000);
+        String colors = """
+                <svg viewBox="0 0 20 10">
+                  <mask id="m">
+                    <rect width="5" height="10" fill="red"/>
+                    <rect x="5" width="5" height="10" fill="lime"/>
+                    <rect x="10" width="5" height="10" fill="blue"/>
+                    <rect x="15" width="5" height="10" fill="red" opacity=".5"/>
+                  </mask>
+                  <rect width="20" height="10" fill="black" mask="url(#m)"/>
+                </svg>""";
+        BufferedImage image = render(colors);
+        pixel(image, 2, 5, 54 << 24);
+        pixel(image, 7, 5, 182 << 24);
+        pixel(image, 12, 5, 18 << 24);
+        pixel(image, 17, 5, 27 << 24);
+        pixel(render(colors.replace("<mask ", "<mask mask-type='alpha' ")), 2, 5, 0xff000000);
     }
 
     private static void gradientTransforms() {

@@ -104,6 +104,7 @@ public final class SvgRenderer {
         private final BufferedImage canvas;
         private final Map<SvgNode, Layer> layers = new IdentityHashMap<>();
         private final boolean enabled;
+        private final boolean dynamicMasks;
         private int pixels;
         private boolean recorded;
 
@@ -113,6 +114,8 @@ public final class SvgRenderer {
             // 样式表动画和超出图案预算的文档可能依赖帧内的求值顺序。
             enabled = document.animations().isEmpty() && document.root().index().values().stream()
                     .filter(n -> "pattern".equals(n.tag())).count() <= MAX_PATTERNS;
+            dynamicMasks = document.root().index().values().stream()
+                    .anyMatch(node -> "mask".equals(node.tag()) && !fixed(node));
         }
 
         /** 返回独占的临时画布。调用方必须在下一帧开始前完成像素读取或上传。 */
@@ -135,6 +138,8 @@ public final class SvgRenderer {
         }
 
         private void remember(SvgNode node, BufferedImage image, Budget before) {
+            // 蒙版定义在目标子树之外。祖先图层也可能间接使用动画蒙版。
+            if (dynamicMasks && before.masks() != MASK_APPLIES.get()[0]) return;
             int size = image.getWidth() * image.getHeight();
             if (layers.size() >= 16 || pixels + size > Math.min(2 * canvas.getWidth() * canvas.getHeight(), MAX_IMAGE_PIXELS)
                     || !fixed(node)) return;
@@ -505,7 +510,7 @@ public final class SvgRenderer {
         }
 
         if (maskRef != null) {
-            layer = applyMask(document, maskRef, layer, area, g.getTransform(), viewport, depth + 1);
+            layer = applyMask(document, maskRef, layer, area, g.getTransform(), viewport, depth + 1, timeMs);
         }
 
         if (filter == null) return layer;
@@ -1105,7 +1110,8 @@ public final class SvgRenderer {
     }
 
     private static BufferedImage applyMask(SvgParser.Document document, String reference, BufferedImage content,
-                                          Rectangle2D clipBounds, AffineTransform layerTransform, Viewport viewport, int depth) {
+                                          Rectangle2D clipBounds, AffineTransform layerTransform, Viewport viewport,
+                                          int depth, long timeMs) {
         SvgNode maskNode = resolve(document, reference);
         if (maskNode == null || depth > MAX_NESTING) {
             return content;
@@ -1122,6 +1128,7 @@ public final class SvgRenderer {
 
         BufferedImage mask = new BufferedImage(content.getWidth(), content.getHeight(), BufferedImage.TYPE_INT_ARGB);
         Graphics2D mg = mask.createGraphics();
+        boolean alphaOnly;
         try {
             mg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             mg.setComposite(AlphaComposite.Clear);
@@ -1134,8 +1141,9 @@ public final class SvgRenderer {
             mg.transform(base);
 
             SvgStyle style = SvgStyle.definition(maskNode, document.rules());
+            alphaOnly = "alpha".equals(style.get("mask-type"));
             for (SvgNode child : maskNode.children()) {
-                draw(mg, document, child, style, 0L, depth, viewport, null);
+                draw(mg, document, child, style, timeMs, depth, viewport, null);
             }
         } finally {
             mg.dispose();
@@ -1150,9 +1158,10 @@ public final class SvgRenderer {
             if ((src >>> 24) == 0) continue;
 
             int msk = maskPixels[i];
-            int luminance = Math.max(Math.max((msk >> 16) & 0xFF, (msk >> 8) & 0xFF), msk & 0xFF);
-            int alpha = (msk >>> 24) * luminance / 255;
-            int outAlpha = (src >>> 24) * alpha / 255;
+            // 默认蒙版按亮度加权，再乘蒙版和内容的透明度。显式 alpha 蒙版忽略颜色。
+            int luminance = alphaOnly ? 255 : (2126 * (msk >> 16 & 255) + 7152 * (msk >> 8 & 255)
+                    + 722 * (msk & 255) + 5000) / 10000;
+            int outAlpha = ((src >>> 24) * (msk >>> 24) * luminance + 32512) / 65025;
             pixels[i] = (outAlpha << 24) | (src & 0x00FFFFFF);
         }
         return content;

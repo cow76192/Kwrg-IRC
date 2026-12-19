@@ -33,6 +33,8 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 
 import static me.cookie.kwrg.irc.manager.ChatWaypointManager.MAX_COORD;
 import static me.cookie.kwrg.module.modules.config.LoadModule.*;
@@ -61,7 +63,7 @@ public class IrcCommand {
             }
         }
 
-        for (net.minecraft.resources.Identifier id : net.minecraft.core.registries.BuiltInRegistries.ITEM.keySet()) {
+        for (Identifier id : BuiltInRegistries.ITEM.keySet()) {
             String full = id.toString();
             String path = id.getPath();
             if (full.startsWith(remaining)) {
@@ -289,7 +291,7 @@ public class IrcCommand {
                         })
                 )
                 .executes(context -> {
-                    ChatNotifier.send("§c[IRC] 用法: /ic <消息内容>", NotificationType.ERR);
+                    ChatNotifier.sendInChatScreen("§c[IRC] 用法: /ic <消息内容>");
                     return 0;
                 })
         );
@@ -302,7 +304,7 @@ public class IrcCommand {
                         })
                 )
                 .executes(context -> {
-                    ChatNotifier.send("§c[IRC] 用法: /icall <消息内容> (强制发送至公共大厅)", NotificationType.ERR);
+                    ChatNotifier.sendInChatScreen("§c[IRC] 用法: /icall <消息内容> (强制发送至公共大厅)");
                     return 0;
                 })
         );

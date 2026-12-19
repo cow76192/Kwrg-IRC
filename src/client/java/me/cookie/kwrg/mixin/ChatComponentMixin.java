@@ -3,6 +3,8 @@ package me.cookie.kwrg.mixin;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.util.FormattedCharSequence;
@@ -37,7 +39,7 @@ public abstract class ChatComponentMixin {
             method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;IIILnet/minecraft/client/gui/components/ChatComponent$DisplayMode;Z)V",
             at = @At("TAIL")
     )
-    private void kwrg$drawSvgMessages(net.minecraft.client.gui.GuiGraphicsExtractor graphics, net.minecraft.client.gui.Font font,
+    private void kwrg$drawSvgMessages(GuiGraphicsExtractor graphics, Font font,
                                       int guiTicks, int mouseX, int mouseY, ChatComponent.DisplayMode mode,
                                       boolean changeCursorOnInsertions, CallbackInfo ci) {
         if (mode == null) {
@@ -65,8 +67,6 @@ public abstract class ChatComponentMixin {
             return;
         }
 
-        ChatNotifier.onMessageAdded(message);
-
         boolean withSvg = SvgChatRenderer.hasImages(message);
         if (withSvg || ChatNotifier.hasAnimation(message)) {
             ci.cancel();
@@ -74,7 +74,7 @@ public abstract class ChatComponentMixin {
             int maxWidth = Mth.floor((double) this.getWidth() / this.getScale());
             List<FormattedCharSequence> lines = withSvg
                     ? SvgChatRenderer.splitLines(message, minecraft, maxWidth)
-                    : message.splitLines(this.minecraft.font, maxWidth);
+                    : ChatNotifier.splitLines(message, this.minecraft.font, maxWidth);
             boolean chatting = this.isChatFocused();
 
             for (int i = 0; i < lines.size(); ++i) {
@@ -85,8 +85,7 @@ public abstract class ChatComponentMixin {
                 }
 
                 boolean endOfEntry = (i == lines.size() - 1);
-                FormattedCharSequence dynamicLine = withSvg ? line : ChatNotifier.createDynamicLine(message, i, line);
-                this.trimmedMessages.addFirst(new GuiMessage.Line(message, dynamicLine, endOfEntry));
+                this.trimmedMessages.addFirst(new GuiMessage.Line(message, line, endOfEntry));
             }
 
             while (this.trimmedMessages.size() > 100) {
