@@ -1,11 +1,16 @@
 package me.cookie.kwrg.util;
 
+import com.google.common.collect.MapMaker;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.gui.notification.NotificationType;
+import me.cookie.kwrg.irc.manager.NickManager;
 import me.cookie.kwrg.irc.manager.WaypointManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -14,11 +19,12 @@ import net.minecraft.util.FormattedCharSequence;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class ChatNotifier {
 
@@ -31,13 +37,8 @@ public class ChatNotifier {
     }
 
     private static final Queue<Component> PENDING_MESSAGES = new ConcurrentLinkedQueue<>();
-    private static final Pattern URL_PATTERN = Pattern.compile(
-            "https?://[a-zA-Z0-9-._~:/?#\\[\\]@!$&'()*+,;=%]+",
-            Pattern.CASE_INSENSITIVE
-    );
 
-    private record StyledPart(Style style, String text) {}
-    private record UrlRange(int start, int end, String cleanUrl, URI uri) {}
+    private record UrlRange(int start, int end, ClickEvent.OpenUrl click, HoverEvent.ShowText hover) {}
 
     public static void sendInChatScreen(String text) {
         if (text == null || text.isEmpty()) return;
@@ -46,93 +47,68 @@ public class ChatNotifier {
 
     public static void sendInChatScreen(Component component) {
         if (component == null) return;
-        Component protectedComp = me.cookie.kwrg.irc.manager.NickManager.protectComponent(component);
-        Component parsed = parseUrls(protectedComp);
-        PENDING_MESSAGES.offer(parsed);
+        sendRawInChatScreen(parseUrls(NickManager.protectComponent(component)));
+    }
+
+    public static void sendRawInChatScreen(Component component) {
+        if (component == null) return;
+        PENDING_MESSAGES.offer(component);
         Minecraft.getInstance().execute(ChatNotifier::flush);
     }
 
     public static Component parseUrls(Component component) {
-        String fullText = component.getString();
-        Matcher matcher = URL_PATTERN.matcher(fullText);
-        if (!matcher.find()) {
-            return component;
-        }
+        return applyLinks(component, links(component.getString()));
+    }
 
+    private static List<UrlRange> links(String text) {
+        if (!text.contains("://")) return List.of();
         List<UrlRange> ranges = new ArrayList<>();
-        matcher.reset();
+        Matcher matcher = ChatText.URL.matcher(text);
         while (matcher.find()) {
-            String rawUrl = matcher.group();
-            String cleanUrl = rawUrl.replaceAll("§[0-9a-fk-or]", "").trim();
+            String url = matcher.group();
             try {
-                URI uri = URI.create(cleanUrl);
-                ranges.add(new UrlRange(matcher.start(), matcher.end(), cleanUrl, uri));
-            } catch (Exception ignored) {
+                URI uri = URI.create(url);
+                if (uri.getRawAuthority() == null) continue;
+                ranges.add(new UrlRange(matcher.start(), matcher.end(), new ClickEvent.OpenUrl(uri),
+                        new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + url))));
+            } catch (IllegalArgumentException ignored) {
+                // 无效地址保留为普通文字。
             }
         }
+        return ranges;
+    }
 
-        if (ranges.isEmpty()) {
-            return component;
-        }
-
-        List<StyledPart> parts = new ArrayList<>();
-        component.visit((style, text) -> {
-            if (!text.isEmpty()) {
-                parts.add(new StyledPart(style, text));
-            }
-            return Optional.empty();
-        }, Style.EMPTY);
-
+    // 渐变色会把同一链接拆成许多组件。按文本偏移顺序遍历，复用解析好的点击和悬停事件。
+    private static Component applyLinks(Component component, List<UrlRange> ranges) {
+        if (ranges.isEmpty()) return component;
         MutableComponent root = Component.empty();
-        int globalIndex = 0;
+        component.visit(new FormattedText.StyledContentConsumer<Void>() {
+            private int offset;
+            private int index;
 
-        for (StyledPart part : parts) {
-            Style baseStyle = part.style();
-            String text = part.text();
-            int textLen = text.length();
-            int partStart = globalIndex;
-            int partEnd = globalIndex + textLen;
-            globalIndex += textLen;
-
-            int localOffset = 0;
-            while (localOffset < textLen) {
-                int currentGlobal = partStart + localOffset;
-
-                UrlRange activeRange = null;
-                for (UrlRange range : ranges) {
-                    if (currentGlobal >= range.start() && currentGlobal < range.end()) {
-                        activeRange = range;
-                        break;
-                    }
-                }
-
-                if (activeRange != null) {
-                    int subEndInGlobal = Math.min(partEnd, activeRange.end());
-                    int subLength = subEndInGlobal - currentGlobal;
-                    String slice = text.substring(localOffset, localOffset + subLength);
-
-                    Style urlStyle = baseStyle
-                            .withClickEvent(new ClickEvent.OpenUrl(activeRange.uri()))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + activeRange.cleanUrl())));
-
-                    root.append(Component.literal(slice).setStyle(urlStyle));
-                    localOffset += subLength;
-                } else {
-                    int nextUrlStart = partEnd;
-                    for (UrlRange range : ranges) {
-                        if (range.start() > currentGlobal && range.start() < nextUrlStart) {
-                            nextUrlStart = range.start();
+            @Override
+            public Optional<Void> accept(Style style, String text) {
+                int end = offset + text.length();
+                for (int pos = offset; pos < end;) {
+                    while (index < ranges.size() && ranges.get(index).end() <= pos) index++;
+                    int next = end;
+                    Style current = style;
+                    if (index < ranges.size()) {
+                        UrlRange range = ranges.get(index);
+                        if (pos < range.start()) {
+                            next = Math.min(next, range.start());
+                        } else {
+                            next = Math.min(next, range.end());
+                            current = style.withClickEvent(range.click()).withHoverEvent(range.hover());
                         }
                     }
-                    int subLength = nextUrlStart - currentGlobal;
-                    String slice = text.substring(localOffset, localOffset + subLength);
-
-                    root.append(Component.literal(slice).setStyle(baseStyle));
-                    localOffset += subLength;
+                    root.append(Component.literal(text.substring(pos - offset, next - offset)).setStyle(current));
+                    pos = next;
                 }
+                offset = end;
+                return Optional.empty();
             }
-        }
-
+        }, Style.EMPTY);
         return root;
     }
 
@@ -218,133 +194,76 @@ public class ChatNotifier {
         }
     }
 
-    private static Component buildSegment(AnimatedSegment segment) {
-        String safeText = me.cookie.kwrg.irc.manager.NickManager.protectText(segment.text());
-        if (!segment.isRaw()) {
-            Component styled = ColorUtil.applyStyle(safeText, segment.styleConfig());
-            return segment.overrideStyle() == null ? styled : styled.copy().setStyle(segment.overrideStyle());
-        }
-        MutableComponent part = Component.literal(safeText);
-        if (segment.overrideStyle() != null) part.setStyle(segment.overrideStyle());
-        return part;
+    // 以组件身份绑定动画。相同正文、历史重排和异步插入的图片不会串用动画。
+    private static final Map<Component, List<Supplier<Component>>> ANIMATIONS = new MapMaker().weakKeys().makeMap();
+
+    private static Component buildSegment(AnimatedSegment segment, String text) {
+        Component part = segment.isRaw() ? Component.literal(text) : ColorUtil.applyStyle(text, segment.styleConfig());
+        return segment.overrideStyle() == null ? part : part.copy().setStyle(segment.overrideStyle());
     }
 
-    private static final Queue<List<AnimatedSegment>> PENDING_ANIMATIONS = new ConcurrentLinkedQueue<>();
-    private static final java.util.Map<net.minecraft.client.multiplayer.chat.GuiMessage, List<AnimatedSegment>> ACTIVE_ANIMATIONS = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 普通消息和图片之间的每一段文字共用这条排版路径。 */
+    public static Component composeSegments(List<AnimatedSegment> segments) {
+        MutableComponent root = Component.empty();
+        List<Supplier<Component>> frames = null;
+        for (AnimatedSegment segment : segments) {
+            String text = ChatText.outsideLinks(segment.text(), NickManager::protectText);
+            Component part = buildSegment(segment, text);
+            List<UrlRange> urls = text.contains("://") ? links(part.getString()) : List.of();
+            Component initial = applyLinks(part, urls);
+            if (!segment.isRaw() && ColorUtil.isAnimatedStyle(segment.styleConfig())) {
+                if (frames == null) {
+                    frames = new ArrayList<>(segments.size());
+                    for (Component fixed : root.getSiblings()) frames.add(() -> fixed);
+                }
+                frames.add(() -> applyLinks(buildSegment(segment, text), urls));
+            } else if (frames != null) {
+                frames.add(() -> initial);
+            }
+            root.append(initial);
+        }
+        if (frames != null) ANIMATIONS.put(root, frames);
+        return root;
+    }
 
     public static void sendAnimatedInChatScreen(List<AnimatedSegment> segments) {
         if (segments == null || segments.isEmpty()) return;
+        sendRawInChatScreen(composeSegments(segments));
+    }
 
-        MutableComponent root = Component.empty();
-        boolean hasAnimation = false;
+    public static boolean hasAnimation(GuiMessage message) {
+        return ANIMATIONS.containsKey(message.content());
+    }
 
-        for (AnimatedSegment seg : segments) {
-            root.append(buildSegment(seg));
-            if (!seg.isRaw() && ColorUtil.isAnimatedStyle(seg.styleConfig())) {
-                hasAnimation = true;
+    public static List<FormattedCharSequence> splitLines(GuiMessage message, Font font, int width) {
+        List<FormattedCharSequence> lines = message.splitLines(font, width);
+        var frames = ANIMATIONS.get(message.content());
+        if (frames == null || lines.isEmpty()) return lines;
+
+        // 每段只在可见时更新，各行共享同一帧。窗口宽度变化时会重新排版并生成新的缓存。
+        class FrameLines {
+            long updated = System.nanoTime();
+            List<FormattedCharSequence> current = lines;
+
+            FormattedCharSequence line(int index) {
+                long now = System.nanoTime();
+                if (now - updated >= 25_000_000L) {
+                    MutableComponent root = Component.empty();
+                    for (var frame : frames) root.append(frame.get());
+                    current = new GuiMessage(message.addedTime(), root, message.signature(), message.source(), message.tag())
+                            .splitLines(font, width);
+                    updated = now;
+                }
+                return index < current.size() ? current.get(index) : lines.get(index);
             }
         }
-
-        Component parsed = parseUrls(root);
-
-        if (hasAnimation) {
-            PENDING_ANIMATIONS.offer(segments);
+        FrameLines cache = new FrameLines();
+        List<FormattedCharSequence> animated = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) {
+            int index = i;
+            animated.add(sink -> cache.line(index).accept(sink));
         }
-
-        PENDING_MESSAGES.offer(parsed);
-        Minecraft.getInstance().execute(ChatNotifier::flush);
-    }
-
-    public static void onMessageAdded(net.minecraft.client.multiplayer.chat.GuiMessage message) {
-        List<AnimatedSegment> segs = PENDING_ANIMATIONS.poll();
-        if (segs != null) {
-            ACTIVE_ANIMATIONS.put(message, segs);
-            if (ACTIVE_ANIMATIONS.size() > 150) {
-                ACTIVE_ANIMATIONS.clear();
-            }
-        }
-    }
-
-    public static Component getAnimatedFrame(net.minecraft.client.multiplayer.chat.GuiMessage msg) {
-        List<AnimatedSegment> segs = ACTIVE_ANIMATIONS.get(msg);
-        if (segs == null) return null;
-
-        MutableComponent root = Component.empty();
-        for (AnimatedSegment seg : segs) {
-            root.append(buildSegment(seg));
-        }
-        return parseUrls(root);
-    }
-
-    public static void updateMessageBinding(net.minecraft.client.multiplayer.chat.GuiMessage oldMsg, net.minecraft.client.multiplayer.chat.GuiMessage newMsg) {
-        List<AnimatedSegment> segs = ACTIVE_ANIMATIONS.remove(oldMsg);
-        if (segs != null) {
-            ACTIVE_ANIMATIONS.put(newMsg, segs);
-        }
-    }
-
-    private static class MessageLineCache {
-        long lastUpdateTime;
-        List<FormattedCharSequence> lines;
-    }
-
-    private static final java.util.Map<net.minecraft.client.multiplayer.chat.GuiMessage, MessageLineCache> DYNAMIC_LINE_CACHE = new java.util.WeakHashMap<>();
-
-    public static int getChatMaxWidth(Minecraft mc) {
-        if (mc == null || mc.options == null) return 320;
-        double chatWidthOpt = mc.options.chatWidth().get();
-        double chatScale = mc.options.chatScale().get();
-        if (chatScale <= 0.0) chatScale = 1.0;
-
-        int chatWidth = net.minecraft.client.gui.components.ChatComponent.getWidth(chatWidthOpt);
-        return net.minecraft.util.Mth.ceil((float) chatWidth / (float) chatScale);
-    }
-
-    public static boolean hasAnimation(net.minecraft.client.multiplayer.chat.GuiMessage msg) {
-        return msg != null && ACTIVE_ANIMATIONS.containsKey(msg);
-    }
-
-    public static FormattedCharSequence createDynamicLine(
-            net.minecraft.client.multiplayer.chat.GuiMessage parent,
-            int lineIndex,
-            FormattedCharSequence fallback
-    ) {
-        return sink -> {
-            FormattedCharSequence currentFrameLine = getLineForFrame(parent, lineIndex);
-            if (currentFrameLine != null) {
-                return currentFrameLine.accept(sink);
-            }
-            return fallback.accept(sink);
-        };
-    }
-
-    private static FormattedCharSequence getLineForFrame(net.minecraft.client.multiplayer.chat.GuiMessage parent, int lineIndex) {
-        long now = System.currentTimeMillis();
-        MessageLineCache cache = DYNAMIC_LINE_CACHE.get(parent);
-
-        if (cache == null || now - cache.lastUpdateTime >= 25L) {
-            Component animatedFrame = getAnimatedFrame(parent);
-            if (animatedFrame == null) {
-                return null;
-            }
-
-            Minecraft mc = Minecraft.getInstance();
-            int maxWidth = getChatMaxWidth(mc);
-
-            if (parent.tag() != null && parent.tag().icon() != null) {
-                maxWidth -= parent.tag().icon().width + 4 + 2;
-            }
-
-            cache = new MessageLineCache();
-            cache.lastUpdateTime = now;
-            cache.lines = net.minecraft.client.gui.components.ComponentRenderUtils.wrapComponents(animatedFrame, maxWidth, mc.font);
-            DYNAMIC_LINE_CACHE.put(parent, cache);
-        }
-
-        if (cache.lines != null && lineIndex >= 0 && lineIndex < cache.lines.size()) {
-            return cache.lines.get(lineIndex);
-        }
-        return null;
+        return animated;
     }
 
     public static void flush() {

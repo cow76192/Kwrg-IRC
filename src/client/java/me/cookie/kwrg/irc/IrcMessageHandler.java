@@ -1,20 +1,35 @@
 package me.cookie.kwrg.irc;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
+import me.cookie.kwrg.irc.manager.IrcCapeManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.module.ModuleManager;
+import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.module.modules.style.ChatModule;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
+import me.cookie.kwrg.util.svg.SvgMessage;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
+import me.cookie.kwrg.util.TotemAnimationManager;
+import me.cookie.kwrg.util.skyblock.SkyblockItemHelper;
 import me.cookie.kwrg.irc.manager.ChatWaypointManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.*;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -162,7 +177,7 @@ public class IrcMessageHandler {
                 String formattedRank = formatRankWithBrackets(rank);
                 IrcClient.sendHideArmorSync();
                 if (!user.equalsIgnoreCase(mc.getUser().getName())) IrcClient.sendScaleSync();
-                me.cookie.kwrg.irc.manager.IrcGlowManager.addPlayer(user);
+                IrcGlowManager.addPlayer(user);
                 ChatNotifier.sendInChatScreen("§e[IRC] " + (formattedRank.isEmpty() ? "" : formattedRank + " ") + "§f" + user + " §a加入了 IRC!");
                 return;
             }
@@ -173,8 +188,8 @@ public class IrcMessageHandler {
 
                 HideArmorManager.setRemotePlayerHideArmor(user, false);
                 PlayerCustomizationManager.setRemoteModelAppearance(user, 1.0f, false);
-                me.cookie.kwrg.irc.manager.IrcGlowManager.removePlayer(user);
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handlePlayerLeave(senderUuid, user);
+                IrcGlowManager.removePlayer(user);
+                IrcCapeManager.handlePlayerLeave(senderUuid, user);
 
                 ChatNotifier.sendInChatScreen("§7[IRC] 玩家 §f" + user + " §7退出了 IRC");
                 return;
@@ -182,15 +197,15 @@ public class IrcMessageHandler {
 
             if ("online_list".equalsIgnoreCase(type)) {
                 int count = obj.has("count") ? obj.get("count").getAsInt() : 0;
-                com.google.gson.JsonArray array = obj.getAsJsonArray("players");
-                java.util.List<String> list = new java.util.ArrayList<>();
+                JsonArray array = obj.getAsJsonArray("players");
+                List<String> list = new ArrayList<>();
                 if (array != null) {
-                    for (com.google.gson.JsonElement el : array) {
+                    for (JsonElement el : array) {
                         list.add(el.getAsString());
                     }
                 }
 
-                boolean isFromGui = me.cookie.kwrg.module.ModuleManager.updateOnlinePlayers(list);
+                boolean isFromGui = ModuleManager.updateOnlinePlayers(list);
                 if (isFromGui) {
                     return;
                 }
@@ -204,7 +219,7 @@ public class IrcMessageHandler {
             if ("cape_check_result".equalsIgnoreCase(type)) {
                 String hash = obj.has("hash") ? obj.get("hash").getAsString() : "";
                 boolean exists = obj.has("exists") && obj.get("exists").getAsBoolean();
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleCheckResult(hash, exists);
+                IrcCapeManager.handleCheckResult(hash, exists);
                 return;
             }
 
@@ -218,14 +233,14 @@ public class IrcMessageHandler {
                     return;
                 }
 
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleRemoteCapeSync(senderUuid, username, hash, fileName);
+                IrcCapeManager.handleRemoteCapeSync(senderUuid, username, hash, fileName);
                 return;
             }
             if ("cape_data".equalsIgnoreCase(type)) {
                 String hash = obj.has("hash") ? obj.get("hash").getAsString() : "";
                 String fileName = obj.has("fileName") ? obj.get("fileName").getAsString() : "";
                 String data = obj.has("data") ? obj.get("data").getAsString() : "";
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleIncomingCapeData(hash, fileName, data);
+                IrcCapeManager.handleIncomingCapeData(hash, fileName, data);
                 return;
             }
 
@@ -239,7 +254,7 @@ public class IrcMessageHandler {
 
                     String rawData = "";
                     if (obj.has("data")) {
-                        com.google.gson.JsonElement dataElem = obj.get("data");
+                        JsonElement dataElem = obj.get("data");
                         if (dataElem.isJsonObject()) {
                             JsonObject dataObj = dataElem.getAsJsonObject();
                             if ("config".equalsIgnoreCase(shareType)) {
@@ -254,12 +269,12 @@ public class IrcMessageHandler {
                         }
                     }
 
-                    me.cookie.kwrg.module.modules.config.ShareModule.PendingShare pending = new me.cookie.kwrg.module.modules.config.ShareModule.PendingShare();
+                    ShareModule.PendingShare pending = new ShareModule.PendingShare();
                     pending.sender = sender;
                     pending.type = type;
                     pending.shareType = shareType;
                     pending.rawData = rawData;
-                    me.cookie.kwrg.module.modules.config.ShareModule.currentPending = pending;
+                    ShareModule.currentPending = pending;
 
                     String typeDesc = switch (shareType.toLowerCase()) {
                         case "config" -> "config";
@@ -321,7 +336,13 @@ public class IrcMessageHandler {
             String prefix = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
             String suffix = obj.has("suffix") ? obj.get("suffix").getAsString() : "";
 
-            displayFormattedMessage(channel, rank, nameStyle, username, chatStyle, content, prefix, suffix);
+            if (obj.has("svg") && SvgInChatModule.enabled()) {
+                SvgChatRenderer.MESSAGES.receive(() -> SvgMessage.read(content, obj),
+                        message -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                                content, prefix, suffix, message));
+            } else {
+                displayFormattedMessage(channel, rank, nameStyle, username, chatStyle, content, prefix, suffix);
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -349,8 +370,22 @@ public class IrcMessageHandler {
         }
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
-        java.util.List<ChatNotifier.AnimatedSegment> segments = new java.util.ArrayList<>();
+    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
+                                               String chatStyle, String content, String prefix, String suffix) {
+        // 仅在前面还有待解码的图片时延后正文，避免后发文字越过图片。
+        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                content, prefix, suffix, null));
+    }
+
+    static void displayLocalMessage(String channel, String rank, String nameStyle, String username,
+                                    String chatStyle, String prefix, String suffix, SvgMessage message) {
+        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                message.content(), prefix, suffix, message));
+    }
+
+    private static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
+                                        String chatStyle, String content, String prefix, String suffix, SvgMessage message) {
+        List<ChatNotifier.AnimatedSegment> segments = new ArrayList<>();
 
         boolean hasChannel = channel != null && !channel.isBlank();
         if (hasChannel) {
@@ -376,6 +411,7 @@ public class IrcMessageHandler {
         if (prefix != null && !prefix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(prefix, "", true));
         }
+        int bodyIndex = segments.size();
         segments.add(new ChatNotifier.AnimatedSegment(body, chatStyle, false));
         if (suffix != null && !suffix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(suffix, "", true));
@@ -383,7 +419,11 @@ public class IrcMessageHandler {
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
 
-        ChatNotifier.sendAnimatedInChatScreen(segments);
+        if (message == null || message.images().isEmpty()) {
+            ChatNotifier.sendAnimatedInChatScreen(segments);
+        } else {
+            SvgChatRenderer.sendMessage(message, segments, bodyIndex);
+        }
         ChatModule.playConfiguredSound();
 
         for (String target : ImportantPlayerModule.CONFIG.get().importantPlayers) {
@@ -396,17 +436,17 @@ public class IrcMessageHandler {
 
     private static void triggerTotemEffect(String sender, String rawItemId) {
         if (rawItemId.startsWith("http://") || rawItemId.startsWith("https://")) {
-            me.cookie.kwrg.util.TotemAnimationManager.playUrlEffect(sender, rawItemId);
+            TotemAnimationManager.playUrlEffect(sender, rawItemId);
             return;
         }
 
-        if (me.cookie.kwrg.util.skyblock.SkyblockItemHelper.isSkyblockItem(rawItemId)) {
+        if (SkyblockItemHelper.isSkyblockItem(rawItemId)) {
             Minecraft mc = Minecraft.getInstance();
             mc.execute(() -> {
                 if (mc.player == null) return;
-                net.minecraft.world.item.ItemStack itemStack = me.cookie.kwrg.util.skyblock.SkyblockItemHelper.resolve(rawItemId);
+                ItemStack itemStack = SkyblockItemHelper.resolve(rawItemId);
                 mc.gameRenderer.displayItemActivation(itemStack);
-                mc.player.playSound(net.minecraft.sounds.SoundEvents.TOTEM_USE, 1.0F, 1.0F);
+                mc.player.playSound(SoundEvents.TOTEM_USE, 1.0F, 1.0F);
 
                 if (!Objects.equals(sender, "server ") && !Objects.equals(sender, "控制台管理员")) {
                     ChatNotifier.sendInChatScreen("§6[IRC] §e" + sender + " §a向你触发了图腾激活效果！(§f" + itemStack.getHoverName().getString() + "§a)");
@@ -420,24 +460,24 @@ public class IrcMessageHandler {
             if (mc.player == null || mc.gameRenderer == null) return;
 
             String fullId = rawItemId.contains(":") ? rawItemId : "minecraft:" + rawItemId;
-            net.minecraft.resources.Identifier id = net.minecraft.resources.Identifier.tryParse(fullId);
+            Identifier id = Identifier.tryParse(fullId);
 
-            java.util.Optional<net.minecraft.world.item.Item> optionalItem = (id == null)
-                    ? java.util.Optional.empty()
-                    : net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(id);
+            Optional<Item> optionalItem = (id == null)
+                    ? Optional.empty()
+                    : BuiltInRegistries.ITEM.getOptional(id);
 
-            if (optionalItem.isEmpty() || (optionalItem.get() == net.minecraft.world.item.Items.AIR && !fullId.equals("minecraft:air"))) {
+            if (optionalItem.isEmpty() || (optionalItem.get() == Items.AIR && !fullId.equals("minecraft:air"))) {
                 String errorReason = "未知的物品 " + rawItemId;
                 ChatNotifier.sendInChatScreen("§c[IRC] 收到来自 §e" + sender + " §c的未知物品: §e" + rawItemId);
                 IrcClient.sendPlayFail(sender, rawItemId, errorReason);
                 return;
             }
 
-            net.minecraft.world.item.Item item = optionalItem.get();
-            net.minecraft.world.item.ItemStack itemStack = new net.minecraft.world.item.ItemStack(item);
+            Item item = optionalItem.get();
+            ItemStack itemStack = new ItemStack(item);
 
             mc.gameRenderer.displayItemActivation(itemStack);
-            mc.player.playSound(net.minecraft.sounds.SoundEvents.TOTEM_USE, 1.0F, 1.0F);
+            mc.player.playSound(SoundEvents.TOTEM_USE, 1.0F, 1.0F);
             ChatNotifier.sendInChatScreen("§6[IRC] §e" + sender + " §a向你触发了图腾激活效果！(§f" + item.getName(itemStack).getString() + "§a)");
         });
     }

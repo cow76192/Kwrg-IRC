@@ -35,6 +35,7 @@ public class ModuleManager {
 
         // --- FUNCTIONS 模块 ---
         register(new HideArmorModule());
+        register(new SvgInChatModule());
         register(new GlowColorModule());
         register(new OnlineModule());
         register(new ImportantPlayerModule());

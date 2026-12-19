@@ -75,6 +75,28 @@ tasks.named('processClientResources') {
 	}
 }
 
+sourceSets {
+	svgTest {
+		compileClasspath += sourceSets.client.output.classesDirs
+		runtimeClasspath += sourceSets.client.output.classesDirs
+	}
+}
+
+dependencies {
+	svgTestImplementation 'com.google.code.gson:gson:2.14.0'
+}
+
+tasks.register('checkSvg', JavaExec) {
+	dependsOn tasks.named('svgTestClasses')
+	classpath = sourceSets.svgTest.runtimeClasspath
+	mainClass = 'me.cookie.cookieGlib.svg.SvgCheck'
+	systemProperty 'java.awt.headless', 'true'
+}
+
+tasks.named('check') {
+	dependsOn tasks.named('checkSvg')
+}
+
 // Local regression checks are optional and are not distributed with the project.
 if (file('gradle/window-checks.gradle').isFile()) {
 	apply from: 'gradle/window-checks.gradle'

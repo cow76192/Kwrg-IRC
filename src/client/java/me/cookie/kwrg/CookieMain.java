@@ -1,6 +1,7 @@
 package me.cookie.kwrg;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.TpsTracker;
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.IrcCommand;
@@ -13,6 +14,7 @@ import me.cookie.kwrg.render.WorldParticleLyricsRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.GreetingManager;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.skyblock.SkyblockItemHelper;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import me.cookie.kwrg.window.render.WorldWindow;
@@ -21,8 +23,12 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.player.Player;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -60,6 +66,12 @@ public class CookieMain implements ClientModInitializer {
         WormLavaESPManager.init();
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ParticleLyricsModule.stop());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> SvgChatRenderer.clear());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SvgChatRenderer.clear());
+        // 资源包与着色器重载时释放 SVG GPU 纹理与管线状态，下一帧自动重建。
+        ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(
+                Identifier.fromNamespaceAndPath(MOD_ID, "svg_compositor"),
+                (ResourceManagerReloadListener) manager -> SvgChatRenderer.reloadResources());
 
         CompletableFuture.runAsync(() -> {
             try {
@@ -90,8 +102,8 @@ public class CookieMain implements ClientModInitializer {
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
             String configuredFont = FontModule.CONFIG.get().guiFont;
-            if (configuredFont != null && !configuredFont.isBlank() && !me.cookie.kwrg.gui.util.FontManagerHelper.DEFAULT_FONT.equalsIgnoreCase(configuredFont)) {
-                me.cookie.kwrg.gui.util.FontManagerHelper.applyFont(configuredFont);
+            if (configuredFont != null && !configuredFont.isBlank() && !FontManagerHelper.DEFAULT_FONT.equalsIgnoreCase(configuredFont)) {
+                FontManagerHelper.applyFont(configuredFont);
             }
         });
 
@@ -105,19 +117,19 @@ public class CookieMain implements ClientModInitializer {
             IrcClient.disconnect();
             GemstoneESPManager.onDisconnect();
             WormLavaESPManager.onDisconnect();
-            me.cookie.kwrg.irc.manager.IrcCapeManager.clearAll();
+            IrcCapeManager.clearAll();
         });
 
         ClientEntityEvents.ENTITY_LOAD.register((entity, world) -> {
             if (entity instanceof Player player && player != Minecraft.getInstance().player) {
                 PlayerCustomizationManager.preloadIrcPlayer(player.getGameProfile().name());
-                me.cookie.kwrg.irc.manager.IrcCapeManager.onEntityLoad(player);
+                IrcCapeManager.onEntityLoad(player);
             }
         });
 
         ClientEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
             if (entity instanceof Player player && player != Minecraft.getInstance().player) {
-                me.cookie.kwrg.irc.manager.IrcCapeManager.onEntityUnload(player);
+                IrcCapeManager.onEntityUnload(player);
             }
         });
 
