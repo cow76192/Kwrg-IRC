@@ -29,6 +29,8 @@ public final class SvgCheck {
         filterBudget();
         gradientTransforms();
         gradientReferences();
+        gradientPercentages();
+        objectBoxClips();
         maskAnimationAndColor();
         layers();
         gpuSubtrees();
@@ -894,6 +896,113 @@ public final class SvgCheck {
         pixel(render(svg.replace("#derived", "#local")), 5, 5, 0xff00ff00);
         pixel(render(svg.replace("#derived", "#a")), 5, 5, 0);
         pixel(render(svg.replace("#derived", "#center")), 5, 5, 0xffff0000);
+    }
+
+    private static void gradientPercentages() {
+        String template = """
+                <svg viewBox="0 0 200 100">
+                  <linearGradient id="base" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+                  </linearGradient>
+                  <%s id="g" href="#base" %s/>
+                  <rect x="20" width="160" height="100" fill="url(#g)"/>
+                </svg>""";
+        String horizontal = template.formatted("linearGradient", "x2='100%'");
+        samePixels(horizontal, template.formatted("linearGradient", "x2='200'"), "水平百分比以视口宽度为基准");
+        samePixels(template.formatted("linearGradient", ""), horizontal, "线性渐变默认终点为 100%");
+        samePixels(template.formatted("linearGradient", "x2='0' y2='100%'"),
+                template.formatted("linearGradient", "x2='0' y2='100'"), "垂直百分比以视口高度为基准");
+        samePixels(template.formatted("radialGradient", ""),
+                template.formatted("radialGradient", "cx='100' cy='50' r='79.0569415'"),
+                "径向渐变默认半径为归一化对角线的一半");
+        samePixels(template.formatted("radialGradient", "cx='40%' cy='60%' fx='30%' fy='50%' r='40%'"),
+                template.formatted("radialGradient", "cx='80' cy='60' fx='60' fy='50' r='63.2455532'"),
+                "径向渐变的焦点和半径使用各自的基准");
+        String nested = horizontal.replace("<rect x=\"20\"", "<svg viewBox='0 0 40 20'><rect")
+                .replace("</svg>", "</svg></svg>");
+        samePixels(nested, nested.replace("100%", "40"), "嵌套 SVG 使用当前视口");
+    }
+
+    private static void samePixels(String first, String second, String message) {
+        BufferedImage a = SvgRenderer.render(SvgParser.parse(first), 100, 50);
+        BufferedImage b = SvgRenderer.render(SvgParser.parse(second), 100, 50);
+        check(Arrays.equals(a.getRGB(0, 0, 100, 50, null, 0, 100),
+                b.getRGB(0, 0, 100, 50, null, 0, 100)), message);
+    }
+
+    private static void objectBoxClips() {
+        String svg = """
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="half" clipPathUnits="objectBoundingBox">
+                    <rect width=".5" height="1"/>
+                  </clipPath>
+                  <rect x="2" y="2" width="12" height="6" transform="translate(2 0)"
+                        fill="red" clip-path="url(#half)"/>
+                </svg>""";
+        BufferedImage clipped = render(svg);
+        pixel(clipped, 4, 2, 0xffff0000);
+        pixel(clipped, 9, 7, 0xffff0000);
+        pixel(clipped, 10, 4, 0);
+        samePixels(svg, svg.replace("width=\".5\" height=\"1\"", "width='50%' height='100%'"),
+                "裁剪内部的百分比使用单位包围盒");
+        samePixels(svg, svg.replace("objectBoundingBox", "userSpaceOnUse")
+                .replace("width=\".5\" height=\"1\"", "x='2' y='2' width='6' height='6'"),
+                "归一化裁剪与用户坐标裁剪等价");
+        BufferedImage instance = render("""
+                <svg viewBox="0 0 20 10">
+                  <symbol id="icon" viewBox="0 0 6 5"><rect width="100%" height="100%" fill="red"/></symbol>
+                  <clipPath id="right" clipPathUnits="objectBoundingBox" transform="translate(.5 0)">
+                    <rect width=".5" height="1"/>
+                  </clipPath>
+                  <use href="#icon" x="4" width="12" height="10" clip-path="url(#right)"/>
+                </svg>""");
+        pixel(instance, 9, 5, 0);
+        pixel(instance, 10, 5, 0xffff0000);
+        pixel(instance, 15, 5, 0xffff0000);
+        BufferedImage text = render("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="left" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+                  <text x="10" y="9" text-anchor="middle" font-size="10" clip-path="url(#left)">HH</text>
+                </svg>""");
+        check(Arrays.stream(text.getRGB(0, 0, 10, 10, null, 0, 10)).anyMatch(pixel -> pixel != 0)
+                && Arrays.stream(text.getRGB(10, 0, 10, 10, null, 0, 10)).allMatch(pixel -> pixel == 0),
+                "居中文字只保留左半边");
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="half" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+                  <g clip-path="url(#half)">
+                    <rect width="10" height="10" fill="red">
+                      <animate attributeName="x" from="0" to="10" dur="1s"/>
+                    </rect>
+                  </g>
+                </svg>""");
+        BufferedImage frame = SvgRenderer.render(moving, 20, 10, 500, false, false);
+        pixel(frame, 5, 5, 0xffff0000);
+        pixel(frame, 9, 5, 0xffff0000);
+        pixel(frame, 10, 5, 0);
+        check(SvgScene.compile(moving, 20, 10) == null, "不能固定随子节点改变的包围盒裁剪");
+
+        var group = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <linearGradient id="g" gradientUnits="userSpaceOnUse" x2="100%">
+                    <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+                  </linearGradient>
+                  <clipPath id="half" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+                  <g clip-path="url(#half)">
+                    <animateTransform type="translate" values="0 0;10 0" dur="1s"/>
+                    <rect x="20" y="5" width="60" height="40" fill="url(#g)"/>
+                  </g>
+                </svg>""");
+        SvgScene scene = SvgScene.compile(group, 200, 100);
+        check(scene != null && scene.layers().size() == 1, "仅组整体平移时仍可用 GPU 合成");
+        var layer = scene.layers().getFirst();
+        var center = new Point2D.Double(layer.width() / 2.0, layer.height() / 2.0);
+        check(layer.mask() != null && layer.at(500).transform().transform(center, null).distance(80, 50) < .01,
+                "裁剪蒙版的中心随组变换移动");
+        BufferedImage texture = layer.texture(0);
+        int rgb = texture.getRGB(texture.getWidth() / 2, texture.getHeight() / 2);
+        check((rgb >>> 24) == 255 && Math.abs((rgb >> 16 & 255) - (rgb & 255)) < 8,
+                "图层渐变以 SVG 视口而非纹理宽度为基准");
     }
 
     private static void maskAnimationAndColor() {

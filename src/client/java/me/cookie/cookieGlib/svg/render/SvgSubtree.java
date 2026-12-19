@@ -370,7 +370,10 @@ final class SvgSubtree {
         if (!(transform.maxScale > 0) || !Double.isFinite(transform.maxScale)) return false;
 
         if (hasRef(style.get("clip-path"))) {
-            Shape shape = SvgRenderer.clipShape(document, style, viewport);
+            // 子图形运动时，组的包围盒可能逐帧变化，不能把相对裁剪固化成首帧的 GPU 蒙版。
+            boolean movingChildren = node.children().stream()
+                    .anyMatch(child -> !SvgAnimation.isAnimation(child.tag()) && moving.contains(child));
+            Shape shape = SvgRenderer.clipShape(document, movingChildren ? null : node, style, viewport, 0);
             if (shape == null || shape.getBounds2D().isEmpty()) return false;
 
             // 外层无固定裁剪且组内全为无描边矩形叶节点时，启用 svg_clip 蒙版着色器（支持非矩形及运动裁剪组）。

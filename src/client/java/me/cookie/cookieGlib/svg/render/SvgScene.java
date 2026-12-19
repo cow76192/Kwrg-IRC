@@ -390,7 +390,8 @@ public final class SvgScene {
             // 细的纯色描边使用四档覆盖率采样。较宽的描边和复杂着色仍由软件绘制。
             strokeColor = strokeOnly && special.filter() == null && css.onlyPaintChange("stroke-width")
                     && maxWidth > 0 && maxWidth * tile.scale <= 4
-                    && SvgPaint.of(document.root(), paint, paint.get("stroke"), special.shape().getBounds2D()) instanceof Color c
+                    && SvgPaint.of(document.root(), paint, paint.get("stroke"), special.shape().getBounds2D(),
+                            viewport.width(), viewport.height()) instanceof Color c
                     ? c : null;
             dash = strokeOnly && sigma > 0 && css.onlyPaintChange("stroke-dashoffset")
                     ? SvgDashPath.compile(special.shape(), SvgRenderer.strokeOf(paint, special.pathScale(), special.shape()),
@@ -437,7 +438,7 @@ public final class SvgScene {
             var special = batch.special();
             return tile.draw(g -> {
                 var color = SvgPaint.of(document.root(), special.style(), special.style().get("stroke"),
-                        special.shape().getBounds2D());
+                        special.shape().getBounds2D(), viewport.width(), viewport.height());
                 if (color == null) return;
                 g.setPaint(color);
                 g.setComposite(AlphaComposite.Src.derive(special.style().opacity("stroke-opacity", 1)));
@@ -455,7 +456,7 @@ public final class SvgScene {
             for (int i = 0; i < 4; i++) {
                 sample.props().put("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
                 var image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sample,
-                        special.shape(), 1, special.pathScale()));
+                        special.shape(), 1, special.pathScale(), viewport));
                 int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
                 int shift = ((2 - i) & 3) * 8;
                 for (int j = 0; j < pixels.length; j++) data[j] |= (pixels[j] >>> 24) << shift;
@@ -475,7 +476,7 @@ public final class SvgScene {
             if (animated) special.css().apply(sampled, time, null);
 
             BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sampled,
-                    special.shape(), 1, special.pathScale()));
+                    special.shape(), 1, special.pathScale(), viewport));
             if (special.filter() == null || sigma > 0) return image;
             return SvgFilter.apply(special.filter(), image, new Rectangle2D.Double(0, 0,
                     tile.width / tile.scale, tile.height / tile.scale), (float) tile.scale);

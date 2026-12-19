@@ -1,6 +1,7 @@
 package me.cookie.cookieGlib.svg.style;
 
 import me.cookie.cookieGlib.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNumbers;
 import java.awt.Color;
 import java.awt.LinearGradientPaint;
 import java.awt.MultipleGradientPaint;
@@ -17,7 +18,17 @@ public final class SvgPaint {
     private SvgPaint() {
     }
 
+    /** 单独解析画笔时默认使用根视口，嵌套绘制由渲染器传入当前视口。 */
     public static Paint of(SvgNode root, SvgStyle style, String raw, Rectangle2D bounds) {
+        if (root == null) return of(null, style, raw, bounds, 1, 1);
+        var box = root.viewBox();
+        double width = box == null ? SvgNumbers.length(root.attribute("width"), Double.NaN, 1) : box.width();
+        double height = box == null ? SvgNumbers.length(root.attribute("height"), Double.NaN, 1) : box.height();
+        return of(root, style, raw, bounds, width, height);
+    }
+
+    public static Paint of(SvgNode root, SvgStyle style, String raw, Rectangle2D bounds,
+                           double viewportWidth, double viewportHeight) {
         if (raw == null) {
             return null;
         }
@@ -32,12 +43,13 @@ public final class SvgPaint {
         }
 
         if (value.startsWith("url(")) {
-            return gradient(root, style.rules(), value, bounds);
+            return gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight);
         }
         return SvgStyle.parseColor(value);
     }
 
-    private static Paint gradient(SvgNode root, List<SvgStyle.Rule> rules, String raw, Rectangle2D bounds) {
+    private static Paint gradient(SvgNode root, List<SvgStyle.Rule> rules, String raw, Rectangle2D bounds,
+                                  double viewportWidth, double viewportHeight) {
         String id = innerId(raw);
         if (id == null || root == null) {
             return null;
@@ -100,20 +112,22 @@ public final class SvgPaint {
             return array[0];
         }
 
+        // 包围盒渐变已由 paintTransform 缩放，只有用户空间渐变需要按当前视口解析百分比。
+        double width = userSpace ? viewportWidth : 1;
+        double height = userSpace ? viewportHeight : 1;
         if ("radialgradient".equalsIgnoreCase(node.tag())) {
-            float cx = coord(chain, "cx", 0.5f);
-            float cy = coord(chain, "cy", 0.5f);
-            float radius = coord(chain, "r", 0.5f);
-            float fx = coord(chain, "fx", Float.NaN);
-            float fy = coord(chain, "fy", Float.NaN);
+            double diagonal = Math.hypot(width, height) / Math.sqrt(2);
+            float cx = coord(chain, "cx", width, width / 2);
+            float cy = coord(chain, "cy", height, height / 2);
+            float radius = coord(chain, "r", diagonal, diagonal / 2);
+            float fx = coord(chain, "fx", width, cx);
+            float fy = coord(chain, "fy", height, cy);
             if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(radius) || !(radius > 0.0f)) {
                 return array[array.length - 1];
             }
 
             Point2D center = new Point2D.Float(cx, cy);
-            Point2D focus = new Point2D.Float(
-                    Float.isFinite(fx) ? fx : cx,
-                    Float.isFinite(fy) ? fy : cy);
+            Point2D focus = new Point2D.Float(fx, fy);
             if (focus.distance(center) >= radius) {
                 focus = center;
             }
@@ -123,10 +137,10 @@ public final class SvgPaint {
                     paintTransform);
         }
 
-        float x1 = coord(chain, "x1", 0.0f);
-        float y1 = coord(chain, "y1", 0.0f);
-        float x2 = coord(chain, "x2", 1.0f);
-        float y2 = coord(chain, "y2", 0.0f);
+        float x1 = coord(chain, "x1", width, 0);
+        float y1 = coord(chain, "y1", height, 0);
+        float x2 = coord(chain, "x2", width, width);
+        float y2 = coord(chain, "y2", height, 0);
         if (!Float.isFinite(x1) || !Float.isFinite(y1) || !Float.isFinite(x2) || !Float.isFinite(y2)
                 || (Math.abs(x1 - x2) < 1.0e-6f && Math.abs(y1 - y2) < 1.0e-6f)) {
             return array[array.length - 1];
@@ -168,15 +182,8 @@ public final class SvgPaint {
         return null;
     }
 
-    private static float coord(List<SvgNode> chain, String key, float fallback) {
-        String raw = attribute(chain, key);
-        if (raw == null || raw.isBlank()) {
-            return fallback;
-        }
-        String value = raw.trim();
-        return value.endsWith("%")
-                ? SvgStyle.parseNumber(value.substring(0, value.length() - 1), fallback * 100.0f) / 100.0f
-                : SvgStyle.parseNumber(value, fallback);
+    private static float coord(List<SvgNode> chain, String key, double basis, double fallback) {
+        return (float) SvgNumbers.length(attribute(chain, key), basis, fallback);
     }
 
     private static void collectStops(SvgNode gradient, List<SvgStyle.Rule> rules,
