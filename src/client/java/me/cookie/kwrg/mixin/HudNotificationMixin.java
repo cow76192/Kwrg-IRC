@@ -5,6 +5,7 @@ import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.irc.IrcMessageHandler;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.render.*;
+import me.cookie.kwrg.render.particleLyrics.ParticleLyricsRenderer;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;

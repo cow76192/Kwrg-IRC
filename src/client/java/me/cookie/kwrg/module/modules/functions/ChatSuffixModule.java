@@ -96,7 +96,6 @@ public class ChatSuffixModule extends Module {
                     Settings config = CONFIG.get();
                     config.chatSuffixPublicChat = !config.chatSuffixPublicChat;
                     IrcConfig.save();
-                    btn.setToggled(config.chatSuffixPublicChat);
                     ChatNotifier.send(config.chatSuffixPublicChat
                             ? "§a 公屏前后缀同步 §7(公屏无颜色)"
                             : "§e 公屏前后缀同步", NotificationType.INFO);
@@ -139,7 +138,6 @@ public class ChatSuffixModule extends Module {
                     Settings config = CONFIG.get();
                     config.chatSuffixFollowMessageStyle = !config.chatSuffixFollowMessageStyle;
                     IrcConfig.save();
-                    btn.setToggled(config.chatSuffixFollowMessageStyle);
                     ChatNotifier.send(config.chatSuffixFollowMessageStyle
                             ? "§a 语气词已跟随 messageStyle"
                             : "§e 语气词已使用自身颜色", NotificationType.INFO);

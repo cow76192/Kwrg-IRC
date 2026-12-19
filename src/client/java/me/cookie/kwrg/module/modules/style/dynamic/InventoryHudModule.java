@@ -58,14 +58,13 @@ public class InventoryHudModule extends DynamicModule {
 
         panel.child(TextInfoPaneComponent.header("透明度"));
 
-        PanelItemComponent followGlobalToggle = new PanelItemComponent(
+        panel.child(new PanelItemComponent(
                 "沿用全局 HUD 配置",
                 PanelItemComponent.ItemType.TOGGLE,
                 (btn, click) -> {
                     Settings config = CONFIG.get();
                     config.inventoryHudFollowGlobal = !config.inventoryHudFollowGlobal;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.inventoryHudFollowGlobal);
                     ChatNotifier.send(
                             config.inventoryHudFollowGlobal
                                     ? "§a[HUD] 背包显示已设为沿用全局 HUD 配置"
@@ -75,8 +74,7 @@ public class InventoryHudModule extends DynamicModule {
                 },
                 null,
                 () -> CONFIG.get().inventoryHudFollowGlobal
-        );
-        panel.child(followGlobalToggle);
+        ));
 
         SliderPaneComponent opacitySlider = new SliderPaneComponent("独立背景透明度")
                 .range(0.0f, 1.0f)
@@ -87,10 +85,7 @@ public class InventoryHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.inventoryHudOpacity = val;
                     HudElementRegistry.state(HudElementRegistry.INVENTORY).opacity = val;
-                    if (config.inventoryHudFollowGlobal) {
-                        config.inventoryHudFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    config.inventoryHudFollowGlobal = false;
                 })
                 .formatter(val -> Math.round(val * 100.0f) + "%");
         panel.child(opacitySlider);
@@ -103,10 +98,7 @@ public class InventoryHudModule extends DynamicModule {
                 .setter(val -> {
                     Settings config = CONFIG.get();
                     config.inventoryHudSlotOpacity = val;
-                    if (config.inventoryHudFollowGlobal) {
-                        config.inventoryHudFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    config.inventoryHudFollowGlobal = false;
                 })
                 .formatter(val -> Math.round(val * 100.0f) + "%");
         panel.child(slotOpacitySlider);
@@ -123,11 +115,7 @@ public class InventoryHudModule extends DynamicModule {
                     state.scale = val;
                     state.sanitize();
 
-                    Settings config = CONFIG.get();
-                    if (config.inventoryHudFollowGlobal) {
-                        config.inventoryHudFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    CONFIG.get().inventoryHudFollowGlobal = false;
                 })
                 .formatter(val -> String.format("%.2fx", val));
 
@@ -137,10 +125,7 @@ public class InventoryHudModule extends DynamicModule {
                 () -> HudElementRegistry.state(HudElementRegistry.INVENTORY).padding,
                 val -> {
                     HudElementRegistry.state(HudElementRegistry.INVENTORY).padding = val;
-                    if (CONFIG.get().inventoryHudFollowGlobal) {
-                        CONFIG.get().inventoryHudFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    CONFIG.get().inventoryHudFollowGlobal = false;
                 },
                 val -> val + " px"
         );
@@ -177,7 +162,6 @@ public class InventoryHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.inventoryHudShowSlotBg = !config.inventoryHudShowSlotBg;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.inventoryHudShowSlotBg);
                 },
                 null,
                 () -> CONFIG.get().inventoryHudShowSlotBg
@@ -190,7 +174,6 @@ public class InventoryHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.inventoryHudFollowTheme = !config.inventoryHudFollowTheme;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.inventoryHudFollowTheme);
                 },
                 null,
                 () -> CONFIG.get().inventoryHudFollowTheme
@@ -203,7 +186,6 @@ public class InventoryHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.inventoryHudShowHotbar = !config.inventoryHudShowHotbar;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.inventoryHudShowHotbar);
                 },
                 null,
                 () -> CONFIG.get().inventoryHudShowHotbar
@@ -216,7 +198,6 @@ public class InventoryHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.inventoryHudHideEmpty = !config.inventoryHudHideEmpty;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.inventoryHudHideEmpty);
                 },
                 null,
                 () -> CONFIG.get().inventoryHudHideEmpty

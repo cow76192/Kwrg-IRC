@@ -10,7 +10,7 @@ import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.style.FontModule;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;
-import me.cookie.kwrg.render.WorldParticleLyricsRenderer;
+import me.cookie.kwrg.render.particleLyrics.WorldParticleLyricsRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.GreetingManager;
