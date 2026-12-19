@@ -336,7 +336,7 @@ public class IrcMessageHandler {
             String prefix = obj.has("prefix") ? obj.get("prefix").getAsString() : "";
             String suffix = obj.has("suffix") ? obj.get("suffix").getAsString() : "";
 
-            if (obj.has("svg") && SvgInChatModule.enabled()) {
+            if (obj.has("svg") && !obj.get("svg").isJsonNull() && SvgInChatModule.enabled()) {
                 SvgChatRenderer.MESSAGES.receive(() -> SvgMessage.read(content, obj),
                         message -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
                                 content, prefix, suffix, message));

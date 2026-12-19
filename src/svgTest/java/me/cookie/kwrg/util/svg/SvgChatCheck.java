@@ -30,14 +30,23 @@ public final class SvgChatCheck {
 
     private static void draft() {
         check(!SvgImage.Draft.looksLikeSvg("普通聊天 :smile:") && !SvgImage.Draft.looksLikeSvg("v1: 版本说明")
-                && !SvgImage.Draft.looksLikeSvg("关于 <svg> 标签的说明"), "普通文本允许长按粘贴");
+                && !SvgImage.Draft.looksLikeSvg("关于 <svg> 标签的说明")
+                && !SvgImage.Draft.looksLikeSvg("try <svg></svg>")
+                && !SvgImage.Draft.looksLikeSvg("fix <svg width=bad>")
+                && !SvgImage.Draft.looksLikeSvg("<svg width=bad>"), "普通文本与非完整标签片段允许正常粘贴");
+        String pctUrl = "data:image/svg+xml,%3Csvg%20width%3D%22100%25%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%22calc(1+2)%22%2F%3E%3C%2Fsvg%3E";
+        String wrappedBase64 = "data:image/svg+xml;charset=utf-8;base64,PHN2\nZy8+";
         for (String source : List.of(SMALL, "<?xml version='1.0'?>" + SMALL, SvgImage.encode(SMALL),
-                "data:image/svg+xml," + SMALL, "data:image/svg+xml;base64,PHN2Zy8+")) {
+                "data:image/svg+xml," + SMALL, "data:image/svg+xml;utf8," + SMALL, pctUrl,
+                "data:image/svg+xml;base64,PHN2Zy8+", wrappedBase64)) {
             check(SvgImage.Draft.looksLikeSvg(source), "图片只允许首次粘贴");
         }
         SvgImage a = SvgImage.Draft.fromClipboard(SMALL);
         SvgImage b = SvgImage.Draft.fromClipboard("data:image/svg+xml," + LARGE);
-        check(a != null && b != null, "剪贴板解析");
+        SvgImage pct = SvgImage.Draft.fromClipboard(pctUrl);
+        SvgImage b64 = SvgImage.Draft.fromClipboard(wrappedBase64);
+        check(a != null && b != null && pct != null && pct.source().contains("calc(1+2)") && b64 != null,
+                "剪贴板支持原始、百分号编码与换行 Base64 的 SVG Data URI");
         String first = SvgImage.Draft.put(a, "左右");
         String second = SvgImage.Draft.put(b, "左" + first + "右");
         check(first.length() == 1 && second.length() == 1 && !first.equals(second), "独立的单字符图片");
@@ -58,6 +67,20 @@ public final class SvgChatCheck {
         check(SvgMessage.fromDraft(after).images().equals(List.of(a)), "删除后保留另一张图");
         SvgImage.Draft.retain("替换选区");
         check(!SvgImage.Draft.has(), "全选替换后清理草稿");
+
+        // 复制粘贴草稿私有区占位符超过上限时，裁剪与解析均安全降级而不崩溃或泄漏原始占位符。
+        String marker = SvgImage.Draft.put(a, "");
+        String excess = "前" + marker.repeat(SvgMessage.MAX_IMAGES + 2) + "后";
+        String clamped = SvgImage.Draft.clamp(excess);
+        check(SvgImage.Draft.count(clamped) == SvgMessage.MAX_IMAGES
+                && clamped.equals("前" + marker.repeat(SvgMessage.MAX_IMAGES) + "后"), "超量草稿占位符自动裁剪到上限");
+        check(SvgImage.Draft.clampedCursor(excess, excess.length()) == clamped.length(), "裁剪后光标位置正确收敛");
+        SvgMessage fromExcess = SvgMessage.fromDraft(excess);
+        check(fromExcess.images().size() == SvgMessage.MAX_IMAGES
+                && fromExcess.text().getFirst().equals("前") && fromExcess.text().getLast().equals("后"),
+                "直接解析超量草稿不崩溃且不泄漏私有区字符");
+        SvgImage.Draft.clear();
+
         JsonObject plain = encode(SvgMessage.fromDraft("手打[svg]"));
         check(!plain.has("svg") && plain.get("content").getAsString().equals("手打[svg]"), "普通文字不带载荷");
     }
@@ -146,6 +169,34 @@ public final class SvgChatCheck {
             throw new AssertionError("不能把缺少占位符的载荷追加到错误位置");
         } catch (IllegalArgumentException expected) {
             // 由接收端回退到原始正文。
+        }
+
+        // 多字节 UTF-8 源码在发送端 of()/encode() 与接收端 decode() 遵循同一字节上限。
+        String oversizedUtf8 = "<svg viewBox='0 0 10 10'><title>" + "汉".repeat(25000) + "</title><rect width='10' height='10'/></svg>";
+        for (Runnable checkSize : List.<Runnable>of(() -> SvgImage.of(oversizedUtf8), () -> SvgImage.encode(oversizedUtf8))) {
+            try {
+                checkSize.run();
+                throw new AssertionError("超出 UTF-8 字节上限的多字节 SVG 应在发送前被拒绝");
+            } catch (IllegalArgumentException expected) {
+                // 预期按 UTF-8 字节上限拒绝。
+            }
+        }
+
+        // 协议 JSON 含显式 null 或畸形字段时，应按约定正常解析或抛出 IllegalArgumentException，而非 ClassCastException。
+        JsonObject explicitNullOffsets = JsonParser.parseString(
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":null}").getAsJsonObject();
+        check(SvgMessage.read("[svg]", explicitNullOffsets).images().size() == 1, "显式 svgOffsets=null 正常解析");
+        for (String malformed : List.of(
+                "{\"svg\":null}",
+                "{\"svg\":{}}",
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":\"bad\"}",
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":[null]}")) {
+            try {
+                SvgMessage.read("[svg]", JsonParser.parseString(malformed).getAsJsonObject());
+                throw new AssertionError("畸形 SVG 协议 JSON 不应被接受: " + malformed);
+            } catch (IllegalArgumentException expected) {
+                // 预期抛出受控参数异常，由消息队列安全回退纯文本。
+            }
         }
     }
 

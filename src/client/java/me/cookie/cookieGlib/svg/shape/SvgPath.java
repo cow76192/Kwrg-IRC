@@ -297,31 +297,44 @@ public final class SvgPath {
             double dy = (y1 - y) / 2.0;
             double dxp = cosPhi * dx + sinPhi * dy;
             double dyp = -sinPhi * dx + cosPhi * dy;
-            double lambda = dxp * dxp / (rx * rx) + dyp * dyp / (ry * ry);
-            if (lambda > 1.0) {
-                double scale = Math.sqrt(lambda);
+            // 用归一化比值配合 hypot 缩放半径，避免极小或混合量级半径平方时下溢/上溢产生 NaN。
+            double scale = Math.hypot(dxp / rx, dyp / ry);
+            if (!Double.isFinite(scale)) {
+                path.lineTo(x, y);
+                return;
+            }
+            if (scale > 1.0) {
                 rx *= scale;
                 ry *= scale;
+                if (!Double.isFinite(rx) || !Double.isFinite(ry) || rx <= 0.0 || ry <= 0.0) {
+                    path.lineTo(x, y);
+                    return;
+                }
             }
-            double rxSquared = rx * rx;
-            double rySquared = ry * ry;
-            double numerator = rxSquared * rySquared - rxSquared * dyp * dyp - rySquared * dxp * dxp;
-            double denominator = rxSquared * dyp * dyp + rySquared * dxp * dxp;
+            double nx = dxp / rx;
+            double ny = dyp / ry;
+            double normSq = nx * nx + ny * ny;
             double coefficient = 0.0;
-            if (denominator > 0.0) {
-                coefficient = Math.sqrt(Math.max(0.0, numerator / denominator));
+            if (normSq > 0.0) {
+                coefficient = Math.sqrt(Math.max(0.0, (1.0 - normSq) / normSq));
                 if (largeArc == sweep) {
                     coefficient = -coefficient;
                 }
             }
-            double centerXp = coefficient * (rx * dyp / ry);
-            double centerYp = -coefficient * (ry * dxp / rx);
+            double centerXp = coefficient * (rx * ny);
+            double centerYp = -coefficient * (ry * nx);
             double centerX = cosPhi * centerXp - sinPhi * centerYp + (x1 + x) / 2.0;
             double centerY = sinPhi * centerXp + cosPhi * centerYp + (y1 + y) / 2.0;
             double ux = (dxp - centerXp) / rx;
             double uy = (dyp - centerYp) / ry;
             double vx = (-dxp - centerXp) / rx;
             double vy = (-dyp - centerYp) / ry;
+            if (!Double.isFinite(centerX) || !Double.isFinite(centerY)
+                    || !Double.isFinite(ux) || !Double.isFinite(uy)
+                    || !Double.isFinite(vx) || !Double.isFinite(vy)) {
+                path.lineTo(x, y);
+                return;
+            }
             double startAngle = Math.atan2(uy, ux);
             double delta = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
             if (sweep && delta < 0.0) {

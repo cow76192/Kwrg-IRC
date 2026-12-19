@@ -112,7 +112,7 @@ public final class SvgChatRenderer {
 
     /** 聊天记录、灵动岛和输入栏共享上传预算，必须在提交任何一处的绘制指令之前推进。 */
     public static void beginFrame() {
-        if (SvgImage.Draft.has() || !ACTIVE.isEmpty()) COMPOSITOR.beginFrame();
+        if (SvgImage.Draft.has() || !ACTIVE.isEmpty() || COMPOSITOR.hasWork()) COMPOSITOR.beginFrame();
     }
 
     public static void draw(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,

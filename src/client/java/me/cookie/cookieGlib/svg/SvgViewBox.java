@@ -45,10 +45,21 @@ public record SvgViewBox(double x, double y, double width, double height, Alignm
         if (!alignment.stretch) {
             sx = sy = alignment.slice ? Math.max(sx, sy) : Math.min(sx, sy);
         }
-        AffineTransform result = AffineTransform.getTranslateInstance(
-                (viewportWidth - width * sx) * alignment.x, (viewportHeight - height * sy) * alignment.y);
+        double tx = (viewportWidth - width * sx) * alignment.x;
+        double ty = (viewportHeight - height * sy) * alignment.y;
+        // 防止极小 viewBox 宽高导致缩放上溢或位移出现 NaN。
+        if (!(sx > 0.0 && sy > 0.0) || !Double.isFinite(sx) || !Double.isFinite(sy)
+                || !Double.isFinite(tx) || !Double.isFinite(ty)) {
+            return new AffineTransform();
+        }
+        AffineTransform result = AffineTransform.getTranslateInstance(tx, ty);
         result.scale(sx, sy);
         result.translate(-x, -y);
+        double[] matrix = new double[6];
+        result.getMatrix(matrix);
+        for (double val : matrix) {
+            if (!Double.isFinite(val)) return new AffineTransform();
+        }
         return result;
     }
 }

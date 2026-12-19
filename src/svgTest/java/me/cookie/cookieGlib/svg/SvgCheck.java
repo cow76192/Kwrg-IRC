@@ -32,6 +32,12 @@ public final class SvgCheck {
         gradientPercentages();
         objectBoxClips();
         maskAnimationAndColor();
+        rootCompositingEffects();
+        textOpacity();
+        styleAndVariableGuards();
+        numericAndGradientEdges();
+        filterRegionsAndPrimitives();
+        smilAndCssAnimationDetails();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -1142,6 +1148,383 @@ public final class SvgCheck {
         BufferedImage degImg = SvgRenderer.render(degenerate, 100, 40);
         check(((degImg.getRGB(5, 10) >> 16) & 0xff) > 200 && (degImg.getRGB(95, 10) & 0xff) > 200, "水平线渐变描边正常");
         pixel(degImg, 50, 30, 0xff00ff00);
+    }
+
+    private static void rootCompositingEffects() {
+        // 根 <svg> 的 opacity 应按整图组透明度合成，与外包 <g opacity='.5'> 完全一致。
+        var rootOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 100 100" opacity=".5">
+                  <rect width="100" height="100" fill="red"/>
+                  <rect width="50" height="100" fill="blue"/>
+                </svg>""");
+        var groupOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g opacity=".5">
+                    <rect width="100" height="100" fill="red"/>
+                    <rect width="50" height="100" fill="blue"/>
+                  </g>
+                </svg>""");
+        BufferedImage rootOpImg = SvgRenderer.render(rootOpacity, 100, 100);
+        BufferedImage groupOpImg = SvgRenderer.render(groupOpacity, 100, 100);
+        pixel(rootOpImg, 25, 50, 0x800000ff);
+        pixel(rootOpImg, 75, 50, 0x80ff0000);
+        check(Arrays.equals(rootOpImg.getRGB(0, 0, 100, 100, null, 0, 100),
+                groupOpImg.getRGB(0, 0, 100, 100, null, 0, 100)), "根 opacity 与组 opacity 逐像素一致");
+
+        // 根 <svg> 支持 userSpaceOnUse 与 objectBoundingBox 两种 clip-path。
+        var rootUserClip = SvgParser.parse("""
+                <svg viewBox="0 0 100 100" clip-path="url(#c)">
+                  <defs><clipPath id="c"><rect x="20" y="20" width="60" height="60"/></clipPath></defs>
+                  <rect width="100" height="100" fill="red"/>
+                </svg>""");
+        BufferedImage userClipImg = SvgRenderer.render(rootUserClip, 100, 100);
+        pixel(userClipImg, 50, 50, 0xffff0000);
+        pixel(userClipImg, 10, 10, 0);
+
+        var rootObbClip = SvgParser.parse("""
+                <svg viewBox="0 0 100 100" clip-path="url(#c)">
+                  <defs><clipPath id="c" clipPathUnits="objectBoundingBox"><rect x=".25" y=".25" width=".5" height=".5"/></clipPath></defs>
+                  <rect width="100" height="100" fill="red"/>
+                </svg>""");
+        BufferedImage obbClipImg = SvgRenderer.render(rootObbClip, 100, 100);
+        pixel(obbClipImg, 50, 50, 0xffff0000);
+        pixel(obbClipImg, 10, 10, 0);
+
+        // 根 <svg> 的 mask 与 filter 均应作用于整幅合成结果。
+        var rootMask = SvgParser.parse("""
+                <svg viewBox="0 0 100 100" mask="url(#m)">
+                  <defs><mask id="m"><rect x="0" y="0" width="50" height="100" fill="white"/></mask></defs>
+                  <rect width="100" height="100" fill="red"/>
+                </svg>""");
+        BufferedImage maskImg = SvgRenderer.render(rootMask, 100, 100);
+        pixel(maskImg, 25, 50, 0xffff0000);
+        pixel(maskImg, 75, 50, 0);
+
+        var rootFilter = SvgParser.parse("""
+                <svg viewBox="0 0 100 100" filter="url(#swap)">
+                  <defs>
+                    <filter id="swap">
+                      <feColorMatrix type="matrix" values="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+                    </filter>
+                  </defs>
+                  <rect width="100" height="100" fill="red"/>
+                </svg>""");
+        pixel(SvgRenderer.render(rootFilter, 100, 100), 50, 50, 0xff0000ff);
+
+        // 含根合成效果的动画文档应回退软件合成，防止 GPU 场景丢失根效果。
+        var animRootOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 40 40" opacity=".5">
+                  <rect width="10" height="10" fill="red">
+                    <animateTransform type="translate" from="0 0" to="20 0" dur="1s"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(animRootOpacity, 40, 40) == null, "根 opacity 动画回退软件合成");
+    }
+
+    private static void textOpacity() {
+        // 文字节点自身的 opacity、fill-opacity 及二者叠加均应正确作用于字形，且不影响后续节点。
+        var textOp = SvgParser.parse("""
+                <svg viewBox="0 0 120 100">
+                  <text x="10" y="50" font-size="30" opacity=".5" fill="red">Hello</text>
+                  <rect x="0" y="70" width="20" height="20" fill="blue"/>
+                </svg>""");
+        BufferedImage textOpImg = SvgRenderer.render(textOp, 120, 100);
+        int maxOp = maxAlpha(textOpImg, 0, 0, 120, 65);
+        check(maxOp >= 120 && maxOp <= 132, "text opacity='.5' 字形透明度约 128，实测 " + maxOp);
+        pixel(textOpImg, 10, 80, 0xff0000ff);
+
+        var fillOp = SvgParser.parse("""
+                <svg viewBox="0 0 120 70">
+                  <text x="10" y="50" font-size="30" fill-opacity=".5" fill="red">Hello</text>
+                </svg>""");
+        int maxFillOp = maxAlpha(SvgRenderer.render(fillOp, 120, 70), 0, 0, 120, 70);
+        check(maxFillOp >= 120 && maxFillOp <= 132, "text fill-opacity='.5' 字形透明度约 128，实测 " + maxFillOp);
+
+        var combinedOp = SvgParser.parse("""
+                <svg viewBox="0 0 120 70">
+                  <text x="10" y="50" font-size="30" opacity=".5" fill-opacity=".5" fill="red">Hello</text>
+                </svg>""");
+        int maxCombined = maxAlpha(SvgRenderer.render(combinedOp, 120, 70), 0, 0, 120, 70);
+        check(maxCombined >= 58 && maxCombined <= 68, "opacity 与 fill-opacity 叠加约 64，实测 " + maxCombined);
+
+        // 带滤镜离屏层的文字不应重复乘以节点 opacity。
+        var filteredText = SvgParser.parse("""
+                <svg viewBox="0 0 120 70">
+                  <defs><filter id="id"><feOffset dx="0" dy="0"/></filter></defs>
+                  <text x="10" y="50" font-size="30" opacity=".5" fill="red" filter="url(#id)">Hello</text>
+                </svg>""");
+        int maxFiltered = maxAlpha(SvgRenderer.render(filteredText, 120, 70), 0, 0, 120, 70);
+        check(maxFiltered >= 120 && maxFiltered <= 132, "带滤镜的半透明文字不重复衰减，实测 " + maxFiltered);
+
+        // tspan 自身声明的 opacity 也应生效。
+        var tspanOp = SvgParser.parse("""
+                <svg viewBox="0 0 120 70">
+                  <text x="10" y="50" font-size="30" fill="red"><tspan opacity=".5">Hello</tspan></text>
+                </svg>""");
+        int maxTspan = maxAlpha(SvgRenderer.render(tspanOp, 120, 70), 0, 0, 120, 70);
+        check(maxTspan >= 120 && maxTspan <= 132, "tspan opacity='.5' 字形透明度约 128，实测 " + maxTspan);
+    }
+
+    private static void styleAndVariableGuards() {
+        CompletableFuture.runAsync(() -> {
+            // 未闭合 CSS 注释应吞掉直至结尾的内容，且大量 "/*" 保持线性解析。
+            var unclosed = SvgParser.parse("<svg viewBox='0 0 10 10'><style>/* 未闭合注释 rect { fill: red; }</style>"
+                    + "<rect width='10' height='10'/></svg>");
+            pixel(SvgRenderer.render(unclosed, 10, 10), 5, 5, 0xff000000);
+            SvgParser.parse("<svg viewBox='0 0 10 10'><style>" + "/*".repeat(15000) + "</style><rect width='10' height='10'/></svg>");
+
+            // 巨量重复选择器 × 声明 × 节点经去重和预算封顶后不产生立方级卡顿。
+            String manySelectors = String.join(",", java.util.Collections.nCopies(6000, "*"));
+            StringBuilder manyDecls = new StringBuilder();
+            for (int i = 0; i < 800; i++) manyDecls.append("--v").append(i).append(":1;");
+            var cubic = SvgParser.parse("<svg viewBox='0 0 10 10'><style>" + manySelectors + "{" + manyDecls + "}</style>"
+                    + "<g/>".repeat(40) + "</svg>");
+            SvgRenderer.render(cubic, 10, 10);
+
+            // 深层嵌套自定义属性经同作用域记忆化和预算封顶后不产生堆放大。
+            StringBuilder varBomb = new StringBuilder();
+            varBomb.append("--a:").append("x".repeat(128)).append(";");
+            varBomb.append("--b:").append("var(--a)".repeat(60)).append(";");
+            for (int i = 0; i < 300; i++) varBomb.append("--p").append(i).append(":var(--b);");
+            var nestedVars = SvgParser.parse("<svg viewBox='0 0 10 10'><style>g{" + varBomb + "}</style>"
+                    + "<g>".repeat(35) + "<rect width='10' height='10'/>" + "</g>".repeat(35) + "</svg>");
+            pixel(SvgRenderer.render(nestedVars, 10, 10), 5, 5, 0xff000000);
+        }).orTimeout(3, TimeUnit.SECONDS).join();
+
+        // 循环引用的自定义属性内部回退值不能打破环，外层回退值可生效。
+        var cyclicVar = SvgParser.parse("""
+                <svg viewBox="0 0 20 10" style="--a:var(--b, red); --b:var(--a)">
+                  <rect width="10" height="10" fill="var(--a)"/>
+                  <rect x="10" width="10" height="10" fill="var(--a, lime)"/>
+                </svg>""");
+        BufferedImage cyclicImg = SvgRenderer.render(cyclicVar, 20, 10);
+        pixel(cyclicImg, 5, 5, 0xff000000);
+        pixel(cyclicImg, 15, 5, 0xff00ff00);
+
+        // @charset/@import、伪类、通配符优先级、大小写标签、! important、inherit、visibility、currentcolor 与回退色。
+        pixel(render("<svg viewBox='0 0 20 10'><style>@charset \"UTF-8\"; @import url('x.css'); rect{fill:red}</style>"
+                + "<rect width='20' height='10'/></svg>"), 5, 5, 0xffff0000);
+        pixel(render("<svg viewBox='0 0 20 10'><style>.b{fill:blue}.b:hover,.b:not(.x){fill:red}</style>"
+                + "<rect class='b' width='20' height='10'/></svg>"), 5, 5, 0xff0000ff);
+        pixel(render("<svg viewBox='0 0 20 10'><style>rect{fill:red}*{fill:blue}</style>"
+                + "<rect width='20' height='10'/></svg>"), 5, 5, 0xffff0000);
+        pixel(render("<svg viewBox='0 0 20 10'><style>*.hi{fill:lime}rect{fill:red}</style>"
+                + "<rect class='hi' width='20' height='10'/></svg>"), 5, 5, 0xff00ff00);
+        pixel(render("<svg viewBox='0 0 20 10'><style>RECT{fill:blue ! important}rect{fill:red}</style>"
+                + "<rect width='20' height='10'/></svg>"), 5, 5, 0xff0000ff);
+        pixel(render("<svg viewBox='0 0 20 10'><g fill='red'><rect fill='inherit' width='20' height='10'/></g></svg>"),
+                5, 5, 0xffff0000);
+        pixel(render("<svg viewBox='0 0 20 10'><g visibility='hidden'><rect visibility='visible' width='20' height='10' fill='red'/></g></svg>"),
+                5, 5, 0xffff0000);
+        pixel(render("<svg viewBox='0 0 20 10'><g display='none'><rect visibility='visible' width='20' height='10' fill='red'/></g></svg>"),
+                5, 5, 0);
+        pixel(render("<svg viewBox='0 0 20 10' color='red'><rect width='20' height='10' fill='currentcolor'/></svg>"),
+                5, 5, 0xffff0000);
+        pixel(render("<svg viewBox='0 0 20 10'><rect width='20' height='10' fill='url(#missing) red'/></svg>"),
+                5, 5, 0xffff0000);
+
+        // transparent 在渐变停点、currentColor、feFlood 中均为完全透明而非不透明黑。
+        BufferedImage gradTrans = render("<svg viewBox='0 0 20 10'><defs><linearGradient id='g'>"
+                + "<stop offset='0' stop-color='red'/><stop offset='1' stop-color='transparent'/>"
+                + "</linearGradient></defs><rect width='20' height='10' fill='url(#g)'/></svg>");
+        check((gradTrans.getRGB(19, 5) >>> 24) < 32, "transparent 渐变终点接近全透明");
+        pixel(render("<svg viewBox='0 0 20 10' color='transparent'><rect width='20' height='10' fill='currentColor'/></svg>"),
+                5, 5, 0);
+        pixel(render("<svg viewBox='0 0 20 10'><defs><filter id='f'><feFlood flood-color='transparent'/></filter></defs>"
+                + "<rect width='20' height='10' fill='red' filter='url(#f)'/></svg>"), 5, 5, 0);
+
+        // stroke-width="0" 不应回退为 1px 描边。
+        pixel(render("<svg viewBox='0 0 20 10'><rect x='2' y='2' width='16' height='6' fill='none' stroke='red' stroke-width='0'/></svg>"),
+                2, 5, 0);
+    }
+
+    private static void numericAndGradientEdges() {
+        // 连续极大缩放下 maxScale 不得溢出为 0。
+        var huge = SvgTransform.parse("scale(1e38) scale(1e38) scale(1e38) scale(1e38) scale(1e38)");
+        check(huge != null && SvgTransform.maxScale(huge) > 1e100, "极端缩放 maxScale 不应下溢为 0");
+
+        // 极小椭圆弧半径应规范化放缩，不因下溢产生 NaN 导致路径消失。
+        var tinyArc = SvgPath.parse("M 0 0 A 1e-170 1e-170 0 0 1 10 10");
+        check(!tinyArc.getBounds2D().isEmpty() && tinyArc.getCurrentPoint().distance(10, 10) < 1e-6, "极小弧半径正常闭合");
+
+        // 合法的尾部小数点数字应正确解析。
+        endpoint("M 0. 0. L 10. 20.", 10, 20);
+
+        // 极小 viewBox 尺寸不得产生 Infinity/NaN 变换矩阵。
+        var tinyVb = SvgViewBox.parse("0 0 1e-308 1e-308", "xMinYMin meet").transform(100, 100);
+        double[] m = new double[6];
+        tinyVb.getMatrix(m);
+        for (double v : m) check(Double.isFinite(v), "极端 viewBox 矩阵保持有限值");
+
+        // float 精度碰撞的渐变停点不得触发 AWT Keyframe fractions must be increasing 异常。
+        var colliding = SvgParser.parse("""
+                <svg viewBox="0 0 10 10">
+                  <defs>
+                    <linearGradient id="g">
+                      <stop offset="0.5029762" stop-color="red"/>
+                      <stop offset="0.50297624" stop-color="green"/>
+                      <stop offset="1" stop-color="blue"/>
+                      <stop offset="1" stop-color="yellow"/>
+                    </linearGradient>
+                  </defs>
+                  <rect width="10" height="10" fill="url(#g)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(colliding, 10, 10), 0, 5, 0xffff0000);
+
+        // 径向渐变焦点越出圆周时应沿射线夹紧到圆内，不触发 AWT 异常。
+        var focal = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <defs>
+                    <radialGradient id="rg" cx=".5" cy=".5" r=".5" fx="2" fy=".5">
+                      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+                    </radialGradient>
+                  </defs>
+                  <rect width="20" height="20" fill="url(#rg)"/>
+                </svg>""");
+        BufferedImage focalImg = SvgRenderer.render(focal, 20, 20);
+        check(((focalImg.getRGB(18, 10) >> 16) & 0xff) > 150, "越界焦点沿射线夹紧到圆周右侧");
+    }
+
+    private static void filterRegionsAndPrimitives() {
+        // 前置 <title/> 等零成本节点不能绕过 canStart() 滤镜预算检查。
+        CompletableFuture.runAsync(() -> {
+            String xml = "<svg viewBox='0 0 1024 1024'><defs><filter id='f'><title/><feGaussianBlur stdDeviation='1'/></filter></defs>"
+                    + "<rect width='1024' height='1024' fill='red' filter='url(#f)'/>".repeat(60) + "</svg>";
+            BufferedImage img = SvgRenderer.render(SvgParser.parse(xml), 1024, 1024);
+            check((img.getRGB(512, 512) >>> 24) > 200, "含前置 title 的重复大尺寸滤镜仍受预算约束");
+        }).orTimeout(3, TimeUnit.SECONDS).join();
+
+        // 窄 objectBoundingBox 滤镜区域应按对象自身包围盒裁剪，而非按整张离屏缓冲比例裁剪。
+        var narrowObb = SvgParser.parse("""
+                <svg width="200" height="200" viewBox="0 0 200 200">
+                  <defs><filter id="f" x="0%" y="0%" width="50%" height="100%"><feOffset/></filter></defs>
+                  <rect x="110" y="50" width="80" height="100" fill="red" filter="url(#f)"/>
+                </svg>""");
+        BufferedImage narrowImg = SvgRenderer.render(narrowObb, 200, 200);
+        pixel(narrowImg, 120, 100, 0xffff0000);
+        pixel(narrowImg, 170, 100, 0);
+
+        // 非零原点 viewBox 下的 userSpaceOnUse 滤镜区域应正确映射到缓冲坐标。
+        var nonZeroVb = SvgParser.parse("""
+                <svg width="200" height="200" viewBox="100 100 200 200">
+                  <defs><filter id="f" filterUnits="userSpaceOnUse" x="100" y="100" width="200" height="200">
+                    <feGaussianBlur stdDeviation="1"/>
+                  </filter></defs>
+                  <rect x="120" y="120" width="60" height="60" fill="red" filter="url(#f)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(nonZeroVb, 200, 200), 50, 50, 0xffff0000);
+
+        // feDropShadow 默认 dx=2, dy=2, stdDeviation=2 应在默认滤镜区域内产生可见阴影。
+        var dropShadow = SvgParser.parse("""
+                <svg viewBox="0 0 50 50">
+                  <defs><filter id="f"><feDropShadow flood-color="blue"/></filter></defs>
+                  <rect x="10" y="10" width="20" height="20" fill="red" filter="url(#f)"/>
+                </svg>""");
+        int shadowPx = SvgRenderer.render(dropShadow, 50, 50).getRGB(31, 20);
+        check((shadowPx >>> 24) > 30 && (shadowPx & 0xff) > 200, "feDropShadow 默认参数生成蓝色阴影");
+
+        // flood-opacity="0" 的 feFlood 在 luminanceToAlpha 后不应泄漏 RGB 亮度。
+        var zeroFlood = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <defs><filter id="f">
+                    <feFlood flood-color="white" flood-opacity="0"/>
+                    <feColorMatrix type="luminanceToAlpha"/>
+                  </filter></defs>
+                  <rect width="20" height="10" fill="red" filter="url(#f)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(zeroFlood, 20, 10), 10, 5, 0);
+    }
+
+    private static void smilAndCssAnimationDetails() {
+        // SMIL fill="freeze" 在动画结束后保持终值。
+        var freeze = SvgParser.parse("""
+                <svg viewBox="0 0 10 10">
+                  <rect width="10" height="10" fill="red" opacity="0">
+                    <animate attributeName="opacity" from="0" to="1" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(freeze, 10, 10, 1500, false, false), 5, 5, 0xffff0000);
+
+        // SMIL calcMode="discrete" 默认按 i/n 均分，显式 keyTimes 不被覆盖为 1.0。
+        var discrete = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="10" height="10">
+                    <animate attributeName="fill" values="red;blue" calcMode="discrete" dur="2s" repeatCount="indefinite"/>
+                  </rect>
+                  <rect x="10" width="10" height="10">
+                    <animate attributeName="fill" values="red;blue" keyTimes="0;0.25" calcMode="discrete" dur="2s" repeatCount="indefinite"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(discrete, 20, 10, 600, false, false), 5, 5, 0xffff0000);
+        pixel(SvgRenderer.render(discrete, 20, 10, 1500, false, false), 5, 5, 0xff0000ff);
+        pixel(SvgRenderer.render(discrete, 20, 10, 600, false, false), 15, 5, 0xff0000ff);
+
+        // SMIL 负 begin 偏移与无 dur 的 <set>。
+        var negAndSet = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="10" height="10" fill="red" opacity="0">
+                    <animate attributeName="opacity" values="0;1;0" dur="2s" begin="-1s" repeatCount="indefinite"/>
+                  </rect>
+                  <rect x="10" width="10" height="10" fill="red">
+                    <set attributeName="fill" to="blue" begin="0.5s"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(negAndSet, 20, 10, 0, false, false), 5, 5, 0xffff0000);
+        pixel(SvgRenderer.render(negAndSet, 20, 10, 400, false, false), 15, 5, 0xffff0000);
+        pixel(SvgRenderer.render(negAndSet, 20, 10, 5000, false, false), 15, 5, 0xff0000ff);
+
+        // 多个 additive="sum" 的 <animateTransform> 正确叠加。
+        var stacked = SvgParser.parse("""
+                <svg viewBox="0 0 30 30">
+                  <rect width="10" height="10" fill="red">
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="10 0" dur="1s" fill="freeze" additive="sum"/>
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="0 10" dur="1s" fill="freeze" additive="sum"/>
+                  </rect>
+                </svg>""");
+        BufferedImage stackedImg = SvgRenderer.render(stacked, 30, 30, 1000, false, false);
+        pixel(stackedImg, 5, 5, 0);
+        pixel(stackedImg, 15, 15, 0xffff0000);
+
+        // CSS animation-direction: alternate、fill-mode: forwards、缺省 0% 的 @keyframes 与 transform: none。
+        var cssAlt = SvgParser.parse("""
+                <svg viewBox="0 0 10 10">
+                  <style>
+                    @keyframes p { 0% { opacity: 0 } 100% { opacity: 1 } }
+                    rect { animation: p 2s linear infinite alternate; }
+                  </style>
+                  <rect width="10" height="10" fill="red"/>
+                </svg>""");
+        check(cssAlt.animated(), "含 alternate 的 CSS 动画应被识别");
+        int altMid = SvgRenderer.render(cssAlt, 10, 10, 2500, false, false).getRGB(5, 5) >>> 24;
+        check(altMid >= 180 && altMid <= 200, "alternate 反向周期 t=2.5s 透明度约为 0.75，实测 " + altMid);
+
+        var cssForwards = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <style>
+                    @keyframes fadeOut { to { opacity: 0 } }
+                    @keyframes slideIn { from { transform: none } to { transform: translateX(10px) } }
+                    .a { animation: fadeOut 1s linear forwards; }
+                    .b { animation: slideIn 1s linear forwards; }
+                  </style>
+                  <rect class="a" width="10" height="10" fill="red"/>
+                  <rect class="b" width="10" height="10" fill="blue"/>
+                </svg>""");
+        BufferedImage cssHalf = SvgRenderer.render(cssForwards, 20, 10, 500, false, false);
+        pixel(cssHalf, 2, 5, 0x80ff0000);
+        pixel(cssHalf, 12, 5, 0xff0000ff);
+        BufferedImage cssEnd = SvgRenderer.render(cssForwards, 20, 10, 2000, false, false);
+        pixel(cssEnd, 2, 5, 0);
+        pixel(cssEnd, 15, 5, 0xff0000ff);
+    }
+
+    private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {
+        int max = 0;
+        for (int y = y0; y < y1; y++) {
+            for (int x = x0; x < x1; x++) {
+                max = Math.max(max, image.getRGB(x, y) >>> 24);
+            }
+        }
+        return max;
     }
 
     private static BufferedImage render(String xml) {

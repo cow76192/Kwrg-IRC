@@ -85,6 +85,8 @@ public final class SvgParser {
             for (var rule : rules) {
                 String animation = rule.declarations().get("animation");
                 if (animation != null) shorthands.add(animation);
+                String importantAnim = rule.important().get("animation");
+                if (importantAnim != null) shorthands.add(importantAnim);
             }
             Map<String, SvgCssAnimation> animations = new HashMap<>();
             for (String shorthand : shorthands) {
@@ -161,7 +163,11 @@ public final class SvgParser {
             } else if (!stack.isEmpty()) {
                 Frame frame = stack.pop();
                 if ("style".equals(frame.node.tag())) {
-                    rules.addAll(SvgStyle.parseCss(frame.text.toString(), definitions));
+                    List<SvgStyle.Rule> parsed = SvgStyle.parseCss(frame.text.toString(), definitions);
+                    int room = SvgStyle.MAX_RULES - rules.size();
+                    if (room > 0) {
+                        rules.addAll(parsed.size() <= room ? parsed : parsed.subList(0, room));
+                    }
                 } else if (!frame.text.isEmpty()) {
                     frame.node.text(frame.text.toString().trim());
                 }

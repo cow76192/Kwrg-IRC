@@ -26,13 +26,25 @@ public final class SvgCssAnimation {
     private final double delay;
     private final double iterations;
     private final Curve easing;
+    private final boolean reverse;
+    private final boolean alternate;
+    private final boolean fillForwards;
+    private final boolean fillBackwards;
+    private final boolean paused;
 
-    private SvgCssAnimation(Keyframes frames, double duration, double delay, double iterations, Curve easing) {
+    private SvgCssAnimation(Keyframes frames, double duration, double delay, double iterations, Curve easing,
+                            boolean reverse, boolean alternate, boolean fillForwards, boolean fillBackwards,
+                            boolean paused) {
         this.frames = frames;
         this.duration = duration;
         this.delay = delay;
         this.iterations = iterations;
         this.easing = easing;
+        this.reverse = reverse;
+        this.alternate = alternate;
+        this.fillForwards = fillForwards;
+        this.fillBackwards = fillBackwards;
+        this.paused = paused;
     }
 
     public static SvgCssAnimation parse(String shorthand, Map<String, Keyframes> definitions) {
@@ -40,6 +52,7 @@ public final class SvgCssAnimation {
         double duration = -1, delay = 0, iterations = 1;
         Curve curve = EASE;
         Keyframes frames = null;
+        boolean reverse = false, alternate = false, fillForwards = false, fillBackwards = false, paused = false;
         Matcher tokens = TOKEN.matcher(shorthand);
         while (tokens.find()) {
             String token = tokens.group();
@@ -50,6 +63,16 @@ public final class SvgCssAnimation {
                 case "ease-out" -> curve = new Curve(0, 0, .58, 1);
                 case "ease-in-out" -> curve = new Curve(.42, 0, .58, 1);
                 case "infinite" -> iterations = Double.POSITIVE_INFINITY;
+                case "normal" -> { reverse = false; alternate = false; }
+                case "reverse" -> { reverse = true; alternate = false; }
+                case "alternate" -> { reverse = false; alternate = true; }
+                case "alternate-reverse" -> { reverse = true; alternate = true; }
+                case "none" -> { fillForwards = false; fillBackwards = false; }
+                case "forwards" -> { fillForwards = true; fillBackwards = false; }
+                case "backwards" -> { fillForwards = false; fillBackwards = true; }
+                case "both" -> { fillForwards = true; fillBackwards = true; }
+                case "running" -> paused = false;
+                case "paused" -> paused = true;
                 default -> {
                     if (token.startsWith("cubic-bezier(") && token.endsWith(")")) {
                         double[] args = SvgNumbers.list(token.substring(13, token.length() - 1));
@@ -71,7 +94,8 @@ public final class SvgCssAnimation {
             }
         }
         if (frames == null || !(duration > 0)) return null;
-        return new SvgCssAnimation(frames, duration, delay, iterations, curve);
+        return new SvgCssAnimation(frames, duration, delay, iterations, curve,
+                reverse, alternate, fillForwards, fillBackwards, paused);
     }
 
     public boolean changesTransform() {
@@ -94,10 +118,34 @@ public final class SvgCssAnimation {
         if (track == null) return false;
         for (List<Operation> ops : track.values()) {
             for (Operation op : ops) {
-                if (!"translate".equals(op.name) && !"scale".equals(op.name)) return true;
+                if (!"translate".equals(op.name) && !"scale".equals(op.name) && !"none".equals(op.name)) return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 计算考虑 direction、fill-mode 与 play-state 后的归一化进度；返回负数表示当前不在生效区间。
+     */
+    private double progressAt(long timeMs) {
+        if (paused) return fillBackwards ? (reverse ? 1.0 : 0.0) : -1.0;
+        double cycle = (timeMs - delay) / duration;
+        if (cycle < 0.0) {
+            return fillBackwards ? (reverse ? 1.0 : 0.0) : -1.0;
+        }
+        if (cycle >= iterations) {
+            if (!fillForwards) return -1.0;
+            double full = Math.floor(iterations);
+            double frac = iterations - full;
+            long idx = frac == 0.0 ? Math.max(0L, (long) full - 1L) : (long) full;
+            double p = frac == 0.0 ? 1.0 : frac;
+            boolean rev = reverse ^ (alternate && (idx & 1L) == 1L);
+            return rev ? 1.0 - p : p;
+        }
+        long idx = (long) Math.floor(cycle);
+        double p = cycle - idx;
+        boolean rev = reverse ^ (alternate && (idx & 1L) == 1L);
+        return rev ? 1.0 - p : p;
     }
 
     /**
@@ -123,8 +171,8 @@ public final class SvgCssAnimation {
      * 直接将当前时刻的 CSS 变换右乘到目标矩阵，避免在每帧构造临时样式和矩阵对象。
      */
     public void applyTransform(AffineTransform target, long timeMs, AffineTransform base) {
-        double cycle = (timeMs - delay) / duration;
-        if (!(cycle >= 0 && cycle < iterations)) {
+        double progress = progressAt(timeMs);
+        if (progress < 0.0) {
             if (base != null) target.concatenate(base);
             return;
         }
@@ -133,17 +181,20 @@ public final class SvgCssAnimation {
             if (base != null) target.concatenate(base);
             return;
         }
-        double progress = cycle - Math.floor(cycle);
         var from = track.floorEntry(progress);
         var to = track.ceilingEntry(progress);
-        if (from == null || to == null) {
+        if (from == null && to == null) {
             if (base != null) target.concatenate(base);
             return;
         }
-        double span = to.getKey() - from.getKey();
-        double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
+        double t0 = from == null ? 0.0 : from.getKey();
+        double t1 = to == null ? 1.0 : to.getKey();
+        List<Operation> a = from == null ? IDENTITY_OPS : from.getValue();
+        List<Operation> b = to == null ? IDENTITY_OPS : to.getValue();
+        double span = t1 - t0;
+        double fraction = span == 0 ? 0 : (progress - t0) / span;
         if (easing != null) fraction = easing.map(fraction);
-        if (!concatenateInterpolated(target, from.getValue(), to.getValue(), fraction) && base != null) {
+        if (!concatenateInterpolated(target, a, b, fraction) && base != null) {
             target.concatenate(base);
         }
     }
@@ -152,23 +203,26 @@ public final class SvgCssAnimation {
      * 直接采样当前时刻的单个 CSS 数值属性，未处于活动区间时返回静态基础值。
      */
     public double numberAt(String property, long timeMs, double fallback) {
-        double cycle = (timeMs - delay) / duration;
-        if (!(cycle >= 0 && cycle < iterations)) return fallback;
+        double progress = progressAt(timeMs);
+        if (progress < 0.0) return fallback;
 
         var track = frames.tracks.get(property);
         if (track == null) return fallback;
 
-        double progress = cycle - Math.floor(cycle);
+        return sampleScalar(track, progress, fallback);
+    }
+
+    private double sampleScalar(NavigableMap<Double, List<Operation>> track, double progress, double fallback) {
         var from = track.floorEntry(progress);
         var to = track.ceilingEntry(progress);
-        if (from == null || to == null) return fallback;
-
-        double span = to.getKey() - from.getKey();
-        double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
+        if (from == null && to == null) return fallback;
+        double t0 = from == null ? 0.0 : from.getKey();
+        double t1 = to == null ? 1.0 : to.getKey();
+        double a = from == null ? fallback : from.getValue().getFirst().args[0];
+        double b = to == null ? fallback : to.getValue().getFirst().args[0];
+        double span = t1 - t0;
+        double fraction = span == 0 ? 0 : (progress - t0) / span;
         if (easing != null) fraction = easing.map(fraction);
-
-        double a = from.getValue().getFirst().args[0];
-        double b = to.getValue().getFirst().args[0];
         return a + (b - a) * fraction;
     }
 
@@ -197,30 +251,54 @@ public final class SvgCssAnimation {
      * 各属性独立采样，避免仅设置透明度的关键帧打断位移动画。
      */
     public AffineTransform apply(SvgStyle style, long timeMs, AffineTransform base) {
-        double cycle = (timeMs - delay) / duration;
-        if (!(cycle >= 0 && cycle < iterations)) return base;
+        double progress = progressAt(timeMs);
+        if (progress < 0.0) return base;
 
-        double progress = cycle - Math.floor(cycle);
         for (var entry : frames.tracks.entrySet()) {
+            String key = entry.getKey();
             var track = entry.getValue();
-            var from = track.floorEntry(progress);
-            var to = track.ceilingEntry(progress);
-            if (from == null || to == null) continue;
-
-            double span = to.getKey() - from.getKey();
-            double fraction = span == 0 ? 0 : (progress - from.getKey()) / span;
-            if (easing != null) fraction = easing.map(fraction);
-
-            List<Operation> a = from.getValue(), b = to.getValue();
-            if ("transform".equals(entry.getKey())) {
+            if ("transform".equals(key)) {
+                var from = track.floorEntry(progress);
+                var to = track.ceilingEntry(progress);
+                if (from == null && to == null) continue;
+                double t0 = from == null ? 0.0 : from.getKey();
+                double t1 = to == null ? 1.0 : to.getKey();
+                List<Operation> a = from == null ? IDENTITY_OPS : from.getValue();
+                List<Operation> b = to == null ? IDENTITY_OPS : to.getValue();
+                double span = t1 - t0;
+                double fraction = span == 0 ? 0 : (progress - t0) / span;
+                if (easing != null) fraction = easing.map(fraction);
                 AffineTransform value = interpolate(a, b, fraction);
                 if (value != null) base = value;
             } else {
-                double x = a.getFirst().args[0], y = b.getFirst().args[0];
-                style.props().put(entry.getKey(), Double.toString(x + (y - x) * fraction));
+                double fallback = defaultProperty(style, key);
+                style.props().put(key, Double.toString(sampleScalar(track, progress, fallback)));
             }
         }
         return base;
+    }
+
+    private static double defaultProperty(SvgStyle style, String key) {
+        return switch (key) {
+            case "opacity", "fill-opacity", "stroke-opacity" -> style.opacity(key, 1.0f);
+            case "stroke-width" -> style.number(key, 1.0f);
+            default -> style.number(key, 0.0f);
+        };
+    }
+
+    private static final List<Operation> IDENTITY_OPS = List.of(new Operation("none", new double[0]));
+
+    private static boolean isNone(List<Operation> ops) {
+        return ops.size() == 1 && "none".equals(ops.getFirst().name);
+    }
+
+    private static double[] identityArgs(Operation op) {
+        return switch (op.name) {
+            case "scale" -> new double[]{1.0, 1.0};
+            case "rotate" -> op.args.length == 3 ? new double[]{0.0, op.args[1], op.args[2]} : new double[]{0.0};
+            case "matrix" -> new double[]{1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+            default -> new double[op.args.length];
+        };
     }
 
     private static AffineTransform interpolate(List<Operation> a, List<Operation> b, double t) {
@@ -229,6 +307,16 @@ public final class SvgCssAnimation {
     }
 
     private static boolean concatenateInterpolated(AffineTransform target, List<Operation> a, List<Operation> b, double t) {
+        boolean aNone = isNone(a), bNone = isNone(b);
+        if (aNone && bNone) return true;
+        if (aNone) {
+            for (Operation op : b) applyInterpolated(target, op.name, identityArgs(op), op.args, t);
+            return true;
+        }
+        if (bNone) {
+            for (Operation op : a) applyInterpolated(target, op.name, op.args, identityArgs(op), t);
+            return true;
+        }
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); i++) {
             Operation left = a.get(i), right = b.get(i);
@@ -242,6 +330,7 @@ public final class SvgCssAnimation {
     }
 
     private static void applyOperation(AffineTransform target, String name, double[] v) {
+        if ("none".equals(name)) return;
         applyInterpolated(target, name, v, v, 0);
     }
 
@@ -307,27 +396,60 @@ public final class SvgCssAnimation {
     }
 
     private static List<Operation> transforms(String raw) {
+        if ("none".equalsIgnoreCase(raw.trim())) return IDENTITY_OPS;
         List<Operation> ops = new ArrayList<>();
         Matcher matcher = FUNCTION.matcher(raw);
         int end = 0;
         while (matcher.find()) {
             end = matcher.end();
             String name = matcher.group(1);
-            String body = matcher.group(2);
+            String body = matcher.group(2).trim();
 
-            if (name.startsWith("translate")) body = body.replace("px", "");
-            if (name.equals("rotate") || name.startsWith("skew")) body = body.replace("deg", "");
+            if (name.startsWith("translate")) {
+                body = body.replace("px", "");
+            } else if (name.equals("rotate") || name.startsWith("skew")) {
+                body = normalizeAngleArgs(body);
+            }
 
             double[] args = SvgNumbers.list(body);
-            if (args.length == 1 && ("translateX".equals(name) || "translateY".equals(name))) {
-                args = "translateX".equals(name) ? new double[]{args[0], 0} : new double[]{0, args[0]};
-                name = "translate";
+            if (args.length == 1) {
+                switch (name) {
+                    case "translate", "translateX" -> { args = new double[]{args[0], 0}; name = "translate"; }
+                    case "translateY" -> { args = new double[]{0, args[0]}; name = "translate"; }
+                    case "scale" -> args = new double[]{args[0], args[0]};
+                    case "scaleX" -> { args = new double[]{args[0], 1}; name = "scale"; }
+                    case "scaleY" -> { args = new double[]{1, args[0]}; name = "scale"; }
+                }
             }
 
             if (SvgTransform.build(name, args) == null) return List.of();
             ops.add(new Operation(name, args));
         }
         return raw.substring(end).isBlank() ? List.copyOf(ops) : List.of();
+    }
+
+    // 将 deg / rad / turn / grad 角度单位统一换算为度数，便于直接复用旋转和错切插值。
+    private static String normalizeAngleArgs(String body) {
+        String[] parts = body.split("(?=[\\s,])|(?<=[\\s,])");
+        StringBuilder out = new StringBuilder(body.length());
+        for (String part : parts) {
+            String lower = part.toLowerCase(java.util.Locale.ROOT);
+            double factor = 0.0;
+            int cut = 0;
+            if (lower.endsWith("deg")) { factor = 1.0; cut = 3; }
+            else if (lower.endsWith("grad")) { factor = 0.9; cut = 4; }
+            else if (lower.endsWith("rad")) { factor = 180.0 / Math.PI; cut = 3; }
+            else if (lower.endsWith("turn")) { factor = 360.0; cut = 4; }
+            if (cut > 0) {
+                double val = scalar(part.substring(0, part.length() - cut));
+                if (Double.isFinite(val)) {
+                    out.append(val * factor);
+                    continue;
+                }
+            }
+            out.append(part);
+        }
+        return out.toString();
     }
 
     private record Curve(double x1, double y1, double x2, double y2) {

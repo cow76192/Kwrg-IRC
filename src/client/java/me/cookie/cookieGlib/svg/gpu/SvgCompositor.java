@@ -43,11 +43,22 @@ public final class SvgCompositor implements AutoCloseable {
         this.executor = executor;
     }
 
+    /** 当前是否存在缓存条目（含收起预览、后台任务或待回收资源），用于驱动每帧上传与清理。 */
+    public boolean hasWork() {
+        return !cache.isEmpty();
+    }
+
     /** 在提交四边形前执行分帧纹理上传并淘汰缓存，确保当前 GUI 队列引用的纹理仍然有效。 */
     public void beginFrame() {
         // 优先处理等待最久的可见条目，避免持续重绘的动画占满上传预算。
         List<Entry> ready = new ArrayList<>();
         for (Entry entry : cache.values()) {
+            if (entry.retireOnNextFrame) {
+                // 上一帧渲染队列已结束，安全释放延迟回退的 GPU 纹理。
+                entry.retireOnNextFrame = false;
+                entry.close();
+                continue;
+            }
             if (entry.staging != null) {
                 if (entry.lastSeen == frameNumber) {
                     ready.add(entry);
@@ -67,19 +78,28 @@ public final class SvgCompositor implements AutoCloseable {
         int[] budgetPixels = {MAX_UPLOAD_PIXELS_PER_FRAME};
         int[] budgetUploads = {MAX_UPLOADS_PER_FRAME};
         boolean uploadedAny = false;
+        List<Key> touched = null;
         for (Entry entry : ready) {
             if (uploadedAny && (budgetPixels[0] <= 0 || budgetUploads[0] <= 0)) break;
             if (entry.advanceUpload(budgetPixels, budgetUploads, !uploadedAny)) {
                 uploadedAny = true;
                 entry.lastUpload = frameNumber;
+                if (touched == null) touched = new ArrayList<>();
+                touched.add(entry.key);
             }
         }
+        // 将本帧推进上传的条目刷新到 LRU 尾部，避免在同一帧内刚上传就被淘汰。
+        if (touched != null) {
+            for (Key key : touched) cache.get(key);
+        }
+        long completedFrame = frameNumber;
         frameNumber++;
         int pixels = 0;
         for (Entry entry : cache.values()) pixels += entry.totalPixels();
         var iterator = cache.values().iterator();
         while ((cache.size() > MAX_IMAGES || pixels > MAX_CACHED_PIXELS) && iterator.hasNext()) {
             Entry entry = iterator.next();
+            if (entry.lastUpload == completedFrame) continue;
             pixels -= entry.totalPixels();
             iterator.remove();
             entry.close();
@@ -92,8 +112,9 @@ public final class SvgCompositor implements AutoCloseable {
         double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
         var size = SvgRenderer.rasterSize(width, height, guiScale, displayScale);
         Key key = new Key(document.root(), size.width(), size.height());
-        Entry entry = cache.computeIfAbsent(key, ignored -> new Entry());
+        Entry entry = cache.computeIfAbsent(key, Entry::new);
         entry.lastSeen = frameNumber;
+        if (entry.retireOnNextFrame) return;
         // 仅为可见图像提交任务。同一条目在后台准备或分帧上传完成前不提交下一帧。
         if (!entry.failed && entry.pending == null && entry.staging == null && (entry.sprites.isEmpty()
                 || elapsed - entry.lastTime >= entry.intervalMs && (entry.scene != null
@@ -113,13 +134,18 @@ public final class SvgCompositor implements AutoCloseable {
         }
         // 分帧上传期间 sprites 为空，整幅图全部上传完毕后才原子切换显示，防止残缺图层闪烁。
         if (entry.sprites.isEmpty()) return;
-        // 所有离屏绘制都在提交 GUI 图层前完成。失败时不会留下引用已释放纹理的指令。
+        // 所有离屏绘制都在提交 GUI 图层前完成。若本帧已提交过该条目纹理，则延后至下一帧帧首释放，防止悬空引用。
         try {
             for (Sprite sprite : entry.sprites) sprite.prepareDash(elapsed);
         } catch (RuntimeException ex) {
-            entry.close();
+            entry.discardStaging();
             entry.software = true;
             entry.pending = null;
+            if (entry.drawnFrame == frameNumber) {
+                entry.retireOnNextFrame = true;
+            } else {
+                entry.close();
+            }
             LOGGER.warn("SVG dash unavailable, switching to software", ex);
             return;
         }
@@ -131,6 +157,7 @@ public final class SvgCompositor implements AutoCloseable {
             pose.translate(x, y);
             pose.scale((float) width / key.width, (float) height / key.height);
             for (Sprite sprite : entry.sprites) sprite.draw(graphics, entry.frameCache, elapsed, alpha);
+            entry.drawnFrame = frameNumber;
         } finally {
             pose.popMatrix();
             graphics.disableScissor();
@@ -225,6 +252,7 @@ public final class SvgCompositor implements AutoCloseable {
     }
 
     private static final class Entry {
+        final Key key;
         final List<AtlasPage> atlasPages = new ArrayList<>();
         final List<Sprite> sprites = new ArrayList<>();
         CompletableFuture<Frame> pending;
@@ -240,8 +268,13 @@ public final class SvgCompositor implements AutoCloseable {
         SvgScene.Frame frameCache;
         SvgRenderer.Playback playback;
         int pixels;
-        boolean software, failed;
-        long lastTime, intervalMs, lastSeen, lastUpload;
+        boolean software, failed, retireOnNextFrame;
+        long lastTime, intervalMs;
+        long lastSeen = -1L, lastUpload = -1L, drawnFrame = -1L;
+
+        Entry(Key key) {
+            this.key = key;
+        }
 
         int totalPixels() {
             return pixels + stagingPixels;

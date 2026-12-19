@@ -50,7 +50,7 @@ public final class SvgNumbers {
         if (!take('-')) take('+');
         boolean integer = digits();
         if (take('.')) {
-            if (!digits()) return Double.NaN;
+            if (!digits() && !integer) return Double.NaN;
         } else if (!integer) {
             return Double.NaN;
         }
@@ -84,7 +84,7 @@ public final class SvgNumbers {
     public static double length(String raw, double basis, double fallback) {
         if (raw == null || raw.isBlank()) return fallback;
         SvgNumbers cursor = new SvgNumbers(raw.trim());
-        double value = cursor.text.startsWith("calc(") ? cursor.operand(basis, 0) : cursor.dimension(basis);
+        double value = cursor.text.regionMatches(true, 0, "calc(", 0, 5) ? cursor.operand(basis, 0) : cursor.dimension(basis);
         return cursor.end() && Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
     }
 
@@ -113,7 +113,7 @@ public final class SvgNumbers {
     // 只解析数值、长度和四则运算。乘除优先，限制括号深度，非法表达式使用调用方的默认值。
     private double operand(double basis, int depth) {
         spaces();
-        if (text.startsWith("calc(", position)) position += 4;
+        if (text.regionMatches(true, position, "calc(", 0, 5)) position += 4;
         if (!take('(')) return dimension(basis);
         if (depth >= 16) return Double.NaN;
         double value = product(basis, depth + 1);

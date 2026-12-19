@@ -24,15 +24,21 @@ public record SvgMessage(List<String> text, List<SvgImage> images) {
     public static SvgMessage fromDraft(String value) {
         List<String> text = new ArrayList<>();
         List<SvgImage> images = new ArrayList<>();
-        int start = 0;
+        StringBuilder segment = new StringBuilder();
         for (int i = 0; i < value.length(); i++) {
-            SvgImage image = SvgImage.Draft.get(value.charAt(i));
-            if (image == null) continue;
-            text.add(value.substring(start, i));
+            char ch = value.charAt(i);
+            SvgImage image = SvgImage.Draft.get(ch);
+            if (image == null) {
+                segment.append(ch);
+                continue;
+            }
+            // 草稿内若通过复制粘贴产生超出上限的占位符，丢弃超出部分，避免触发主线程异常或泄漏私有区字符。
+            if (images.size() >= MAX_IMAGES) continue;
+            text.add(segment.toString());
+            segment.setLength(0);
             images.add(image);
-            start = i + 1;
         }
-        text.add(value.substring(start));
+        text.add(segment.toString());
         return new SvgMessage(text, images);
     }
 
@@ -63,14 +69,22 @@ public record SvgMessage(List<String> text, List<SvgImage> images) {
     }
 
     public static SvgMessage read(String body, JsonObject json) {
+        if (json == null) throw new IllegalArgumentException("图片载荷缺失");
+        if (body == null) body = "";
         JsonElement field = json.get("svg");
+        if (field == null || field.isJsonNull()) throw new IllegalArgumentException("图片载荷缺失");
         JsonArray payloads = new JsonArray();
         if (field.isJsonArray()) payloads = field.getAsJsonArray();
         else payloads.add(field);
         int count = payloads.size();
         if (count < 1 || count > MAX_IMAGES) throw new IllegalArgumentException("图片数量异常");
-        JsonArray offsets = json.getAsJsonArray("svgOffsets");
-        if (offsets != null && offsets.size() != count) throw new IllegalArgumentException("图片位置数量异常");
+        JsonElement offsetsField = json.get("svgOffsets");
+        JsonArray offsets = null;
+        if (offsetsField != null && !offsetsField.isJsonNull()) {
+            if (!offsetsField.isJsonArray()) throw new IllegalArgumentException("图片位置格式异常");
+            offsets = offsetsField.getAsJsonArray();
+            if (offsets.size() != count) throw new IllegalArgumentException("图片位置数量异常");
+        }
         // 旧客户端发送时会删掉正文中的占位符。
         if (count == 1 && offsets == null && !body.contains(TOKEN)) body += TOKEN;
 
@@ -79,11 +93,28 @@ public record SvgMessage(List<String> text, List<SvgImage> images) {
         int start = 0;
         int total = 0;
         for (int i = 0; i < count; i++) {
-            int pos = offsets == null ? body.indexOf(TOKEN, start) : offsets.get(i).getAsInt();
+            int pos;
+            if (offsets == null) {
+                pos = body.indexOf(TOKEN, start);
+            } else {
+                JsonElement offsetEl = offsets.get(i);
+                if (offsetEl == null || !offsetEl.isJsonPrimitive() || !offsetEl.getAsJsonPrimitive().isNumber()) {
+                    throw new IllegalArgumentException("图片位置异常");
+                }
+                double raw = offsetEl.getAsDouble();
+                if (!Double.isFinite(raw) || raw != Math.rint(raw) || raw < start || raw > body.length()) {
+                    throw new IllegalArgumentException("图片位置异常");
+                }
+                pos = (int) raw;
+            }
             if (pos < start || !body.startsWith(TOKEN, pos)) throw new IllegalArgumentException("图片位置异常");
             text.add(body.substring(start, pos));
             start = pos + TOKEN.length();
-            String payload = payloads.get(i).getAsJsonPrimitive().getAsString();
+            JsonElement payloadEl = payloads.get(i);
+            if (payloadEl == null || !payloadEl.isJsonPrimitive() || !payloadEl.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException("图片载荷格式异常");
+            }
+            String payload = payloadEl.getAsString();
             total += payload.length();
             if (total > SvgImage.MAX_PAYLOAD_CHARS) throw new IllegalArgumentException("图片载荷过大");
             images.add(SvgImage.decode(payload));

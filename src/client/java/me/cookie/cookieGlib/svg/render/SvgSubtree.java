@@ -183,7 +183,11 @@ final class SvgSubtree {
                         SvgStyle rootStyle, int width, int height) {
         var plan = new SvgSubtree(document, viewport, width, height);
         SvgNode root = document.root();
-        if (SvgAnimation.animated(root) || plan.cssAnimation(rootStyle) != null) {
+        // 根 <svg> 存在动画或组级合成效果（opacity/mask/filter/clip-path）时回退软件合成，保证与规范一致。
+        if (SvgAnimation.animated(root) || plan.cssAnimation(rootStyle) != null
+                || rootStyle.opacity("opacity", 1) != 1
+                || hasRef(rootStyle.get("mask")) || hasRef(rootStyle.get("filter"))
+                || hasRef(rootStyle.get("clip-path"))) {
             return null;
         }
 
@@ -317,10 +321,10 @@ final class SvgSubtree {
 
     private boolean splitMoving(SvgNode node, SvgStyle parent, Transform ancestor, SvgScene.Clip clip, int depth) {
         SvgStyle style = styleOf(parent, node);
-        if (!style.visible()) return true;
+        boolean container = "g".equals(node.tag()) || "a".equals(node.tag());
+        if (!style.displayed() || (!container && !style.visible())) return true;
 
         SvgCssAnimation css = cssAnimation(style);
-        boolean container = "g".equals(node.tag()) || "a".equals(node.tag());
         if (container && css != null && css.changesPaint()) return false;
 
         LeafAnim anim = parseAnimations(node, container, css);
@@ -681,7 +685,7 @@ final class SvgSubtree {
         if (depth > 40) return null;
         SvgStyle style = styleOf(parent, node);
 
-        if (!style.visible()) return new Rectangle2D.Double();
+        if (!style.displayed()) return new Rectangle2D.Double();
         Rectangle2D result = null;
         switch (node.tag()) {
             case "g", "a" -> {
@@ -698,12 +702,17 @@ final class SvgSubtree {
                 SvgNode target = SvgRenderer.resolve(document, node.href());
                 if (target == null || moving.contains(target) || target.readTransform() != null
                         || hasRef(style.get("filter"))) return null;
-                result = shapeBounds(target, SvgStyle.of(style, target, document.rules(), Map.of()));
+                SvgStyle targetStyle = SvgStyle.of(style, target, document.rules(), Map.of());
+                if (!targetStyle.visible()) return new Rectangle2D.Double();
+                result = shapeBounds(target, targetStyle);
                 if (result == null) return null;
                 result.setRect(result.getX() + viewport.length(node, style, "x", 0),
                         result.getY() + viewport.length(node, style, "y", 0), result.getWidth(), result.getHeight());
             }
-            default -> result = shapeBounds(node, style);
+            default -> {
+                if (!style.visible()) return new Rectangle2D.Double();
+                result = shapeBounds(node, style);
+            }
         }
         AffineTransform local = node.readTransform();
         return local == null || result == null ? result : local.createTransformedShape(result).getBounds2D();

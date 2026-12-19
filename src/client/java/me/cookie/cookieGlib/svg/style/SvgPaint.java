@@ -34,16 +34,23 @@ public final class SvgPaint {
         }
 
         String value = raw.trim();
-        if (value.isEmpty() || value.equals("none")) {
+        if (value.isEmpty() || "none".equalsIgnoreCase(value)) {
             return null;
         }
 
-        if (value.equals("currentColor")) {
+        if ("currentcolor".equalsIgnoreCase(value)) {
             return style.color("color", Color.BLACK);
         }
 
-        if (value.startsWith("url(")) {
-            return gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight);
+        if (value.regionMatches(true, 0, "url(", 0, 4)) {
+            Paint paint = gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight);
+            if (paint != null) return paint;
+            // 引用失效时按 SVG 画笔规范回退到 url(...) 后紧跟的后备颜色。
+            int close = value.indexOf(')', 4);
+            if (close > 0 && close + 1 < value.length()) {
+                return of(root, style, value.substring(close + 1), bounds, viewportWidth, viewportHeight);
+            }
+            return null;
         }
         return SvgStyle.parseColor(value);
     }
@@ -70,7 +77,8 @@ public final class SvgPaint {
             chain.add(current);
             if (colors.isEmpty()) collectStops(current, rules, colors, stops);
             String href = current.href();
-            current = href != null && href.startsWith("#") ? root.index().get(href.substring(1)) : null;
+            String trimmedHref = href == null ? null : href.trim();
+            current = trimmedHref != null && trimmedHref.startsWith("#") ? root.index().get(trimmedHref.substring(1)) : null;
         }
         if (colors.isEmpty()) {
             return null;
@@ -128,8 +136,11 @@ public final class SvgPaint {
 
             Point2D center = new Point2D.Float(cx, cy);
             Point2D focus = new Point2D.Float(fx, fy);
-            if (focus.distance(center) >= radius) {
-                focus = center;
+            double dist = focus.distance(center);
+            if (dist >= radius) {
+                // 按 SVG 1.1 规范将越界焦点沿中心到焦点的射线钳制到圆内边界，而非退回圆心。
+                double scale = (radius * 0.9999) / dist;
+                focus = new Point2D.Float((float) (cx + (fx - cx) * scale), (float) (cy + (fy - cy) * scale));
             }
 
             return new RadialGradientPaint(center, radius, focus, fractions, array,
@@ -152,23 +163,28 @@ public final class SvgPaint {
     }
 
     private static float[] normalizeStops(List<Float> stops) {
-        float[] fractions = new float[stops.size()];
-        float previous = 0.0f;
-        for (int i = 0; i < fractions.length; i++) {
+        int n = stops.size();
+        float[] fractions = new float[n];
+        float prev = 0.0f;
+        for (int i = 0; i < n; i++) {
             Float raw = stops.get(i);
-            float value = raw == null || Float.isNaN(raw) ? previous : Math.max(0.0f, Math.min(1.0f, raw));
-            if (i > 0 && value <= previous) {
-                value = previous + 1.0e-5f;
-            }
+            float value = raw == null || !Float.isFinite(raw) ? prev : Math.clamp(raw, 0.0f, 1.0f);
+            if (value < prev) value = prev;
             fractions[i] = value;
-            previous = value;
+            prev = value;
         }
-
-        float last = fractions.length == 0 ? 0.0f : fractions[fractions.length - 1];
-        if (last > 1.0f) {
-            float factor = 1.0f / last;
-            for (int i = 0; i < fractions.length; i++) {
-                fractions[i] *= factor;
+        // 保证严格递增且不超过 1.0：前向微调重复值、末位超 1.0 时反向微调，避免整体缩放引发浮点碰撞。
+        for (int i = 1; i < n; i++) {
+            if (fractions[i] <= fractions[i - 1]) {
+                fractions[i] = Math.nextUp(fractions[i - 1]);
+            }
+        }
+        if (n > 0 && fractions[n - 1] > 1.0f) {
+            fractions[n - 1] = 1.0f;
+            for (int i = n - 2; i >= 0; i--) {
+                if (fractions[i] >= fractions[i + 1]) {
+                    fractions[i] = Math.nextDown(fractions[i + 1]);
+                }
             }
         }
         return fractions;
@@ -198,17 +214,7 @@ public final class SvgPaint {
             float offset = 0.0f;
             String rawOffset = child.attribute("offset");
             if (rawOffset != null) {
-                String trimmed = rawOffset.trim();
-                offset = trimmed.endsWith("%")
-                        ? SvgStyle.parseNumber(trimmed.substring(0, trimmed.length() - 1), 0.0f) / 100.0f
-                        : SvgStyle.parseNumber(trimmed, 0.0f);
-            }
-
-            if (offset < 0.0f) {
-                offset = 0.0f;
-            }
-            if (offset > 1.0f) {
-                offset = 1.0f;
+                offset = (float) Math.clamp(SvgNumbers.length(rawOffset.trim(), 1.0, 0.0), 0.0, 1.0);
             }
 
             SvgStyle stop = SvgStyle.of(parent, child, rules, java.util.Map.of());
@@ -220,12 +226,14 @@ public final class SvgPaint {
     }
 
     public static String innerId(String raw) {
-        if (raw == null || !raw.startsWith("url(")) return null;
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (!trimmed.regionMatches(true, 0, "url(", 0, 4)) return null;
 
-        int close = raw.indexOf(')', 4);
+        int close = trimmed.indexOf(')', 4);
         if (close < 0) return null;
 
-        String ref = raw.substring(4, close).trim();
+        String ref = trimmed.substring(4, close).trim();
         if (ref.length() >= 2 && (ref.charAt(0) == '\'' || ref.charAt(0) == '"')
                 && ref.charAt(0) == ref.charAt(ref.length() - 1)) {
             ref = ref.substring(1, ref.length() - 1);

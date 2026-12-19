@@ -43,9 +43,19 @@ public class ChatScreenMixin {
     @Unique
     private boolean kwrg$historyMoved;
 
-    @Inject(method = "onEdited", at = @At("HEAD"))
+    @Inject(method = "onEdited", at = @At("HEAD"), cancellable = true)
     private void kwrg$onChatEdited(String newText, CallbackInfo ci) {
-        SvgImage.Draft.retain(input.getValue());
+        String value = input.getValue();
+        String clamped = SvgImage.Draft.clamp(value);
+        if (!clamped.equals(value)) {
+            int cursor = SvgImage.Draft.clampedCursor(value, input.getCursorPosition());
+            input.setValue(clamped);
+            input.moveCursorTo(cursor, false);
+            ChatNotifier.send("§e[SVG] 每条消息最多包含 " + SvgMessage.MAX_IMAGES + " 张图片", NotificationType.ERR);
+            ci.cancel();
+            return;
+        }
+        SvgImage.Draft.retain(value);
         ChatTypingManager.onTextChanged(newText);
     }
 
@@ -118,18 +128,24 @@ public class ChatScreenMixin {
         SvgChatRenderer.drawDraft(graphics, Minecraft.getInstance(), input);
     }
 
+    @Inject(method = "keyPressed", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/screens/ChatScreen;handleChatInput(Ljava/lang/String;Z)V"),
+            cancellable = true)
+    private void kwrg$validateSvgSubmit(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
+        // 在命令补全处理完回车后、真正提交聊天前校验发送目标，避免阻断补全候选确认。
+        if (!SvgImage.Draft.has()) return;
+        String value = input.getValue().stripLeading();
+        if (SvgImage.Draft.count(value) <= 0) return;
+        boolean irc = value.startsWith("/") ? value.startsWith("/ic ") || value.startsWith("/icall ")
+                : IrcClient.isIrcChatActive;
+        if (!irc) {
+            ChatNotifier.send("§e[SVG] 图片仅支持 IRC 频道、/ic 和 /icall", NotificationType.ERR);
+            cir.setReturnValue(true);
+        }
+    }
+
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void kwrg$onKeyPressed(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
-        if (event.isConfirmation() && SvgImage.Draft.has()) {
-            String value = input.getValue().stripLeading();
-            boolean irc = value.startsWith("/") ? value.startsWith("/ic ") || value.startsWith("/icall ")
-                    : IrcClient.isIrcChatActive;
-            if (!irc) {
-                ChatNotifier.send("§e[SVG] 图片仅支持 IRC 频道、/ic 和 /icall", NotificationType.ERR);
-                cir.setReturnValue(true);
-            }
-            return;
-        }
         if (!event.isPaste()) return;
         String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
         if (!SvgImage.Draft.looksLikeSvg(clipboard)) return;

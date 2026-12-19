@@ -63,11 +63,19 @@ public final class SvgTransform {
     public static double maxScale(AffineTransform t) {
         if (t == null) return 1.0;
         double a = t.getScaleX(), b = t.getShearY(), c = t.getShearX(), d = t.getScaleY();
+        double m = Math.max(Math.max(Math.abs(a), Math.abs(b)), Math.max(Math.abs(c), Math.abs(d)));
+        if (m == 0.0) return 0.0;
+        if (!Double.isFinite(m)) return Double.POSITIVE_INFINITY;
+        // 先按最大元素归一化再求奇异值，避免大缩放级联平方上溢变成 NaN 后误返 0。
+        a /= m;
+        b /= m;
+        c /= m;
+        d /= m;
         double p = a * a + b * b + c * c + d * d;
         double q = a * a + b * b - c * c - d * d;
         double r = 2.0 * (a * c + b * d);
         double maxSq = 0.5 * (p + Math.hypot(q, r));
-        return maxSq > 0 && Double.isFinite(maxSq) ? Math.sqrt(maxSq) : 0.0;
+        return m * Math.sqrt(Math.max(0.0, maxSq));
     }
 
     public static float[] lengthList(String body) {

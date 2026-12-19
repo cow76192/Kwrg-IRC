@@ -28,8 +28,7 @@ public final class SvgImage {
     }
 
     public static final class Draft {
-        private static final String DATA_URL = "data:image/svg+xml,";
-        private static final String BASE64_URL = "data:image/svg+xml;base64,";
+        private static final String DATA_URL_PREFIX = "data:image/svg+xml";
 
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
         private static final Map<Character, SvgImage> images = new HashMap<>();
@@ -95,6 +94,44 @@ public final class SvgImage {
             images.keySet().removeIf(marker -> text.indexOf(marker) < 0);
         }
 
+        /** 裁剪超出上限的草稿图片占位符，防止输入框内复制粘贴产生超量图片。 */
+        public static String clamp(String text) {
+            if (text == null || images.isEmpty()) return text;
+            int count = 0;
+            StringBuilder out = null;
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (get(ch) != null) {
+                    if (count >= SvgMessage.MAX_IMAGES) {
+                        if (out == null) {
+                            out = new StringBuilder(text.length());
+                            out.append(text, 0, i);
+                        }
+                        continue;
+                    }
+                    count++;
+                }
+                if (out != null) out.append(ch);
+            }
+            return out == null ? text : out.toString();
+        }
+
+        /** 计算裁剪超量占位符后的光标位置，避免光标漂移或越界。 */
+        public static int clampedCursor(String text, int cursor) {
+            if (text == null || images.isEmpty()) return Math.max(0, cursor);
+            int limit = Math.min(Math.max(0, cursor), text.length());
+            int count = 0;
+            int kept = 0;
+            for (int i = 0; i < limit; i++) {
+                if (get(text.charAt(i)) != null) {
+                    if (count >= SvgMessage.MAX_IMAGES) continue;
+                    count++;
+                }
+                kept++;
+            }
+            return kept;
+        }
+
         public static void clear() {
             images.clear();
         }
@@ -126,12 +163,104 @@ public final class SvgImage {
                 return false;
             }
 
-            // 不为长按连发复制整份剪贴板，也不要把普通的版本说明当作压缩图片。
+            // 不为长按连发复制整份剪贴板，也不要把普通的版本说明或讨论 <svg> 的聊天文本当作图片。
             if (value.startsWith("v1:H4sI")) return true;
-            if (value.regionMatches(true, 0, DATA_URL, 0, DATA_URL.length())
-                    || value.regionMatches(true, 0, BASE64_URL, 0, BASE64_URL.length())) return true;
-            return (value.startsWith("<") || value.startsWith("\uFEFF<") || value.endsWith(">"))
-                    && svgStart(value) >= 0;
+            if (dataUrlComma(value) >= 0) return true;
+            if (!((value.startsWith("<") || value.startsWith("\uFEFF<")) && value.endsWith(">"))) {
+                return false;
+            }
+            int start = svgStart(value);
+            return start >= 0 && hasSvgClose(value, start);
+        }
+
+        private static int dataUrlComma(String value) {
+            if (!value.regionMatches(true, 0, DATA_URL_PREFIX, 0, DATA_URL_PREFIX.length())) {
+                return -1;
+            }
+            int comma = value.indexOf(',', DATA_URL_PREFIX.length());
+            if (comma < 0) return -1;
+            // data:image/svg+xml 后必须直接跟逗号或以分号开头的媒体参数。
+            if (comma > DATA_URL_PREFIX.length() && value.charAt(DATA_URL_PREFIX.length()) != ';') {
+                return -1;
+            }
+            return comma;
+        }
+
+        private static boolean isBase64DataUrl(String meta) {
+            int start = 0;
+            while (start < meta.length()) {
+                int next = meta.indexOf(';', start);
+                int end = next < 0 ? meta.length() : next;
+                if (meta.substring(start, end).trim().equalsIgnoreCase("base64")) {
+                    return true;
+                }
+                if (next < 0) break;
+                start = next + 1;
+            }
+            return false;
+        }
+
+        /** 按 UTF-8 解码合法的 %HH 序列，保留 + 号与非编码百分号（如 width="100%"）。 */
+        private static String percentDecode(String value) {
+            if (value.indexOf('%') < 0) return value;
+            StringBuilder out = new StringBuilder(value.length());
+            ByteArrayOutputStream run = new ByteArrayOutputStream();
+            int i = 0;
+            int len = value.length();
+            while (i < len) {
+                char ch = value.charAt(i);
+                if (ch == '%' && i + 2 < len) {
+                    int hi = Character.digit(value.charAt(i + 1), 16);
+                    int lo = Character.digit(value.charAt(i + 2), 16);
+                    if (hi >= 0 && lo >= 0) {
+                        run.reset();
+                        while (i + 2 < len && value.charAt(i) == '%') {
+                            int h = Character.digit(value.charAt(i + 1), 16);
+                            int l = Character.digit(value.charAt(i + 2), 16);
+                            if (h < 0 || l < 0) break;
+                            run.write((h << 4) | l);
+                            i += 3;
+                        }
+                        out.append(run.toString(StandardCharsets.UTF_8));
+                        continue;
+                    }
+                }
+                out.append(ch);
+                i++;
+            }
+            return out.toString();
+        }
+
+        private static String stripAsciiWhitespace(String value) {
+            StringBuilder out = null;
+            for (int i = 0; i < value.length(); i++) {
+                char ch = value.charAt(i);
+                if (ch <= ' ') {
+                    if (out == null) {
+                        out = new StringBuilder(value.length());
+                        out.append(value, 0, i);
+                    }
+                } else if (out != null) {
+                    out.append(ch);
+                }
+            }
+            return out == null ? value : out.toString();
+        }
+
+        private static boolean hasSvgClose(String value, int start) {
+            // 自闭合 <svg .../> 标签。
+            int tagEnd = value.indexOf('>', start + 4);
+            if (tagEnd > start + 4 && value.charAt(tagEnd - 1) == '/') {
+                return true;
+            }
+            // 闭合标签 </svg>（允许大小写与闭合前空白）。
+            for (int i = value.indexOf("</", start + 4); i >= 0; i = value.indexOf("</", i + 2)) {
+                if (i + 5 >= value.length() || !value.regionMatches(true, i + 2, "svg", 0, 3)) continue;
+                int pos = i + 5;
+                while (pos < value.length() && Character.isWhitespace(value.charAt(pos))) pos++;
+                if (pos < value.length() && value.charAt(pos) == '>') return true;
+            }
+            return false;
         }
 
         private static int svgStart(String value) {
@@ -154,13 +283,17 @@ public final class SvgImage {
             }
 
             try {
-                if (value.regionMatches(true, 0, BASE64_URL, 0, BASE64_URL.length())) {
-                    byte[] bytes = Base64.getDecoder().decode(value.substring(BASE64_URL.length()));
-                    return of(new String(bytes, StandardCharsets.UTF_8));
-                }
-
-                if (value.regionMatches(true, 0, DATA_URL, 0, DATA_URL.length())) {
-                    return of(value.substring(DATA_URL.length()));
+                int comma = dataUrlComma(value);
+                if (comma >= 0) {
+                    String meta = value.substring(DATA_URL_PREFIX.length(), comma);
+                    String payload = value.substring(comma + 1);
+                    if (isBase64DataUrl(meta)) {
+                        // 允许 Base64 中包含换行或空白，同时保持严格字符校验。
+                        byte[] bytes = Base64.getDecoder().decode(stripAsciiWhitespace(payload));
+                        if (bytes.length > SvgParser.MAX_SOURCE) return null;
+                        return of(new String(bytes, StandardCharsets.UTF_8));
+                    }
+                    return of(percentDecode(payload));
                 }
 
                 if (value.startsWith("v1:")) {
@@ -288,6 +421,10 @@ public final class SvgImage {
     }
 
     public static SvgImage of(String source) {
+        // 与 decode 解压后的 UTF-8 字节上限保持一致，避免含大量多字节字符的 SVG 发送后被接收端拒收。
+        if (source == null || source.getBytes(StandardCharsets.UTF_8).length > SvgParser.MAX_SOURCE) {
+            throw new IllegalArgumentException("svg too large");
+        }
         SvgParser.Document document = SvgParser.parse(source);
         return new SvgImage(source, document);
     }
@@ -296,11 +433,15 @@ public final class SvgImage {
         if (source == null || source.isBlank()) {
             throw new IllegalArgumentException("empty svg");
         }
+        byte[] raw = source.getBytes(StandardCharsets.UTF_8);
+        if (raw.length > SvgParser.MAX_SOURCE) {
+            throw new IllegalArgumentException("svg too large");
+        }
 
         try {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             try (GZIPOutputStream out = new GZIPOutputStream(buffer)) {
-                out.write(source.getBytes(StandardCharsets.UTF_8));
+                out.write(raw);
             }
             return "v1:" + Base64.getEncoder().encodeToString(buffer.toByteArray());
         } catch (Exception e) {
