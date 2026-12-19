@@ -18,10 +18,12 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 public final class NetEaseLyrics implements AutoCloseable {
     private static final String HOST = "https://music.163.com";
+    private static final long WARNING_DELAY = TimeUnit.MILLISECONDS.toNanos(1000);
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
 
     record Song(String title, String artist, String album, long duration, long id) {
@@ -45,6 +47,9 @@ public final class NetEaseLyrics implements AutoCloseable {
     private List<LyricTimeline.Line> lyrics = List.of();
     private CompletableFuture<List<LyricTimeline.Line>> pending;
     private long retryAt;
+    private long lookupStarted;
+    private long missingSince;
+    private boolean lookupFailed;
 
     public NetEaseLyrics() {
         Thread.startVirtualThread(this::readSessions);
@@ -58,12 +63,18 @@ public final class NetEaseLyrics implements AutoCloseable {
         Sample current = sample;
         if (!isResponsive() && !report.equals("failed")) return "Windows 媒体会话读取超时。";
         return switch (report) {
-            case "idle" -> "未检测到网易云播放进度。请尝试播放或切换歌曲。";
-            case "timeline" -> "SMTC 和网易云播放日志未提供有效进度。";
+            case "idle", "timeline" -> {
+                if (missingSince == 0 || System.nanoTime() - missingSince < WARNING_DELAY) yield null;
+                yield report.equals("idle") ? "未检测到网易云播放进度。请尝试播放或切换歌曲。"
+                        : "SMTC 和网易云播放日志未提供有效进度。";
+            }
             case "retry", "failed" -> "无法读取网易云播放进度。";
-            case "media", "log" ->
-                    pending == null && current != null && current.song().equals(requested) && lyrics.isEmpty()
-                            ? "当前歌曲未匹配到可用歌词。" : null;
+            case "media", "log" -> {
+                if (current == null || !current.song().equals(requested) || !lyrics.isEmpty()) yield null;
+                if (lookupFailed) yield "网易云歌词加载失败。";
+                if (System.nanoTime() - lookupStarted < WARNING_DELAY) yield null;
+                yield "当前歌曲暂未加载到可用歌词。";
+            }
             default -> null;
         };
     }
@@ -79,18 +90,34 @@ public final class NetEaseLyrics implements AutoCloseable {
 
     public void updateLyrics() {
         Sample current = sample;
-        if (pending != null && pending.isDone()) {
-            lyrics = pending.join();
-            pending = null;
-            retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        long now = System.nanoTime();
+        if (current == null) {
+            if (missingSince == 0) missingSince = now;
+            return;
         }
-
-        if (current == null || pending != null) return;
-
+        missingSince = 0;
         Song song = current.song();
-        if (!song.equals(requested) || (lyrics.isEmpty() && System.nanoTime() >= retryAt)) {
+        if (!song.equals(requested)) {
+            if (pending != null) pending.cancel(false);
+            pending = null;
             requested = song;
             lyrics = List.of();
+            retryAt = now;
+        }
+        if (pending != null && pending.isDone()) {
+            try {
+                lyrics = pending.join();
+            } catch (CompletionException exception) {
+                CookieMain.LOGGER.debug("NetEase lyric lookup failed", exception.getCause());
+                lookupFailed = true;
+            }
+            pending = null;
+            retryAt = now + TimeUnit.SECONDS.toNanos(30);
+        }
+
+        if (pending == null && lyrics.isEmpty() && now - retryAt >= 0) {
+            lookupStarted = now;
+            lookupFailed = false;
             pending = CompletableFuture.supplyAsync(() -> loadLyrics(song));
         }
     }
@@ -167,10 +194,10 @@ public final class NetEaseLyrics implements AutoCloseable {
             return loadTrackLyrics(bestId);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException exception) {
-            CookieMain.LOGGER.debug("NetEase lyric lookup failed", exception);
+            throw new CompletionException(exception);
+        } catch (IOException exception) {
+            throw new CompletionException(exception);
         }
-        return List.of();
     }
 
     private static List<LyricTimeline.Line> loadTrackLyrics(long id) throws IOException, InterruptedException {
@@ -220,7 +247,11 @@ public final class NetEaseLyrics implements AutoCloseable {
         if (response.statusCode() != 200 || response.body().length() > 1_000_000) {
             throw new IOException("Unexpected NetEase lyric API response: " + response.statusCode());
         }
-        return JsonParser.parseString(response.body()).getAsJsonObject();
+        JsonObject result = JsonParser.parseString(response.body()).getAsJsonObject();
+        if (result.has("code") && result.get("code").getAsInt() != 200) {
+            throw new IOException("NetEase lyric API error: " + result.get("code"));
+        }
+        return result;
     }
 
     @Override
