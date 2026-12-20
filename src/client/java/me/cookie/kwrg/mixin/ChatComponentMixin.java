@@ -1,7 +1,10 @@
 package me.cookie.kwrg.mixin;
 
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.util.FormattedCharSequence;
@@ -30,6 +33,21 @@ public abstract class ChatComponentMixin {
     @Shadow abstract void scrollChat(int pos);
     @Shadow abstract void addMessageToQueue(GuiMessage message);
     @Shadow abstract void addMessageToDisplayQueue(GuiMessage message);
+    @Shadow abstract int getLinesPerPage();
+
+    @Inject(
+            method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;IIILnet/minecraft/client/gui/components/ChatComponent$DisplayMode;Z)V",
+            at = @At("TAIL")
+    )
+    private void kwrg$drawSvgMessages(GuiGraphicsExtractor graphics, Font font,
+                                      int guiTicks, int mouseX, int mouseY, ChatComponent.DisplayMode mode,
+                                      boolean changeCursorOnInsertions, CallbackInfo ci) {
+        if (mode == null) {
+            return;
+        }
+        SvgChatRenderer.draw(graphics, this.minecraft, this.trimmedMessages,
+                this.chatScrollbarPos, this.getLinesPerPage(), guiTicks, mode.foreground);
+    }
 
     @Inject(method = "addMessageToQueue", at = @At("HEAD"), cancellable = true)
     private void kwrg$onAddMessageToQueue(GuiMessage message, CallbackInfo ci) {
@@ -49,13 +67,14 @@ public abstract class ChatComponentMixin {
             return;
         }
 
-        ChatNotifier.onMessageAdded(message);
-
-        if (ChatNotifier.hasAnimation(message)) {
+        boolean withSvg = SvgChatRenderer.hasImages(message);
+        if (withSvg || ChatNotifier.hasAnimation(message)) {
             ci.cancel();
 
             int maxWidth = Mth.floor((double) this.getWidth() / this.getScale());
-            List<FormattedCharSequence> lines = message.splitLines(this.minecraft.font, maxWidth);
+            List<FormattedCharSequence> lines = withSvg
+                    ? SvgChatRenderer.splitLines(message, minecraft, maxWidth)
+                    : ChatNotifier.splitLines(message, this.minecraft.font, maxWidth);
             boolean chatting = this.isChatFocused();
 
             for (int i = 0; i < lines.size(); ++i) {
@@ -66,8 +85,7 @@ public abstract class ChatComponentMixin {
                 }
 
                 boolean endOfEntry = (i == lines.size() - 1);
-                FormattedCharSequence dynamicLine = ChatNotifier.createDynamicLine(message, i, line);
-                this.trimmedMessages.addFirst(new GuiMessage.Line(message, dynamicLine, endOfEntry));
+                this.trimmedMessages.addFirst(new GuiMessage.Line(message, line, endOfEntry));
             }
 
             while (this.trimmedMessages.size() > 100) {

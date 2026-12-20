@@ -1,0 +1,622 @@
+package me.cookie.cookieGlib.svg.effect;
+
+import me.cookie.cookieGlib.svg.SvgNode;
+import me.cookie.cookieGlib.svg.SvgNumbers;
+import me.cookie.cookieGlib.svg.style.SvgStyle;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+public final class SvgFilter {
+    private static final int MAX_RESULTS = 8;
+    private static final long MAX_RESULT_PIXELS = 16777216L;
+    private static final String SOURCE_GRAPHIC = "SourceGraphic";
+    private static final String SOURCE_ALPHA = "SourceAlpha";
+    private static final String BACKGROUND_IMAGE = "BackgroundImage";
+    private static final int IMAGE_TYPE = BufferedImage.TYPE_INT_ARGB;
+    private static final ThreadLocal<Budget> FRAME_BUDGET = new ThreadLocal<>();
+
+    /** 单帧渲染共享的滤镜处理预算，同时限制累计原语执行次数与像素处理遍数，防止恶意滤镜链阻塞渲染线程。 */
+    public static final class Budget {
+        public static final int MAX_PRIMITIVES = 64;
+        public static final long MAX_PIXEL_OPS = 16_777_216L;
+
+        private int primitives;
+        private long pixelOps;
+
+        public int primitives() {
+            return primitives;
+        }
+
+        public long pixelOps() {
+            return pixelOps;
+        }
+
+        public void restore(int primitives, long pixelOps) {
+            this.primitives = primitives;
+            this.pixelOps = pixelOps;
+        }
+
+        boolean canFit(int primitiveCost, long pixelCost) {
+            return primitiveCost >= 0 && pixelCost >= 0
+                    && primitives <= MAX_PRIMITIVES - primitiveCost
+                    && pixelOps <= MAX_PIXEL_OPS - pixelCost;
+        }
+
+        boolean tryConsume(int primitiveCost, long pixelCost) {
+            if (!canFit(primitiveCost, pixelCost)) return false;
+            primitives += primitiveCost;
+            pixelOps += pixelCost;
+            return true;
+        }
+    }
+
+    private SvgFilter() {
+    }
+
+    /** 为当前线程开启一次渲染帧的滤镜处理预算。 */
+    public static Budget beginFrame() {
+        Budget budget = new Budget();
+        FRAME_BUDGET.set(budget);
+        return budget;
+    }
+
+    public static Budget currentBudget() {
+        return FRAME_BUDGET.get();
+    }
+
+    /** 清理当前线程的滤镜处理预算，避免线程复用时串帧。 */
+    public static void endFrame() {
+        FRAME_BUDGET.remove();
+    }
+
+    /** 在分配离屏滤镜缓冲前检查当前帧剩余预算是否足够执行首个真实滤镜原语。 */
+    public static boolean canStart(SvgNode filterNode, int width, int height, float rawScale) {
+        Budget budget = FRAME_BUDGET.get();
+        if (budget == null || filterNode == null || width <= 0 || height <= 0) return true;
+
+        List<SvgNode> children = filterNode.children();
+        if (children == null || children.isEmpty()) return false;
+
+        float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
+        long pixels = (long) width * height;
+        int pendingPrimitives = 0;
+        // 跳过前置 <title>/<desc> 等零像素成本子节点，检验首个真实滤镜原语是否满足剩余预算。
+        for (SvgNode child : children) {
+            if (child == null) continue;
+            String tag = lower(child.tag(), "");
+            int count = primitiveCount(tag, child);
+            long cost = primitivePixelCost(tag, child, pixels, scale);
+            pendingPrimitives += count;
+            if (!budget.canFit(pendingPrimitives, cost)) return false;
+            if (cost > 0L) return true;
+        }
+        return false;
+    }
+
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D bounds, float scale) {
+        return apply(filterNode, source, bounds, bounds, scale);
+    }
+
+    /**
+     * 执行 SVG 滤镜管线并按真实用户坐标系裁剪滤镜区域。
+     *
+     * @param objectBounds 对象包围盒（objectBoundingBox 基准）或视口区域（userSpaceOnUse 百分比基准）
+     * @param bufferRect   离屏源图像在用户坐标系下对应的矩形范围
+     */
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                      Rectangle2D bufferRect, float scale) {
+        BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
+
+        if (filterNode == null) {
+            return copyOf(input);
+        }
+        try {
+            return render(filterNode, input, objectBounds, bufferRect, scale);
+        } catch (RuntimeException ex) {
+            return copyOf(input);
+        }
+    }
+    private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                        Rectangle2D bufferRect, float rawScale) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
+        if (width <= 0 || height <= 0) return copyOf(source);
+
+        Rectangle2D defaultRect = new Rectangle2D.Double(0.0, 0.0, width / (double) scale, height / (double) scale);
+        Rectangle2D buf = bufferRect != null && bufferRect.getWidth() > 0.0 && bufferRect.getHeight() > 0.0
+                ? bufferRect : defaultRect;
+        Rectangle2D box = objectBounds != null && objectBounds.getWidth() > 0.0 && objectBounds.getHeight() > 0.0
+                ? objectBounds : buf;
+        List<SvgNode> children = filterNode.children();
+        if (children == null || children.isEmpty()) return copyOf(source);
+
+        // 渲染帧外直接调用时也使用独立预算，确保任何入口都不会被长滤镜链拖垮。
+        Budget budget = FRAME_BUDGET.get();
+        if (budget == null) budget = new Budget();
+        long pixels = (long) width * height;
+
+        Map<String, BufferedImage> results = new LinkedHashMap<>();
+        results.put(SOURCE_GRAPHIC, source);
+
+        BufferedImage previous = null;
+        for (SvgNode child : children) {
+            if (child == null) continue;
+            String tag = lower(child.tag(), "");
+
+            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scale))) {
+                break;
+            }
+
+            BufferedImage first = resolveInput(child, "in", results, previous, source);
+
+            BufferedImage produced = switch (tag) {
+                case "fegaussianblur" -> blur(first, child, scale, 0.0);
+                case "feoffset" -> shift(first, number(attr(child, "dx"), 0.0) * scale, number(attr(child, "dy"), 0.0) * scale);
+                case "feflood" -> flood(child, width, height);
+                case "fecomposite" -> composite(first, resolveInput(child, "in2", results, previous, source), child);
+                case "femerge" -> merge(child, first, results, source);
+                case "fedropshadow" -> dropShadow(first, child, scale);
+                case "fecolormatrix" -> colorMatrix(first, child);
+                case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
+                default -> first;
+            };
+
+            String name = attr(child, "result");
+            if (name != null && !name.isEmpty()) {
+                results.put(name, produced);
+                trimResults(results, width, height);
+            }
+            previous = produced;
+        }
+        return previous == null ? copyOf(source) : clip(previous, filterNode, box, buf);
+    }
+
+    private static int primitiveCount(String tag, SvgNode child) {
+        if ("femerge".equals(tag)) {
+            List<SvgNode> nodes = child.children();
+            return nodes == null || nodes.isEmpty() ? 1 : nodes.size();
+        }
+        return 1;
+    }
+
+    private static long primitivePixelCost(String tag, SvgNode child, long pixels, float scale) {
+        return switch (tag) {
+            case "fegaussianblur" -> {
+                double[] deviation = deviations(attr(child, "stdDeviation"), 0.0);
+                // 3 轮水平/垂直盒式模糊加预乘拷贝共约 7 遍全图像素遍历。
+                yield (deviation[0] * scale > 0.0 || deviation[1] * scale > 0.0) ? 7L * pixels : pixels;
+            }
+            case "fedropshadow" -> {
+                // W3C Filter Effects 规范中 feDropShadow 的 stdDeviation 默认值为 2。
+                double[] deviation = deviations(attr(child, "stdDeviation"), 2.0);
+                // 投影含提取透明度、可选模糊、染色、平移和叠加合成。
+                yield (deviation[0] > 0.0 || deviation[1] > 0.0) ? 11L * pixels : 4L * pixels;
+            }
+            case "femerge" -> {
+                List<SvgNode> nodes = child.children();
+                yield (long) (nodes == null || nodes.isEmpty() ? 1 : nodes.size()) * pixels;
+            }
+            case "fecomposite", "fecolormatrix", "feblend" -> 2L * pixels;
+            case "feoffset", "feflood" -> pixels;
+            default -> 0L;
+        };
+    }
+    private static void trimResults(Map<String, BufferedImage> results, int width, int height) {
+        int reserved = 1 + (results.containsKey(SOURCE_ALPHA) ? 1 : 0);
+        while (results.size() > MAX_RESULTS + reserved) {
+            String eldest = firstRemovable(results);
+            if (eldest == null) {
+                return;
+            }
+            results.remove(eldest);
+        }
+
+        long pixels = (long) Math.max(1, width) * Math.max(1, height);
+        while (results.size() > reserved && pixels * (results.size() - reserved) > MAX_RESULT_PIXELS) {
+            String eldest = firstRemovable(results);
+            if (eldest == null) {
+                return;
+            }
+            results.remove(eldest);
+        }
+    }
+
+    private static String firstRemovable(Map<String, BufferedImage> results) {
+        for (String key : results.keySet()) {
+            if (!SOURCE_GRAPHIC.equals(key) && !SOURCE_ALPHA.equals(key) && !BACKGROUND_IMAGE.equals(key)) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    private static BufferedImage blur(BufferedImage input, SvgNode node, float scale, double defaultDeviation) {
+        double[] deviation = deviations(attr(node, "stdDeviation"), defaultDeviation);
+        double sigmaX = deviation[0] * scale;
+        double sigmaY = deviation[1] * scale;
+        if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
+
+        int width = input.getWidth();
+        int height = input.getHeight();
+        // 对预乘透明度后的颜色通道求平均，避免透明像素使光晕变暗。
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.drawImage(input, 0, 0, null);
+        } finally {
+            graphics.dispose();
+        }
+
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        int[] scratch = new int[pixels.length];
+        for (int pass = 0; pass < 3; pass++) {
+            boxPass(pixels, scratch, width, height, radiusOf(sigmaX), true);
+            boxPass(scratch, pixels, width, height, radiusOf(sigmaY), false);
+        }
+        return image;
+    }
+    private static int radiusOf(double sigma) {
+        return (int) Math.min(1024, Math.round(sigma));
+    }
+    private static void boxPass(int[] pixels, int[] out, int width, int height, int radius, boolean horizontal) {
+        int limit = horizontal ? width : height;
+        int span = Math.min(radius, Math.max(0, limit - 1));
+        if (span < 1) {
+            System.arraycopy(pixels, 0, out, 0, pixels.length);
+            return;
+        }
+
+        int taps = span * 2 + 1;
+        int lines = horizontal ? height : width, stride = horizontal ? 1 : width, run = horizontal ? width : height;
+        for (int line = 0; line < lines; line++) {
+            int base = horizontal ? line * width : line;
+            int sa = span, sr = span, sg = span, sb = span;
+            for (int step = 0; step <= span; step++) {
+                int argb = pixels[base + step * stride];
+                sa += argb >>> 24;
+                sr += (argb >> 16) & 0xFF;
+                sg += (argb >> 8) & 0xFF;
+                sb += argb & 0xFF;
+            }
+
+            for (int step = 0; step < run; step++) {
+                out[base + step * stride] = (sa / taps << 24) | (sr / taps << 16) | (sg / taps << 8) | (sb / taps);
+                int leaving = step < span ? 0 : pixels[base + (step - span) * stride];
+                int entering = step + span + 1 >= run ? 0 : pixels[base + (step + span + 1) * stride];
+                sa += (entering >>> 24) - (leaving >>> 24);
+                sr += ((entering >> 16) & 0xFF) - ((leaving >> 16) & 0xFF);
+                sg += ((entering >> 8) & 0xFF) - ((leaving >> 8) & 0xFF);
+                sb += (entering & 0xFF) - (leaving & 0xFF);
+            }
+        }
+    }
+    private static BufferedImage shift(BufferedImage input, double dx, double dy) {
+        int width = input.getWidth();
+        int height = input.getHeight();
+        if (!Double.isFinite(dx) || !Double.isFinite(dy)) return new BufferedImage(width, height, IMAGE_TYPE);
+
+        long rx = Math.round(dx);
+        long ry = Math.round(dy);
+        if (rx == 0L && ry == 0L) return copyOf(input);
+        // 超出画布尺寸直接返回空图，防止大位移强转 int 溢出回绕。
+        if (Math.abs(rx) >= width || Math.abs(ry) >= height) return new BufferedImage(width, height, IMAGE_TYPE);
+
+        int offsetX = (int) rx;
+        int offsetY = (int) ry;
+        int[] source = pixelsOf(input);
+        int[] out = new int[source.length];
+
+        int x0 = Math.max(0, offsetX), y0 = Math.max(0, offsetY);
+        int x1 = Math.min(width, width + offsetX), y1 = Math.min(height, height + offsetY);
+        for (int y = y0; y < y1; y++) {
+            int row = y * width, from = (y - offsetY) * width - offsetX;
+            for (int x = x0; x < x1; x++) out[row + x] = source[from + x];
+        }
+        return imageOf(out, width, height);
+    }
+    private static BufferedImage flood(SvgNode node, int width, int height) {
+        Color color = color(node, "flood-color", Color.BLACK);
+        double alpha = Math.clamp(opacity(attr(node, "flood-opacity"), 1.0) * (color.getAlpha() / 255.0), 0.0, 1.0);
+        int a = (int) Math.round(alpha * 255.0);
+        int[] pixels = new int[width * height];
+        // 全透明像素 RGB 清零，避免下游 feColorMatrix（如 luminanceToAlpha）读到脏 RGB。
+        Arrays.fill(pixels, a == 0 ? 0 : (a << 24) | (color.getRGB() & 0x00FFFFFF));
+        return imageOf(pixels, width, height);
+    }
+    private static BufferedImage composite(BufferedImage first, BufferedImage second, SvgNode node) {
+        String operator = lower(attr(node, "operator"), "over");
+        boolean arithmetic = "arithmetic".equals(operator);
+        double k1 = number(attr(node, "k1"), 0.0), k2 = number(attr(node, "k2"), 0.0);
+        double k3 = number(attr(node, "k3"), 0.0), k4 = number(attr(node, "k4"), 0.0);
+
+        int[] front = pixelsOf(first), back = pixelsOf(second), out = new int[front.length];
+        for (int i = 0; i < front.length; i++) {
+            int fp = front[i], bp = i < back.length ? back[i] : 0;
+            double fa = (fp >>> 24) / 255.0, ba = (bp >>> 24) / 255.0;
+            double fr = ((fp >> 16) & 0xFF) / 255.0 * fa, fg = ((fp >> 8) & 0xFF) / 255.0 * fa, fb = (fp & 0xFF) / 255.0 * fa;
+            double br = ((bp >> 16) & 0xFF) / 255.0 * ba, bg = ((bp >> 8) & 0xFF) / 255.0 * ba, bb = (bp & 0xFF) / 255.0 * ba;
+            double rr, rg, rb, ra;
+            if (arithmetic) {
+                rr = k1 * fr * br + k2 * fr + k3 * br + k4;
+                rg = k1 * fg * bg + k2 * fg + k3 * bg + k4;
+                rb = k1 * fb * bb + k2 * fb + k3 * bb + k4;
+                ra = k1 * fa * ba + k2 * fa + k3 * ba + k4;
+            } else {
+                double cf = switch (operator) {
+                    case "in", "atop" -> ba;
+                    case "out", "xor" -> 1.0 - ba;
+                    default -> 1.0;
+                };
+                double cb = switch (operator) {
+                    case "in", "out" -> 0.0;
+                    default -> 1.0 - fa;
+                };
+                rr = fr * cf + br * cb;
+                rg = fg * cf + bg * cb;
+                rb = fb * cf + bb * cb;
+                ra = fa * cf + ba * cb;
+            }
+            double alpha = Math.clamp(ra, 0.0, 1.0);
+            out[i] = alpha <= 0.0 ? 0 : pack(rr / alpha, rg / alpha, rb / alpha, alpha);
+        }
+        return imageOf(out, first.getWidth(), first.getHeight());
+    }
+    private static BufferedImage merge(SvgNode node, BufferedImage first, Map<String, BufferedImage> results, BufferedImage source) {
+        List<SvgNode> nodes = node.children();
+        if (nodes == null || nodes.isEmpty()) return copyOf(first);
+        BufferedImage result = new BufferedImage(first.getWidth(), first.getHeight(), IMAGE_TYPE);
+        Graphics2D graphics = result.createGraphics();
+        try {
+            for (SvgNode mergeNode : nodes) {
+                graphics.drawImage(resolveInput(mergeNode, "in", results, first, source), 0, 0, null);
+            }
+        } finally {
+            graphics.dispose();
+        }
+        return result;
+    }
+    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, float scale) {
+        // W3C Filter Effects 规范中 feDropShadow 的 dx、dy 与 stdDeviation 默认值均为 2。
+        double[] deviation = deviations(attr(node, "stdDeviation"), 2.0);
+        BufferedImage alpha = alphaOf(input);
+        BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, node, scale, 2.0) : alpha;
+
+        shadow = tint(shadow, color(node, "flood-color", Color.BLACK), opacity(attr(node, "flood-opacity"), 1.0));
+        shadow = shift(shadow, number(attr(node, "dx"), 2.0) * scale, number(attr(node, "dy"), 2.0) * scale);
+
+        int[] top = pixelsOf(input), bottom = pixelsOf(shadow);
+        for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);
+        return imageOf(top, input.getWidth(), input.getHeight());
+    }
+    private static BufferedImage colorMatrix(BufferedImage input, SvgNode node) {
+        double[] m = matrixFor(lower(attr(node, "type"), "matrix"), SvgNumbers.list(attr(node, "values")));
+        int[] pixels = pixelsOf(input);
+        for (int i = 0; i < pixels.length; i++) {
+            int argb = pixels[i];
+            double r = ((argb >> 16) & 0xFF) / 255.0, g = ((argb >> 8) & 0xFF) / 255.0;
+            double b = (argb & 0xFF) / 255.0, a = (argb >>> 24) / 255.0;
+            pixels[i] = pack(
+                    m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4],
+                    m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9],
+                    m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14],
+                    m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]
+            );
+        }
+        return imageOf(pixels, input.getWidth(), input.getHeight());
+    }
+    private static double[] matrixFor(String type, double[] values) {
+        if ("saturate".equals(type)) {
+            double s = values.length > 0 ? values[0] : 1.0;
+            return new double[] {0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0, 0.0, 0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0, 0.0, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+        }
+
+        if ("huerotate".equals(type)) {
+            double radians = Math.toRadians(values.length > 0 ? values[0] : 0.0);
+            double cos = Math.cos(radians), sin = Math.sin(radians);
+            return new double[] {0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928, 0.0, 0.0, 0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283, 0.0, 0.0, 0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+        }
+
+        if ("luminancetoalpha".equals(type)) {
+            return new double[] {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2125, 0.7154, 0.0721, 0.0, 0.0};
+        }
+        return values.length >= 20 ? values : new double[] {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
+    }
+    private static BufferedImage blend(BufferedImage first, BufferedImage second, SvgNode node) {
+        String mode = lower(attr(node, "mode"), "normal");
+        int[] top = pixelsOf(first), bottom = pixelsOf(second), out = new int[top.length];
+        for (int i = 0; i < top.length; i++) {
+            int front = top[i], back = i < bottom.length ? bottom[i] : 0;
+            double fa = (front >>> 24) / 255.0, ba = (back >>> 24) / 255.0;
+            double backgroundAlpha = ba * (1.0 - fa);
+            double alpha = fa + backgroundAlpha;
+            if (alpha == 0.0) continue;
+            double sr = ((front >> 16) & 0xFF) / 255.0, sg = ((front >> 8) & 0xFF) / 255.0, sb = (front & 0xFF) / 255.0;
+            double br = ((back >> 16) & 0xFF) / 255.0, bg = ((back >> 8) & 0xFF) / 255.0, bb = (back & 0xFF) / 255.0;
+            double rr = (fa * ((1.0 - ba) * sr + ba * blendChannel(mode, br, sr)) + backgroundAlpha * br) / alpha;
+            double rg = (fa * ((1.0 - ba) * sg + ba * blendChannel(mode, bg, sg)) + backgroundAlpha * bg) / alpha;
+            double rb = (fa * ((1.0 - ba) * sb + ba * blendChannel(mode, bb, sb)) + backgroundAlpha * bb) / alpha;
+            out[i] = pack(rr, rg, rb, alpha);
+        }
+        return imageOf(out, first.getWidth(), first.getHeight());
+    }
+    private static double blendChannel(String mode, double backdrop, double source) {
+        return switch (mode) {
+            case "multiply" -> backdrop * source;
+            case "screen" -> backdrop + source - backdrop * source;
+            case "darken" -> Math.min(backdrop, source);
+            case "lighten" -> Math.max(backdrop, source);
+            default -> source;
+        };
+    }
+    public static Rectangle2D region(SvgNode filterNode, Rectangle2D bounds) {
+        boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(lower(attr(filterNode, "filterUnits"), "objectBoundingBox"));
+        double bx = bounds.getX(), by = bounds.getY(), bw = bounds.getWidth(), bh = bounds.getHeight();
+        double left = length(attr(filterNode, "x"), -10.0, bx, bw, userSpace, false);
+        double top = length(attr(filterNode, "y"), -10.0, by, bh, userSpace, false);
+        double right = left + length(attr(filterNode, "width"), 120.0, bx, bw, userSpace, true);
+        double bottom = top + length(attr(filterNode, "height"), 120.0, by, bh, userSpace, true);
+        return new Rectangle2D.Double(left, top, right - left, bottom - top);
+    }
+
+    private static BufferedImage clip(BufferedImage image, SvgNode filterNode, Rectangle2D objectBounds, Rectangle2D bufferRect) {
+        Rectangle2D region = region(filterNode, objectBounds);
+
+        double left = region.getMinX(), top = region.getMinY(), right = region.getMaxX(), bottom = region.getMaxY();
+        int width = image.getWidth(), height = image.getHeight();
+        double sx = width / bufferRect.getWidth();
+        double sy = height / bufferRect.getHeight();
+
+        int x0 = (int) Math.clamp(Math.floor((left - bufferRect.getX()) * sx), 0.0, width);
+        int y0 = (int) Math.clamp(Math.floor((top - bufferRect.getY()) * sy), 0.0, height);
+        int x1 = (int) Math.clamp(Math.ceil((right - bufferRect.getX()) * sx), 0.0, width);
+        int y1 = (int) Math.clamp(Math.ceil((bottom - bufferRect.getY()) * sy), 0.0, height);
+
+        if (x1 <= x0 || y1 <= y0) return new BufferedImage(width, height, IMAGE_TYPE);
+
+        if (x0 == 0 && y0 == 0 && x1 == width && y1 == height) return image;
+
+        int[] pixels = pixelsOf(image);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (y < y0 || y >= y1 || x < x0 || x >= x1) pixels[y * width + x] = 0;
+            }
+        }
+        return imageOf(pixels, width, height);
+    }
+    private static double length(String raw, double defaultPercent, double origin, double extent, boolean userSpace, boolean measure) {
+        String text = raw == null ? "" : raw.trim();
+        boolean percent = text.isEmpty() || text.endsWith("%");
+        double value = percent ? number(text, defaultPercent) : number(text, Double.NaN);
+        if (!Double.isFinite(value)) {
+            percent = true;
+            value = defaultPercent;
+        }
+
+        if (percent) {
+            double computed = extent * value / 100.0;
+            return (measure || userSpace) ? computed : origin + computed;
+        }
+
+        if (measure) return userSpace ? value : extent * value;
+        return userSpace ? value : origin + extent * value;
+    }
+    private static String lower(String raw, String fallback) {
+        return raw == null || raw.isBlank() ? fallback : raw.trim().toLowerCase(Locale.ROOT);
+    }
+    private static BufferedImage resolveInput(SvgNode node, String key, Map<String, BufferedImage> results, BufferedImage previous, BufferedImage source) {
+        String name = attr(node, key);
+        if (name == null || name.isEmpty()) return previous == null ? source : previous;
+
+        if (SOURCE_GRAPHIC.equalsIgnoreCase(name)) return source;
+
+        if (SOURCE_ALPHA.equals(name)) return results.computeIfAbsent(name, k -> alphaOf(source));
+
+        BufferedImage known = results.get(name);
+        return known == null ? new BufferedImage(source.getWidth(), source.getHeight(), IMAGE_TYPE) : known;
+    }
+    private static String attr(SvgNode node, String key) {
+        if (node == null || key == null) return null;
+
+        String style = node.attribute("style");
+        if (style != null) {
+            String inline = SvgStyle.parseDeclarations(style).get(key.toLowerCase(Locale.ROOT));
+            if (inline != null) return inline;
+        }
+
+        String direct = node.attribute(key);
+        return direct == null ? null : direct.trim();
+    }
+    private static double number(String raw, double fallback) {
+        return SvgNumbers.length(raw, 100, fallback);
+    }
+    private static double[] deviations(String raw, double fallback) {
+        double[] values = SvgNumbers.list(raw);
+        if (values.length == 0) return new double[] {fallback, fallback};
+        double sigmaX = Math.max(0.0, values[0]);
+        double sigmaY = values.length > 1 ? Math.max(0.0, values[1]) : sigmaX;
+        return new double[] {sigmaX, sigmaY};
+    }
+    private static double opacity(String raw, double fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        String text = raw.trim();
+        return Math.clamp(text.endsWith("%") ? number(text, fallback * 100.0) / 100.0 : number(text, fallback), 0.0, 1.0);
+    }
+    private static Color color(SvgNode node, String key, Color fallback) {
+        String raw = attr(node, key);
+        if (raw == null || raw.isEmpty()) return fallback;
+
+        try {
+            Color parsed = SvgStyle.parseColor(raw);
+            return parsed == null ? fallback : parsed;
+        } catch (RuntimeException ex) {
+            return fallback;
+        }
+    }
+    private static BufferedImage tint(BufferedImage input, Color color, double opacity) {
+        int[] pixels = pixelsOf(input);
+        double factor = Math.clamp(opacity, 0.0, 1.0) * (color.getAlpha() / 255.0);
+        int rgb = color.getRGB() & 0x00FFFFFF;
+
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = ((int) Math.round((pixels[i] >>> 24) * factor) << 24) | rgb;
+        }
+        return imageOf(pixels, input.getWidth(), input.getHeight());
+    }
+    private static BufferedImage alphaOf(BufferedImage source) {
+        int[] pixels = pixelsOf(source);
+        for (int i = 0; i < pixels.length; i++) pixels[i] &= 0xFF000000;
+        return imageOf(pixels, source.getWidth(), source.getHeight());
+    }
+    private static BufferedImage copyOf(BufferedImage source) {
+        return imageOf(pixelsOf(source), Math.max(1, source.getWidth()), Math.max(1, source.getHeight()));
+    }
+    private static int[] pixelsOf(BufferedImage image) {
+        int width = image.getWidth(), height = image.getHeight();
+        int[] pixels = new int[Math.max(1, width) * Math.max(1, height)];
+        if (width > 0 && height > 0) {
+            // 直通 ARGB 缓冲直接拷贝，预乘或其他格式交由 getRGB 自动解预乘。
+            if (image.getType() == IMAGE_TYPE && image.getRaster().getDataBuffer() instanceof DataBufferInt db
+                    && db.getOffset() == 0 && db.getData().length == pixels.length) {
+                System.arraycopy(db.getData(), 0, pixels, 0, pixels.length);
+            } else {
+                image.getRGB(0, 0, width, height, pixels, 0, width);
+            }
+        }
+        return pixels;
+    }
+    private static BufferedImage imageOf(int[] pixels, int width, int height) {
+        BufferedImage image = new BufferedImage(Math.max(1, width), Math.max(1, height), IMAGE_TYPE);
+        if (width > 0 && height > 0) {
+            int[] dst = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+            System.arraycopy(pixels, 0, dst, 0, Math.min(pixels.length, dst.length));
+        }
+        return image;
+    }
+    private static int over(int front, int back) {
+        int alpha = front >>> 24;
+        if (alpha == 0) return back;
+        if (alpha == 255) return front;
+
+        double fa = alpha / 255.0, ba = (back >>> 24) / 255.0, inv = 1.0 - fa;
+        double outA = fa + ba * inv;
+        double fr = ((front >> 16) & 0xFF) / 255.0 * fa, fg = ((front >> 8) & 0xFF) / 255.0 * fa, fb = (front & 0xFF) / 255.0 * fa;
+        double br = ((back >> 16) & 0xFF) / 255.0 * ba, bg = ((back >> 8) & 0xFF) / 255.0 * ba, bb = (back & 0xFF) / 255.0 * ba;
+        return pack((fr + br * inv) / outA, (fg + bg * inv) / outA, (fb + bb * inv) / outA, outA);
+    }
+    private static int pack(double red, double green, double blue, double alpha) {
+        int a = (int) Math.round(Math.clamp(alpha, 0.0, 1.0) * 255.0);
+        int r = (int) Math.round(Math.clamp(red, 0.0, 1.0) * 255.0);
+        int g = (int) Math.round(Math.clamp(green, 0.0, 1.0) * 255.0);
+        int b = (int) Math.round(Math.clamp(blue, 0.0, 1.0) * 255.0);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+}

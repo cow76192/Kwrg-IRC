@@ -15,7 +15,9 @@ import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.module.modules.cheat.FreecamModule;
+import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.debug.ClearIndexCacheModule;
+import me.cookie.kwrg.module.modules.debug.PingModule;
 import me.cookie.kwrg.module.modules.functions.*;
 import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
@@ -24,7 +26,6 @@ import me.cookie.kwrg.module.modules.style.RankModule;
 import me.cookie.kwrg.render.WorldTextRenderer;
 import me.cookie.kwrg.render.WorldTextureRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
-import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.getBanUtil;
 import me.cookie.kwrg.util.skyblock.SkyblockItemHelper;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
@@ -32,6 +33,8 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 
 import static me.cookie.kwrg.irc.manager.ChatWaypointManager.MAX_COORD;
 import static me.cookie.kwrg.module.modules.config.LoadModule.*;
@@ -54,13 +57,13 @@ public class IrcCommand {
     private static final SuggestionProvider<FabricClientCommandSource> ITEM_SUGGESTIONS = (context, builder) -> {
         String remaining = builder.getRemaining().toLowerCase();
 
-        for (String sbItem : me.cookie.kwrg.util.skyblock.SkyblockItemHelper.getSuggestedIds()) {
+        for (String sbItem : SkyblockItemHelper.getSuggestedIds()) {
             if (sbItem.toLowerCase().startsWith(remaining)) {
                 builder.suggest(sbItem);
             }
         }
 
-        for (net.minecraft.resources.Identifier id : net.minecraft.core.registries.BuiltInRegistries.ITEM.keySet()) {
+        for (Identifier id : BuiltInRegistries.ITEM.keySet()) {
             String full = id.toString();
             String path = id.getPath();
             if (full.startsWith(remaining)) {
@@ -170,7 +173,7 @@ public class IrcCommand {
     private static LiteralArgumentBuilder<FabricClientCommandSource> functionsAlias(String alias) {
         return literal(alias)
                 .then(literal("freecam")
-                        .executes(context -> FreecamModule.setEnabled(!me.cookie.kwrg.irc.manager.FreecamManager.isActive()))
+                        .executes(context -> FreecamModule.setEnabled(!FreecamManager.isActive()))
                         .then(argument("enabled", BoolArgumentType.bool())
                                 .executes(context -> FreecamModule.setEnabled(BoolArgumentType.getBool(context, "enabled")))))
                 .then(literal("refill")
@@ -296,9 +299,7 @@ public class IrcCommand {
         dispatcher.register(literal("icall")
                 .then(argument("message", StringArgumentType.greedyString())
                         .executes(context -> {
-                            String processed = StringArgumentType.getString(context, "message");
-                            processed = EmojiUtil.replaceShortcodes(processed);
-                            IrcClient.sendMessageToPublic(processed);
+                            IrcClient.sendMessageToPublic(StringArgumentType.getString(context, "message"));
                             return 1;
                         })
                 )
@@ -316,11 +317,11 @@ public class IrcCommand {
                 .then(literal("share")
                         .then(literal("open")
                                 .executes(context -> {
-                                    me.cookie.kwrg.module.modules.config.ShareModule.openShareGui();
+                                    ShareModule.openShareGui();
                                     return 1;
                                 }))
                         .executes(context -> {
-                            me.cookie.kwrg.module.modules.config.ShareModule.openShareGui();
+                            ShareModule.openShareGui();
                             return 1;
                         }))
                 .then(literal("waypoint")
@@ -401,7 +402,7 @@ public class IrcCommand {
                                 }))
                         .then(literal("ping")
                                 .executes(context -> {
-                                    me.cookie.kwrg.module.modules.debug.PingModule.executePing(true);
+                                    PingModule.executePing(true);
                                     return 1;
                                 })))
                 .then(functionsAlias("functions"))
