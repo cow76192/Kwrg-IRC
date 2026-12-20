@@ -148,13 +148,6 @@ public class PanelItemComponent extends BaseGuiComponent {
         return FULL_FOOTPRINT;
     }
 
-    private static int lerpRgb(int from, int to, float t) {
-        int r = (int) Mth.lerp(t, (from >> 16) & 0xFF, (to >> 16) & 0xFF);
-        int g = (int) Mth.lerp(t, (from >> 8) & 0xFF, (to >> 8) & 0xFF);
-        int b = (int) Mth.lerp(t, from & 0xFF, to & 0xFF);
-        return (r << 16) | (g << 8) | b;
-    }
-
     public boolean isToggled() {
         return this.isItemActive();
     }
@@ -222,7 +215,7 @@ public class PanelItemComponent extends BaseGuiComponent {
 
         GuiColor itemBg = AnimationUtil.withAlpha(this.rowBg(), currentBgAlpha);
 
-        int borderRgb = lerpRgb(this.rowBg(), this.rowBorder(), this.activeAnimation);
+        int borderRgb = AnimationUtil.lerpRgb(this.rowBg(), this.rowBorder(), this.activeAnimation);
         GuiColor itemBorder = GuiColor.ofArgb(AnimationUtil.argb(borderRgb, currentBorderAlpha));
 
         float curScale = (0.80f + 0.20f * spawnEase) * (1.0f - dismissEase * 0.20f);
@@ -271,7 +264,7 @@ public class PanelItemComponent extends BaseGuiComponent {
         if (this.type == ItemType.TOGGLE) {
             int mutedRgb = this.toggleOff();
             int activeRgb = this.toggleOn();
-            int dotRgb = lerpRgb(mutedRgb, activeRgb, this.activeAnimation);
+            int dotRgb = AnimationUtil.lerpRgb(mutedRgb, activeRgb, this.activeAnimation);
             GuiColor dotColor = GuiColor.ofArgb(AnimationUtil.argb(dotRgb, (int) (255 * totalAlpha)));
             GuiColor dotFade = AnimationUtil.withAlpha(dotRgb, 0);
             RenderUtil.drawAACircle(graphics, dotX, dotY, 2.5, dotColor, dotFade);
@@ -291,7 +284,7 @@ public class PanelItemComponent extends BaseGuiComponent {
 
         if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.clickFeedback = 1.0f;
-            if (this.type == ItemType.TOGGLE) {
+            if (this.type == ItemType.TOGGLE && this.activeSupplier == null) {
                 this.localToggled = !this.localToggled;
             }
 

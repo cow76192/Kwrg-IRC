@@ -49,7 +49,7 @@ public class WorldTextRenderer {
     private static boolean testActive = false;
     private static Vec3 testAnchorPos = null;
 
-    static void pushAt(PoseStack pose, Camera camera, Vec3 anchor) {
+    public static void pushAt(PoseStack pose, Camera camera, Vec3 anchor) {
         Vec3 relative = anchor.subtract(camera.position());
         pose.pushPose();
         pose.translate(relative.x, relative.y, relative.z);
