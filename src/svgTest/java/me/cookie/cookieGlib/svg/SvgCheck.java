@@ -31,8 +31,15 @@ public final class SvgCheck {
         gradientReferences();
         gradientPercentages();
         objectBoxClips();
+        animatedClips();
         maskAnimationAndColor();
         objectBoxMasks();
+        maskRegions();
+        symbolEffects();
+        instanceViewports();
+        cyclicReferences();
+        nestedOpacityBudget();
+        embeddedImages();
         rootCompositingEffects();
         textOpacity();
         mixedTextRuns();
@@ -1018,6 +1025,41 @@ public final class SvgCheck {
                 "图层渐变以 SVG 视口而非纹理宽度为基准");
     }
 
+    private static void animatedClips() {
+        String svg = """
+                <svg viewBox="0 0 20 10">
+                  <defs>
+                    <rect id="window" width="0" height="100%">
+                      <animate attributeName="width" from="0%" to="100%" dur="1s"/>
+                    </rect>
+                    <clipPath id="c" clipPathUnits="objectBoundingBox">
+                      <use href="#window"/>
+                      <rect width="1" height="1" visibility="hidden"/>
+                    </clipPath>
+                  </defs>
+                  <g opacity=".5"><rect x="4" width="12" height="10" fill="red" clip-path="url(#c)"/></g>
+                </svg>""";
+        var document = SvgParser.parse(svg);
+        check(SvgScene.compile(document, 20, 10) == null, "动态裁剪不能烘焙进静态纹理");
+        var playback = new SvgRenderer.Playback(document, 20, 10);
+        pixel(playback.frame(0), 6, 5, 0);
+        BufferedImage frame = playback.frame(500);
+        pixel(frame, 9, 5, 0x80ff0000);
+        pixel(frame, 10, 5, 0);
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="c">
+                    <animateTransform type="translate" from="0 0" to="10 0" dur="1s"/>
+                    <rect width="5" height="10"/>
+                  </clipPath>
+                  <rect width="20" height="10" fill="red" clip-path="url(#c)"/>
+                </svg>""");
+        frame = SvgRenderer.render(moving, 20, 10, 500, false, false);
+        pixel(frame, 4, 5, 0);
+        pixel(frame, 5, 5, 0xffff0000);
+        pixel(frame, 10, 5, 0);
+    }
+
     private static void objectBoxMasks() {
         String svg = """
                 <svg viewBox="0 0 20 10">
@@ -1053,6 +1095,149 @@ public final class SvgCheck {
         pixel(frame, 2, 5, 0);
         pixel(frame, 9, 5, 0xff0000ff);
         pixel(frame, 10, 5, 0);
+    }
+
+    private static void maskRegions() {
+        String svg = """
+                <svg viewBox="0 0 20 10">
+                  <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="50%" height="10">
+                    <rect width="100%" height="100%" fill="white"/>
+                  </mask>
+                  <rect x="2" y="1" width="12" height="8" transform="translate(3 0)" fill="red" mask="url(#m)"/>
+                </svg>""";
+        BufferedImage half = render(svg);
+        pixel(half, 12, 5, 0xffff0000);
+        pixel(half, 13, 5, 0);
+        String relative = svg.replace("maskUnits=\"userSpaceOnUse\"", "maskContentUnits=\"objectBoundingBox\"")
+                .replace("height=\"10\"", "height=\".5\"");
+        BufferedImage corner = render(relative);
+        pixel(corner, 10, 4, 0xffff0000);
+        pixel(corner, 11, 4, 0);
+        pixel(corner, 10, 5, 0);
+        pixel(render(relative.replace("height=\".5\"", "height=\"0\"")), 6, 2, 0);
+        var playback = new SvgRenderer.Playback(SvgParser.parse(relative.replace("</mask>",
+                "<animate attributeName='width' from='0%' to='100%' dur='1s'/></mask>")), 20, 10);
+        pixel(playback.frame(0), 6, 2, 0);
+        pixel(playback.frame(500), 10, 2, 0xffff0000);
+        pixel(playback.frame(500), 11, 2, 0);
+    }
+
+    private static void symbolEffects() {
+        String svg = """
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="c"><rect width="5" height="10"/></clipPath>
+                  <symbol id="s" viewBox="0 0 10 10" opacity=".5" clip-path="url(#c)">
+                    <rect width="10" height="10" fill="red"/>
+                    <rect width="3" height="10" fill="red"/>
+                  </symbol>
+                  <use href="#s" width="10" height="10"/>
+                  <use href="#s" x="10" width="10" height="10" opacity=".5"/>
+                </svg>""";
+        BufferedImage image = render(svg);
+        pixel(image, 1, 5, 0x80ff0000);
+        pixel(image, 4, 5, 0x80ff0000);
+        pixel(image, 5, 5, 0);
+        pixel(image, 11, 5, 0x40ff0000);
+        pixel(image, 15, 5, 0);
+        var playback = new SvgRenderer.Playback(SvgParser.parse(svg.replace("</symbol>",
+                "<animate attributeName='opacity' from='1' to='0' dur='1s'/></symbol>")), 20, 10);
+        pixel(playback.frame(0), 1, 5, 0xffff0000);
+        pixel(playback.frame(500), 1, 5, 0x80ff0000);
+    }
+
+    private static void instanceViewports() {
+        String instances = """
+                <svg viewBox="0 0 20 10">
+                  <defs>
+                    <symbol id="s" width="4" height="10" viewBox="0 0 4 10" preserveAspectRatio="none">
+                      <rect width="100%" height="100%" fill="red"/>
+                    </symbol>
+                    <clipPath id="c" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+                  </defs>
+                  <use href="#s" x="1"/>
+                  <use href="#s" x="8" width="50%" clip-path="url(#c)"/>
+                </svg>""";
+        for (String tag : new String[]{"svg", "symbol"}) {
+            BufferedImage image = render(instances.replace("symbol", tag));
+            pixel(image, 4, 5, 0xffff0000);
+            pixel(image, 5, 5, 0);
+            pixel(image, 12, 5, 0xffff0000);
+            pixel(image, 13, 5, 0);
+        }
+        BufferedImage nested = render("""
+                <svg viewBox="0 0 20 10">
+                  <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="2" height="5">
+                    <rect width="100%" height="100%" fill="white"/>
+                  </mask>
+                  <svg x="8" width="10" height="10" viewBox="0 0 5 5" mask="url(#m)" opacity=".5">
+                    <rect width="100%" height="100%" fill="red"/>
+                  </svg>
+                </svg>""");
+        pixel(nested, 11, 5, 0x80ff0000);
+        pixel(nested, 12, 5, 0);
+    }
+
+    private static void cyclicReferences() {
+        // 循环引用只截断当前分支。后续实例仍需按自己的位置绘制。
+        BufferedImage image = render("""
+                <svg viewBox="0 0 20 10">
+                  <symbol id="s" opacity=".5">
+                    <rect width="2" height="10" fill="red"/>
+                    <use href="#s" x="4"/>
+                  </symbol>
+                  <use href="#s" width="10" height="10"/>
+                  <use href="#s" x="10" width="10" height="10"/>
+                </svg>""");
+        pixel(image, 1, 5, 0x80ff0000);
+        pixel(image, 5, 5, 0);
+        pixel(image, 11, 5, 0x80ff0000);
+        pixel(image, 15, 5, 0);
+        image = render("""
+                <svg viewBox="0 0 20 10">
+                  <mask id="a"><rect width="20" height="10" fill="white" mask="url(#b)"/></mask>
+                  <mask id="b"><rect width="20" height="10" fill="white" mask="url(#a)"/></mask>
+                  <rect width="20" height="10" fill="red" mask="url(#a)"/>
+                  <rect width="5" height="10" color="blue" fill="url(#missing) currentColor"/>
+                </svg>""");
+        pixel(image, 2, 5, 0xff0000ff);
+        pixel(image, 10, 5, 0);
+    }
+
+    private static void nestedOpacityBudget() {
+        String start = "<svg viewBox='0 0 100 100'>";
+        String group = "<g opacity='.97'>";
+        String rect = "<rect width='100' height='100' fill='red'/>";
+        String end = "</g>".repeat(28);
+        var chain = SvgParser.parse(start + group.repeat(28) + rect + end + "</svg>");
+        int alpha = SvgRenderer.render(chain, 1000, 1000).getRGB(500, 500) >>> 24;
+        check(alpha == Math.round(255 * Math.pow(.97, 28)), "连续透明度在最内层统一合成");
+
+        // 多子节点不能折叠。超过嵌套预算后，后续兄弟层仍能申请缓冲并绘制。
+        String sibling = "<g opacity='.5'><rect width='50' height='100' fill='blue'/></g>";
+        var groups = SvgParser.parse(start + (group + rect).repeat(28) + end + sibling + "</svg>");
+        BufferedImage image = SvgRenderer.render(groups, 1000, 1000);
+        check((image.getRGB(100, 500) & 255) >= 127, "深层离屏缓冲不能耗尽后续图层的预算");
+        check((image.getRGB(900, 500) >> 16 & 255) == 255, "外层有效内容继续显示");
+    }
+
+    private static void embeddedImages() {
+        // 1 × 1 的不透明红色 PNG，用非方形视口检查图像对齐与裁剪。
+        String red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6Q"
+                + "AAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXY/jPwPAfAAUAAf+mXJtdAAAAAElFTkSuQmCC";
+        String svg = "<svg viewBox='0 0 20 10'><image width='20' height='10' href='" + red + "'/></svg>";
+        BufferedImage image = render(svg);
+        pixel(image, 4, 5, 0);
+        pixel(image, 5, 5, 0xffff0000);
+        pixel(image, 15, 5, 0);
+        pixel(render(svg.replace("<image", "<image preserveAspectRatio='none'")), 1, 5, 0xffff0000);
+        image = render(svg.replace("width='20'", "x='3' width='5' preserveAspectRatio='xMidYMid slice'"));
+        pixel(image, 2, 5, 0);
+        pixel(image, 3, 5, 0xffff0000);
+        pixel(image, 8, 5, 0);
+        image = render("<svg viewBox='0 0 20 10'><defs><image id='i' href='" + red + "'/></defs>"
+                + "<use href='#i' x='1'/><use href='#i' x='3' opacity='.5'/></svg>");
+        pixel(image, 1, 0, 0xffff0000);
+        pixel(image, 3, 0, 0x80ff0000);
     }
 
     private static void maskAnimationAndColor() {
@@ -1442,6 +1627,20 @@ public final class SvgCheck {
     }
 
     private static void filterRegionsAndPrimitives() {
+        // 第一层超出滤镜区的像素不能在第二层通过偏移重新移入，空区域也不应露出原图。
+        String cropped = """
+                <svg viewBox="0 0 20 10">
+                  <filter id="f" x="0" y="0" width="50%" height="100%">
+                    <feFlood flood-color="red" result="red"/>
+                    <feOffset in="red" dx="-5"/>
+                  </filter>
+                  <rect width="20" height="10" fill="blue" filter="url(#f)"/>
+                </svg>""";
+        BufferedImage shifted = render(cropped);
+        pixel(shifted, 4, 5, 0xffff0000);
+        pixel(shifted, 5, 5, 0);
+        pixel(render(cropped.replace("50%", "0%")), 4, 5, 0);
+
         // 前置 <title/> 等零成本节点不能绕过 canStart() 滤镜预算检查。
         CompletableFuture.runAsync(() -> {
             String xml = "<svg viewBox='0 0 1024 1024'><defs><filter id='f'><title/><feGaussianBlur stdDeviation='1'/></filter></defs>"
@@ -1797,6 +1996,17 @@ public final class SvgCheck {
         pixel(bmImg, 52, 50, 0);
         check(Arrays.equals(bmImg.getRGB(0, 0, 100, 100, null, 0, 100),
                 omImg.getRGB(0, 0, 100, 100, null, 0, 100)), "同元素 filter+mask 与外层 mask 包裹滤镜逐像素一致");
+
+        // 位于离屏组内的模糊可能直接返回预乘缓冲，半透明蒙版不应使颜色变亮。
+        BufferedImage nested = render("""
+                <svg viewBox="0 0 20 10">
+                  <filter id="b"><feGaussianBlur stdDeviation=".5"/></filter>
+                  <mask id="m"><rect width="20" height="10" fill="white" opacity=".5"/></mask>
+                  <g opacity=".5">
+                    <rect width="20" height="10" fill="#404040" filter="url(#b)" mask="url(#m)"/>
+                  </g>
+                </svg>""");
+        pixel(nested, 10, 5, 0x40404040);
 
         // feFlood + mask + opacity=".5"：flood 结果受蒙版裁剪后再整体应用元素透明度。
         var floodAndMask = SvgParser.parse("""

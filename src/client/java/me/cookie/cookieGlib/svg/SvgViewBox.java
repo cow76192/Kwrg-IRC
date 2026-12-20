@@ -39,6 +39,10 @@ public record SvgViewBox(double x, double y, double width, double height, Alignm
         return new SvgViewBox(x, y, width, height, Alignment.DEFAULT);
     }
 
+    public static SvgViewBox image(int width, int height, String aspectRatio) {
+        return new SvgViewBox(0, 0, width, height, Alignment.parse(aspectRatio));
+    }
+
     public AffineTransform transform(double viewportWidth, double viewportHeight) {
         double sx = viewportWidth / width;
         double sy = viewportHeight / height;

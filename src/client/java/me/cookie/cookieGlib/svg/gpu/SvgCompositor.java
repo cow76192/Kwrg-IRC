@@ -297,7 +297,7 @@ public final class SvgCompositor implements AutoCloseable {
                 if (sprites.isEmpty()) {
                     return stepInitialUpload(budgetPixels, budgetUploads, forceOne);
                 }
-                return stepIncrementalUpload(budgetPixels, budgetUploads);
+                return stepIncrementalUpload(budgetPixels, budgetUploads, forceOne);
             } catch (RuntimeException ex) {
                 discardStaging();
                 close();
@@ -350,12 +350,13 @@ public final class SvgCompositor implements AutoCloseable {
                 Update update = staging.updates.get(stagingUpdateIndex);
                 int area = update.paint.width * update.paint.height
                         + (update.mask == null ? 0 : update.mask.width * update.mask.height);
-                if ((progressed || !forceOne) && (budgetUploads[0] <= 0 || budgetPixels[0] < area)) break;
+                int uploads = update.mask == null ? 1 : 2;
+                if ((progressed || !forceOne) && (budgetUploads[0] < uploads || budgetPixels[0] < area)) break;
                 stagingUpdateIndex++;
                 stagingSprites.get(update.index).upload(update);
                 stagingPixels += area;
                 budgetPixels[0] -= area;
-                budgetUploads[0]--;
+                budgetUploads[0] -= uploads;
                 progressed = true;
             }
             if (stagingAtlasIndex == staging.atlases.size() && stagingUpdateIndex == staging.updates.size()) {
@@ -392,14 +393,18 @@ public final class SvgCompositor implements AutoCloseable {
             stagingPixels = 0;
         }
 
-        private boolean stepIncrementalUpload(int[] budgetPixels, int[] budgetUploads) {
+        private boolean stepIncrementalUpload(int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
             Frame frame = staging;
+            // 同一时间点的局部重绘一起提交。剩余预算不足时保留旧帧，下一帧优先推进等待最久的整组。
+            int area = 0;
+            for (Update update : frame.updates) area += update.paint.width * update.paint.height;
+            if (!forceOne && (budgetUploads[0] < frame.updates.size() || budgetPixels[0] < area)) return false;
             staging = null;
             for (Update update : frame.updates) {
                 sprites.get(update.index).upload(update);
-                budgetPixels[0] -= update.paint.width * update.paint.height;
-                budgetUploads[0]--;
             }
+            budgetPixels[0] -= area;
+            budgetUploads[0] -= frame.updates.size();
             lastTime = frame.time;
             // 每个 GUI 帧都更新变换和透明度，只有需要重新绘制纹理的任务才限制频率。
             intervalMs = Math.clamp(frame.costMs * 2, 16, 100);

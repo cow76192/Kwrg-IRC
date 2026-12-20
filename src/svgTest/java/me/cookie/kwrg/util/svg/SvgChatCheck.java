@@ -221,6 +221,14 @@ public final class SvgChatCheck {
         queue.clear();
         jobs.removeFirst().run();
         check(!display.toString().contains("过期"), "断开后不显示旧连接的图片");
+
+        StringBuilder burst = new StringBuilder();
+        queue.receive(() -> image, m -> burst.append(m == null ? "正文" : "晚到的图"));
+        for (int i = 0; i < 100; i++) queue.ready(() -> burst.append("字"));
+        String expected = "正文" + "字".repeat(100);
+        check(expected.contentEquals(burst), "慢图片超过一屏历史后降级显示正文，后续消息不再堆积");
+        jobs.removeFirst().run();
+        check(expected.contentEquals(burst), "已经降级的图片完成后不能再次回显");
     }
 
     private static void island() {

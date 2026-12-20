@@ -471,8 +471,12 @@ public final class SvgStyle {
 
     // 渐变、遮罩等引用资源从定义处继承变量，不能使用引用图形的局部变量。
     public static SvgStyle definition(SvgNode node, List<Rule> rules) {
+        return definition(node, rules, Map.of());
+    }
+
+    public static SvgStyle definition(SvgNode node, List<Rule> rules, Map<String, String> overrides) {
         SvgStyle parent = node.parent() == null ? root() : definition(node.parent(), rules);
-        return of(parent, node, rules, Map.of());
+        return of(parent, node, rules, overrides);
     }
 
     public List<Rule> rules() {

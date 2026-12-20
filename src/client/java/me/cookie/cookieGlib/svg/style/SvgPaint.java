@@ -38,20 +38,15 @@ public final class SvgPaint {
             return null;
         }
 
-        if ("currentcolor".equalsIgnoreCase(value)) {
-            return style.color("color", Color.BLACK);
-        }
-
         if (value.regionMatches(true, 0, "url(", 0, 4)) {
             Paint paint = gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight);
             if (paint != null) return paint;
-            // 引用失效时按 SVG 画笔规范回退到 url(...) 后紧跟的后备颜色。
+            // 后备值只允许颜色或 none，避免递归解析一串无效的 url 引用。
             int close = value.indexOf(')', 4);
-            if (close > 0 && close + 1 < value.length()) {
-                return of(root, style, value.substring(close + 1), bounds, viewportWidth, viewportHeight);
-            }
-            return null;
+            if (close < 0) return null;
+            value = value.substring(close + 1).trim();
         }
+        if ("currentcolor".equalsIgnoreCase(value)) return style.color("color", Color.BLACK);
         return SvgStyle.parseColor(value);
     }
 

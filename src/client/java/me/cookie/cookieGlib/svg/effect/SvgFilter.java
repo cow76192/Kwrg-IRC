@@ -152,6 +152,8 @@ public final class SvgFilter {
                 ? objectBounds : buf;
         List<SvgNode> children = filterNode.children();
         if (children == null || children.isEmpty()) return copyOf(source);
+        Rectangle2D region = region(filterNode, box);
+        if (region.isEmpty() || !region.intersects(buf)) return new BufferedImage(width, height, IMAGE_TYPE);
 
         // 渲染帧外直接调用时也使用独立预算，确保任何入口都不会被长滤镜链拖垮。
         Budget budget = FRAME_BUDGET.get();
@@ -181,8 +183,11 @@ public final class SvgFilter {
                 case "fedropshadow" -> dropShadow(first, child, scaleX, scaleY);
                 case "fecolormatrix" -> colorMatrix(first, child);
                 case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
-                default -> first;
+                default -> null;
             };
+            if (produced == null) continue;
+            // 每个原语的结果都受滤镜区域约束，后续偏移和合并只能读到裁剪后的像素。
+            clip(produced, region, buf);
 
             String name = attr(child, "result");
             if (name != null && !name.isEmpty()) {
@@ -191,7 +196,7 @@ public final class SvgFilter {
             }
             previous = produced;
         }
-        return previous == null ? copyOf(source) : clip(previous, filterNode, box, buf);
+        return previous == null ? copyOf(source) : previous;
     }
 
     private static int primitiveCount(String tag, SvgNode child) {
@@ -481,9 +486,7 @@ public final class SvgFilter {
         return new Rectangle2D.Double(left, top, right - left, bottom - top);
     }
 
-    private static BufferedImage clip(BufferedImage image, SvgNode filterNode, Rectangle2D objectBounds, Rectangle2D bufferRect) {
-        Rectangle2D region = region(filterNode, objectBounds);
-
+    private static void clip(BufferedImage image, Rectangle2D region, Rectangle2D bufferRect) {
         double left = region.getMinX(), top = region.getMinY(), right = region.getMaxX(), bottom = region.getMaxY();
         int width = image.getWidth(), height = image.getHeight();
         double sx = width / bufferRect.getWidth();
@@ -494,17 +497,16 @@ public final class SvgFilter {
         int x1 = (int) Math.clamp(Math.ceil((right - bufferRect.getX()) * sx), 0.0, width);
         int y1 = (int) Math.clamp(Math.ceil((bottom - bufferRect.getY()) * sy), 0.0, height);
 
-        if (x1 <= x0 || y1 <= y0) return new BufferedImage(width, height, IMAGE_TYPE);
-
-        if (x0 == 0 && y0 == 0 && x1 == width && y1 == height) return image;
-
-        int[] pixels = pixelsOf(image);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                if (y < y0 || y >= y1 || x < x0 || x >= x1) pixels[y * width + x] = 0;
-            }
+        if (x0 == 0 && y0 == 0 && x1 == width && y1 == height) return;
+        // 各原语都生成独立的连续整数缓冲，直接清空边缘，避免每一步都复制整张图。
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        Arrays.fill(pixels, 0, y0 * width, 0);
+        Arrays.fill(pixels, y1 * width, pixels.length, 0);
+        for (int y = y0; y < y1; y++) {
+            int start = y * width;
+            Arrays.fill(pixels, start, start + x0, 0);
+            Arrays.fill(pixels, start + x1, start + width, 0);
         }
-        return imageOf(pixels, width, height);
     }
     private static double length(String raw, double defaultPercent, double origin, double extent, boolean userSpace, boolean measure) {
         String text = raw == null ? "" : raw.trim();

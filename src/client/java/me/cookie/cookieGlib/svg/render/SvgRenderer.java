@@ -12,7 +12,7 @@ import me.cookie.cookieGlib.svg.style.SvgTransform;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
-import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -36,8 +36,12 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,12 +54,15 @@ public final class SvgRenderer {
             "lineargradient", "radialgradient", "pattern", "marker", "symbol", "script", "foreignobject"
     );
 
-    private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg");
+    private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg", "symbol");
     private static final float MAX_BOX = 8192.0f;
     private static final int MAX_NESTING = 40;
     private static final int MAX_IMAGE_SIDE = 1024;
     private static final int MAX_RASTER_SIDE = 1024;
     private static final long MAX_IMAGE_PIXELS = 1048576L;
+    private static final long MAX_DECODED_PIXELS = 4 * MAX_IMAGE_PIXELS;
+    // 只计同时存活的嵌套离屏缓冲，同级图层合成后立即归还预算。
+    private static final long MAX_LIVE_LAYER_PIXELS = 12 * MAX_IMAGE_PIXELS;
     private static final int MAX_USE_EXPANSIONS = 4096;
     private static final int MAX_MASK_APPLICATIONS = 64;
     private static final int MAX_PATTERNS = 32;
@@ -64,6 +71,7 @@ public final class SvgRenderer {
 
     private static final ThreadLocal<int[]> DASH_STEPS = new ThreadLocal<>();
     private static final ThreadLocal<Map<SvgNode, Paint>> PATTERNS = new ThreadLocal<>();
+    private static final ThreadLocal<FrameResources> RESOURCES = ThreadLocal.withInitial(FrameResources::new);
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
 
@@ -121,9 +129,11 @@ public final class SvgRenderer {
         public Playback(SvgParser.Document document, int width, int height) {
             this.document = document;
             canvas = canvas(width, height);
-            // 样式表动画和超出图案预算的文档可能依赖帧内的求值顺序。
+            // 外部裁剪的几何变化会改变图层的尺寸和位置，不能复用首帧缓冲区。
             enabled = document.animations().isEmpty() && document.root().index().values().stream()
-                    .filter(n -> "pattern".equals(n.tag())).count() <= MAX_PATTERNS;
+                    .filter(n -> "pattern".equals(n.tag())).count() <= MAX_PATTERNS
+                    && document.root().index().values().stream()
+                    .noneMatch(n -> "clippath".equals(n.tag()) && !fixed(n));
             dynamicMasks = document.root().index().values().stream()
                     .anyMatch(node -> "mask".equals(node.tag()) && !fixed(node));
         }
@@ -244,11 +254,14 @@ public final class SvgRenderer {
             }
 
             // 根 <svg> 自身声明的 opacity、clip-path、mask 与 filter 与容器节点统一走合成效果路径。
-            drawEffected(g, document, root, "svg", style, timeMs, 0, viewport, rootAnimated ? null : playback, true);
+            drawEffected(g, document, root, "svg", style, timeMs, 0, viewport, rootAnimated ? null : playback, true, 1);
         } finally {
             SvgFilter.endFrame();
+            SKIP_ANIMATION.remove();
+            DEVICE.remove();
             DASH_STEPS.remove();
             PATTERNS.remove();
+            RESOURCES.remove();
             g.dispose();
         }
         return image;
@@ -275,6 +288,7 @@ public final class SvgRenderer {
             DEVICE.remove();
             DASH_STEPS.remove();
             PATTERNS.remove();
+            RESOURCES.remove();
         }
     }
 
@@ -365,7 +379,7 @@ public final class SvgRenderer {
     }
 
     private static void measureNode(SvgNode node, AffineTransform parent, Rectangle2D[] accumulator, int depth, Viewport viewport) {
-        if (node == null || depth > 40) {
+        if (node == null || depth > MAX_NESTING) {
             return;
         }
 
@@ -397,6 +411,11 @@ public final class SvgRenderer {
         }
     }
 
+    private static Map<String, String> sample(SvgNode node, long timeMs, Viewport viewport) {
+        return !SKIP_ANIMATION.get() && SvgAnimation.animated(node)
+                ? SvgAnimation.overrides(node, timeMs, viewport::lengthBasis) : Map.of();
+    }
+
     private static AffineTransform localTransform(SvgParser.Document document, SvgNode node, SvgStyle style,
                                                   Map<String, String> overrides, long timeMs) {
         AffineTransform local = overrides.containsKey("transform")
@@ -411,7 +430,7 @@ public final class SvgRenderer {
 
     private static void draw(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle parentStyle,
                              long timeMs, int depth, Viewport viewport, Playback playback) {
-        if (node == null || depth > 40) {
+        if (node == null || depth > MAX_NESTING) {
             return;
         }
 
@@ -419,6 +438,12 @@ public final class SvgRenderer {
         if (SKIP.contains(tag) || SvgAnimation.isAnimation(tag)) {
             return;
         }
+        drawElement(g, document, node, parentStyle, timeMs, depth, viewport, playback, null, 1);
+    }
+
+    private static void drawElement(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle parentStyle,
+                                    long timeMs, int depth, Viewport viewport, Playback playback, SvgNode use,
+                                    float groupOpacity) {
         // 即使延迟开始的动画在当前帧没有覆盖值，其整个子树也可能在下一帧改变。
         boolean animated = !node.children().isEmpty() && !SKIP_ANIMATION.get() && SvgAnimation.animated(node);
         if (animated) playback = null;
@@ -439,7 +464,21 @@ public final class SvgRenderer {
             g.transform(local);
         }
 
-        drawEffected(g, document, node, tag, style, timeMs, depth, viewport, playback, false);
+        if (establishesViewport(node)) {
+            InstanceViewport instance = instanceViewport(node, style, use, parentStyle, viewport);
+            if (instance != null) {
+                Graphics2D nested = (Graphics2D) g.create();
+                try {
+                    nested.clip(instance.clip);
+                    nested.transform(instance.mapping);
+                    drawEffected(nested, document, node, node.tag(), style, timeMs, depth, instance.viewport, null, false, groupOpacity);
+                } finally {
+                    nested.dispose();
+                }
+            }
+        } else {
+            drawEffected(g, document, node, node.tag(), style, timeMs, depth, viewport, playback, false, groupOpacity);
+        }
 
         g.setTransform(savedTransform);
         g.setComposite(savedComposite);
@@ -448,7 +487,7 @@ public final class SvgRenderer {
     /** 统一处理节点（含根 <svg>）的 clip-path、opacity、mask 与 filter 合成效果。 */
     private static void drawEffected(Graphics2D g, SvgParser.Document document, SvgNode node, String tag,
                                      SvgStyle style, long timeMs, int depth, Viewport viewport,
-                                     Playback playback, boolean rootNode) {
+                                     Playback playback, boolean rootNode, float groupOpacity) {
         Shape clip = clipShape(document, node, style, viewport, timeMs);
         Shape savedClip = clip == null ? null : g.getClip();
         if (clip != null) {
@@ -463,7 +502,7 @@ public final class SvgRenderer {
             if (!containerOrUse && !style.visible()) {
                 return;
             }
-            float opacity = style.opacity("opacity", 1.0f);
+            float opacity = groupOpacity * style.opacity("opacity", 1.0f);
             if (opacity == 0) {
                 return;
             }
@@ -472,6 +511,13 @@ public final class SvgRenderer {
             String maskRef = style.get("mask");
             boolean hasFilter = filterRef != null && !"none".equalsIgnoreCase(filterRef.trim());
             boolean hasMask = maskRef != null && !"none".equalsIgnoreCase(maskRef.trim());
+            // 只有一个子组时，中间没有兄弟图形参与混合，连续透明度可在最内层一次合成。
+            if (opacity < 1 && !hasMask && !hasFilter && "g".equals(tag) && depth < MAX_NESTING
+                    && node.children().size() == 1 && "g".equals(node.children().getFirst().tag())) {
+                drawElement(g, document, node.children().getFirst(), style, timeMs, depth + 1, viewport,
+                        playback, null, opacity);
+                return;
+            }
             // 同时存在填充与描边的半透明图形必须先合成为单层再应用元素 opacity，避免重叠区域透明度翻倍并混色。
             boolean shapeOpacityLayer = !containerOrUse && opacity < 0.999f && hasFillAndStroke(tag, style);
             boolean needsOpacityLayer = (containerOrUse && opacity < 0.999f) || shapeOpacityLayer;
@@ -503,6 +549,7 @@ public final class SvgRenderer {
                     // 存在旋转、非等比缩放、翻转、错切或裁剪路径时，在元素局部用户坐标系下执行滤镜，
                     // 既让方向性原语沿局部轴生效，也避免输入像素被最终裁剪区域提前裁掉。
                     localFilter = planLocalFilter(document, node, style, filter, viewport, ct, canvas, timeMs, depth);
+                    if (localFilter == LocalFilterPlan.EMPTY) return;
                     if (localFilter == null) {
                         filter = null;
                         if (!hasMask && !needsOpacityLayer) {
@@ -551,8 +598,18 @@ public final class SvgRenderer {
             } else {
                 boolean record = playback != null && !playback.recorded;
                 var before = record ? Playback.Budget.current() : null;
-                effected = renderLayer(g, document, node, style, timeMs, depth, viewport, area,
-                        filter, localFilter, hasMask ? maskRef : null, rootNode);
+                FrameResources resources = RESOURCES.get();
+                long areaPixels = (long) Math.ceil(area.getWidth()) * (long) Math.ceil(area.getHeight());
+                long reserved = hasMask ? 2 * areaPixels : areaPixels;
+                if (localFilter != null) reserved += (long) localFilter.width * localFilter.height;
+                if (resources.liveLayerPixels + reserved > MAX_LIVE_LAYER_PIXELS) return;
+                resources.liveLayerPixels += reserved;
+                try {
+                    effected = renderLayer(g, document, node, style, timeMs, depth, viewport, area,
+                            filter, localFilter, hasMask ? maskRef : null, rootNode);
+                } finally {
+                    resources.liveLayerPixels -= reserved;
+                }
                 if (record) playback.remember(node, effected, before);
             }
             g.setTransform(new AffineTransform());
@@ -579,7 +636,10 @@ public final class SvgRenderer {
     }
 
     private record LocalFilterPlan(int width, int height, float scaleX, float scaleY,
-                                   Rectangle2D filterBounds, Rectangle2D bufferRect) {}
+                                   Rectangle2D filterBounds, Rectangle2D bufferRect) {
+        // 空滤镜区没有可见输出，需与无法建立局部坐标系时的降级路径区分。
+        private static final LocalFilterPlan EMPTY = new LocalFilterPlan(0, 0, 0, 0, null, null);
+    }
 
     private static boolean isUniformPositiveAxisAligned(AffineTransform ct) {
         if (ct.getShearX() != 0.0 || ct.getShearY() != 0.0) return false;
@@ -626,10 +686,8 @@ public final class SvgRenderer {
                 : (obj != null && !obj.isEmpty() ? obj : visibleLocal);
 
         Rectangle2D region = SvgFilter.region(filter, filterBounds);
-        if (!Double.isFinite(region.getX() + region.getY() + region.getWidth() + region.getHeight())
-                || region.getWidth() <= 0.0 || region.getHeight() <= 0.0) {
-            return null;
-        }
+        if (region.isEmpty() || !region.intersects(visibleLocal)) return LocalFilterPlan.EMPTY;
+        if (!Double.isFinite(region.getX() + region.getY() + region.getWidth() + region.getHeight())) return null;
 
         // 将源几何并入局部缓冲，避免被 feOffset/模糊移入可见区域的像素提前丢失；
         // 再与可见视口和源几何并集求交，防止超大滤镜区导致缓冲失控。
@@ -818,44 +876,39 @@ public final class SvgRenderer {
         return pixels.createIntersection(canvas).getBounds();
     }
 
-    // 嵌套的 SVG 和 symbol 实例都会重新确定百分比的计算基准与裁剪区域。
-    private static void drawViewport(Graphics2D g, SvgParser.Document document, SvgNode node, SvgNode size,
-                                     SvgStyle sizeStyle, long timeMs, int depth, Viewport parent) {
-        SvgStyle style = size == node ? sizeStyle : SvgStyle.of(sizeStyle, node, document.rules(), Map.of());
-        if (!style.displayed()) return;
+    private static boolean establishesViewport(SvgNode node) {
+        return "svg".equals(node.tag()) || "symbol".equals(node.tag());
+    }
 
-        float width = parent.length(size, sizeStyle, "width", parent.width);
-        float height = parent.length(size, sizeStyle, "height", parent.height);
-        SvgViewBox box = node.viewBox();
-        if (width <= 0 || height <= 0 || (box != null && (box.width() == 0 || box.height() == 0))) return;
+    private record InstanceViewport(Rectangle2D clip, AffineTransform mapping, Viewport viewport) {}
 
-        Graphics2D nested = (Graphics2D) g.create();
-        try {
-            if (size == node) nested.translate(parent.length(node, style, "x", 0), parent.length(node, style, "y", 0));
-            nested.clip(new Rectangle2D.Float(0, 0, width, height));
-            Viewport viewport = new Viewport(width, height, parent.scale);
-            if (box != null) {
-                AffineTransform base = box.transform(width, height);
-                nested.transform(base);
-                float scale = (float) (parent.scale * Math.min(base.getScaleX(), base.getScaleY()));
-                viewport = new Viewport(box.width(), box.height(), scale);
-            }
-            for (SvgNode child : node.children()) {
-                draw(nested, document, child, style, timeMs, depth + 1, viewport, null);
-            }
-        } finally {
-            nested.dispose();
+    // 绘制和包围盒共用实例映射。use 仅覆盖显式指定的尺寸，缺省时沿用被引用元素的宽高。
+    private static InstanceViewport instanceViewport(SvgNode node, SvgStyle style, SvgNode use, SvgStyle useStyle,
+                                                      Viewport parent) {
+        float width = parent.length(node, style, "width", parent.width);
+        float height = parent.length(node, style, "height", parent.height);
+        if (use != null) {
+            width = parent.length(use, useStyle, "width", width);
+            height = parent.length(use, useStyle, "height", height);
         }
+        SvgViewBox box = node.viewBox();
+        if (width <= 0 || height <= 0 || (box != null && (box.width() == 0 || box.height() == 0))) return null;
+        float x = parent.length(node, style, "x", 0);
+        float y = parent.length(node, style, "y", 0);
+        AffineTransform mapping = AffineTransform.getTranslateInstance(x, y);
+        Viewport viewport = new Viewport(width, height, parent.scale);
+        if (box != null) {
+            AffineTransform base = box.transform(width, height);
+            mapping.concatenate(base);
+            float scale = (float) (parent.scale * Math.min(base.getScaleX(), base.getScaleY()));
+            viewport = new Viewport(box.width(), box.height(), scale);
+        }
+        return new InstanceViewport(new Rectangle2D.Float(x, y, width, height), mapping, viewport);
     }
 
     private static void paintNode(Graphics2D g, SvgParser.Document document, SvgNode node, String tag, SvgStyle style,
                                   long timeMs, int depth, Viewport viewport,
                                   float elementOpacity, Playback playback) {
-        if ("svg".equals(tag)) {
-            drawViewport(g, document, node, node, style, timeMs, depth, viewport);
-            return;
-        }
-
         if (CONTAINERS.contains(tag)) {
             for (SvgNode child : node.children()) {
                 draw(g, document, child, style, timeMs, depth + 1, viewport, playback);
@@ -865,29 +918,26 @@ public final class SvgRenderer {
 
         if ("use".equals(tag)) {
             SvgNode target = resolve(document, node.href());
-            if (target == null) {
+            if (target == null || depth >= MAX_NESTING) {
                 return;
             }
 
+            Set<SvgNode> active = RESOURCES.get().active;
             int[] expansions = USE_EXPANSIONS.get();
-            if (++expansions[0] > MAX_USE_EXPANSIONS) {
-                return;
-            }
-
+            if (expansions[0] >= MAX_USE_EXPANSIONS || !active.add(target)) return;
+            expansions[0]++;
             AffineTransform saved = g.getTransform();
-            float x = viewport.length(node, style, "x", 0.0f);
-            float y = viewport.length(node, style, "y", 0.0f);
-            if (x != 0.0f || y != 0.0f) {
-                g.translate(x, y);
+            try {
+                g.translate(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0));
+                if (establishesViewport(target)) {
+                    drawElement(g, document, target, style, timeMs, depth + 1, viewport, null, node, 1);
+                } else {
+                    draw(g, document, target, style, timeMs, depth + 1, viewport, null);
+                }
+            } finally {
+                g.setTransform(saved);
+                active.remove(target);
             }
-
-            if ("symbol".equals(target.tag())) {
-                drawViewport(g, document, target, node, style, timeMs, depth, viewport);
-            } else {
-                draw(g, document, target, style, timeMs, depth + 1, viewport, null);
-            }
-
-            g.setTransform(saved);
             return;
         }
 
@@ -1411,84 +1461,76 @@ public final class SvgRenderer {
     }
 
     private static void drawImage(Graphics2D g, SvgNode node, SvgStyle style, Viewport viewport, float elementOpacity) {
-        String href = node.href();
-        if (href == null || !href.startsWith("data:")) {
-            return;
-        }
+        BufferedImage source = RESOURCES.get().image(node.href());
+        if (source == null) return;
 
-        int comma = href.indexOf(',');
-        if (comma < 0) {
-            return;
-        }
-
+        Rectangle2D bounds = imageBounds(node, style, viewport, source);
+        if (bounds.isEmpty()) return;
+        SvgViewBox box = SvgViewBox.image(source.getWidth(), source.getHeight(), node.attribute("preserveAspectRatio"));
+        Graphics2D image = (Graphics2D) g.create();
         try {
-            String meta = href.substring(5, comma);
-            String payload = href.substring(comma + 1);
-            byte[] bytes = meta.contains("base64")
-                    ? Base64.getDecoder().decode(payload)
-                    : payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            if (bytes.length == 0 || bytes.length > 1024 * 1024) {
-                return;
-            }
-
-            BufferedImage source = decodeBoundedImage(bytes);
-            if (source == null) {
-                return;
-            }
-
-            float x = viewport.length(node, style, "x", 0.0f);
-            float y = viewport.length(node, style, "y", 0.0f);
-            float w = viewport.length(node, style, "width", source.getWidth());
-            float h = viewport.length(node, style, "height", source.getHeight());
-            float alpha = Math.clamp(elementOpacity, 0.0f, 1.0f);
-            if (alpha <= 0.0f) return;
-            Composite saved = g.getComposite();
-            try {
-                if (alpha < 0.999f) g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                g.drawImage(source, (int) x, (int) y, (int) w, (int) h, null);
-            } finally {
-                g.setComposite(saved);
-            }
-        } catch (Exception ignored) {
+            image.clip(bounds);
+            image.translate(bounds.getX(), bounds.getY());
+            if (elementOpacity < 0.999f) image.setComposite(AlphaComposite.SrcOver.derive(elementOpacity));
+            image.drawImage(source, box.transform(bounds.getWidth(), bounds.getHeight()), null);
+        } finally {
+            image.dispose();
         }
     }
 
-    private static BufferedImage decodeBoundedImage(byte[] bytes) {
-        ImageInputStream stream = null;
-        ImageReader reader = null;
-        try {
-            stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes));
-            if (stream == null) {
-                return null;
-            }
+    private static Rectangle2D imageBounds(SvgNode node, SvgStyle style, Viewport viewport, BufferedImage source) {
+        float width = viewport.length(node, style, "width", Float.NaN);
+        float height = viewport.length(node, style, "height", Float.NaN);
+        if (Float.isNaN(width)) {
+            width = Float.isNaN(height) ? source.getWidth() : height * source.getWidth() / source.getHeight();
+        }
+        if (Float.isNaN(height)) height = width * source.getHeight() / source.getWidth();
+        return new Rectangle2D.Float(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0),
+                width, height);
+    }
 
-            java.util.Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
-            if (!readers.hasNext()) {
-                return null;
-            }
+    // 只阻止当前引用链内的循环，允许同级实例复用。同一帧的绘制和测量共享位图解码结果。
+    private static final class FrameResources {
+        private long liveLayerPixels;
+        private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Map<String, BufferedImage> images = new HashMap<>();
+        private long remaining = MAX_DECODED_PIXELS;
 
-            reader = readers.next();
-            reader.setInput(stream, true, true);
+        BufferedImage image(String href) {
+            if (href == null || !href.startsWith("data:")) return null;
+            if (images.containsKey(href)) return images.get(href);
+            if (remaining <= 0) return null;
+            BufferedImage source = decode(href);
+            images.put(href, source);
+            return source;
+        }
 
-            int width = reader.getWidth(0);
-            int height = reader.getHeight(0);
-            if (width <= 0 || height <= 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE
-                    || (long) width * height > MAX_IMAGE_PIXELS) {
-                return null;
-            }
-
-            return reader.read(0);
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (reader != null) {
-                reader.dispose();
-            }
-            if (stream != null) {
-                try {
-                    stream.close();
-                } catch (Exception ignored) {
+        private BufferedImage decode(String href) {
+            int comma = href.indexOf(',');
+            if (comma < 0) return null;
+            ImageReader reader = null;
+            try {
+                String payload = href.substring(comma + 1);
+                byte[] bytes = href.substring(5, comma).contains("base64")
+                        ? Base64.getDecoder().decode(payload) : payload.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length == 0 || bytes.length > 1024 * 1024) return null;
+                try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+                    var readers = ImageIO.getImageReaders(stream);
+                    if (!readers.hasNext()) return null;
+                    reader = readers.next();
+                    reader.setInput(stream, true, true);
+                    int width = reader.getWidth(0);
+                    int height = reader.getHeight(0);
+                    long pixels = (long) width * height;
+                    if (width <= 0 || height <= 0 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE
+                            || pixels > MAX_IMAGE_PIXELS || pixels > remaining) return null;
+                    remaining -= pixels;
+                    return reader.read(0);
                 }
+            } catch (Exception ignored) {
+                return null;
+            } finally {
+                if (reader != null) reader.dispose();
             }
         }
     }
@@ -1516,8 +1558,7 @@ public final class SvgRenderer {
             viewport = new Viewport(1, 1, viewport.scale);
         }
         // 从 clipPath 定义处继承样式与变量，确保 clip-rule 与 display 在子几何和 use 引用中生效。
-        SvgStyle clipStyle = SvgStyle.definition(clipNode, document.rules());
-        collectClip(document, clipNode, clipStyle, area, transform, viewport, 0);
+        collectClip(document, clipNode, null, area, transform, viewport, timeMs, 0);
         return area;
     }
 
@@ -1534,65 +1575,62 @@ public final class SvgRenderer {
         if (shape != null) return shape.getBounds2D();
 
         if ("image".equals(node.tag())) {
-            return new Rectangle2D.Float(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0),
-                    viewport.length(node, style, "width", 0), viewport.length(node, style, "height", 0));
+            BufferedImage source = RESOURCES.get().image(node.href());
+            return source == null ? null : imageBounds(node, style, viewport, source);
         }
 
         boolean use = "use".equals(node.tag());
         SvgNode target = use ? resolve(document, node.href()) : node;
         if (target == null) return null;
 
-        boolean symbol = use && "symbol".equals(target.tag());
-        // 根 <svg> 自身的 viewBox 变换已由外层绘制上下文应用，计算包围盒时不再重复套用嵌套视口映射。
-        boolean nested = symbol || ("svg".equals(node.tag()) && node != document.root());
-        AffineTransform placement = null;
-        if (use || nested) {
-            placement = AffineTransform.getTranslateInstance(viewport.length(node, style, "x", 0),
-                    viewport.length(node, style, "y", 0));
-        }
-
-        if (nested) {
-            float width = viewport.length(node, style, "width", viewport.width);
-            float height = viewport.length(node, style, "height", viewport.height);
-            SvgViewBox box = target.viewBox();
-            if (width <= 0 || height <= 0 || (box != null && (box.width() == 0 || box.height() == 0))) return null;
-
-            if (box != null) placement.concatenate(box.transform(width, height));
-
-            viewport = box == null ? new Viewport(width, height, viewport.scale)
-                    : new Viewport(box.width(), box.height(), viewport.scale);
-
-            if (symbol) style = SvgStyle.of(style, target, document.rules(), Map.of());
-        }
-        List<SvgNode> children = use && !symbol ? List.of(target) : target.children();
+        // 当前节点的视口变换已由外层应用，只在进入子视口时映射一次。
+        List<SvgNode> children = use ? List.of(target) : target.children();
         Rectangle2D result = null;
         for (SvgNode child : children) {
             if (remaining[0] <= 0) break;
 
-            if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
+            if (SKIP.contains(child.tag()) && !(use && "symbol".equals(child.tag()))) continue;
+            if (SvgAnimation.isAnimation(child.tag())) continue;
 
-            Map<String, String> overrides = !SKIP_ANIMATION.get() && SvgAnimation.animated(child)
-                    ? SvgAnimation.overrides(child, timeMs, viewport::lengthBasis) : Map.of();
+            Map<String, String> overrides = sample(child, timeMs, viewport);
             SvgStyle childStyle = SvgStyle.of(style, child, document.rules(), overrides);
-            if (!childStyle.visible()) continue;
+            if (!childStyle.displayed() || (!childStyle.visible() && !CONTAINERS.contains(child.tag())
+                    && !"use".equals(child.tag()))) continue;
 
             AffineTransform local = localTransform(document, child, childStyle, overrides, timeMs);
-            Rectangle2D box = objectBounds(document, child, childStyle, viewport, timeMs, depth + 1, remaining);
+            InstanceViewport instance = null;
+            if (establishesViewport(child)) {
+                instance = instanceViewport(child, childStyle, use ? node : null, style, viewport);
+                if (instance == null) continue;
+            }
+            Rectangle2D box = objectBounds(document, child, childStyle, instance == null ? viewport : instance.viewport,
+                    timeMs, depth + 1, remaining);
             if (box == null) continue;
 
+            if (instance != null) box = instance.mapping.createTransformedShape(box).getBounds2D();
             if (local != null) box = local.createTransformedShape(box).getBounds2D();
 
             if (result == null) result = box;
             else result.add(box);
         }
-        return placement == null || result == null ? result : placement.createTransformedShape(result).getBounds2D();
+        if (use && result != null) {
+            result.setRect(result.getX() + viewport.length(node, style, "x", 0),
+                    result.getY() + viewport.length(node, style, "y", 0), result.getWidth(), result.getHeight());
+        }
+        return result;
     }
 
-    private static void collectClip(SvgParser.Document document, SvgNode node, SvgStyle nodeStyle, Area area,
-                                    AffineTransform parent, Viewport viewport, int depth) {
+    private static void collectClip(SvgParser.Document document, SvgNode node, SvgStyle parentStyle, Area area,
+                                    AffineTransform parent, Viewport viewport, long timeMs, int depth) {
         if (depth > MAX_NESTING) return;
+
+        Map<String, String> overrides = sample(node, timeMs, viewport);
+        SvgStyle nodeStyle = parentStyle == null ? SvgStyle.definition(node, document.rules(), overrides)
+                : SvgStyle.of(parentStyle, node, document.rules(), overrides);
+        if (!nodeStyle.displayed()) return;
+
         AffineTransform current = parent;
-        AffineTransform local = node.transform();
+        AffineTransform local = localTransform(document, node, nodeStyle, overrides, timeMs);
         if (local != null) {
             current = new AffineTransform(parent);
             current.concatenate(local);
@@ -1602,14 +1640,15 @@ public final class SvgRenderer {
             SvgNode target = resolve(document, node.href());
             if (target == null) return;
 
-            SvgStyle targetStyle = SvgStyle.of(nodeStyle, target, document.rules(), Map.of());
-            if (!targetStyle.displayed()) return;
+            Map<String, String> targetOverrides = sample(target, timeMs, viewport);
+            SvgStyle targetStyle = SvgStyle.of(nodeStyle, target, document.rules(), targetOverrides);
+            if (!targetStyle.visible()) return;
 
             // 裁剪时只引用几何图形，避免沿 use 引用链递归解析。
             current = new AffineTransform(current);
             current.translate(viewport.length(node, nodeStyle, "x", 0), viewport.length(node, nodeStyle, "y", 0));
 
-            AffineTransform transform = target.transform();
+            AffineTransform transform = localTransform(document, target, targetStyle, targetOverrides, timeMs);
             if (transform != null) current.concatenate(transform);
 
             Shape geometry = shapeOf(target, viewport, targetStyle);
@@ -1620,7 +1659,7 @@ public final class SvgRenderer {
             return;
         }
 
-        Shape shape = shapeOf(node, viewport, nodeStyle);
+        Shape shape = nodeStyle.visible() ? shapeOf(node, viewport, nodeStyle) : null;
         if (shape != null) {
             Shape ruled = windingShape(shape, nodeStyle, "clip-rule");
             area.add(new Area(current.createTransformedShape(ruled)));
@@ -1628,9 +1667,7 @@ public final class SvgRenderer {
 
         for (SvgNode child : node.children()) {
             if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
-            SvgStyle childStyle = SvgStyle.of(nodeStyle, child, document.rules(), Map.of());
-            if (!childStyle.displayed()) continue;
-            collectClip(document, child, childStyle, area, current, viewport, depth + 1);
+            collectClip(document, child, nodeStyle, area, current, viewport, timeMs, depth + 1);
         }
     }
 
@@ -1638,7 +1675,14 @@ public final class SvgRenderer {
                                            String reference, BufferedImage content, Rectangle2D clipBounds,
                                            AffineTransform layerTransform, Viewport viewport, int depth, long timeMs) {
         SvgNode maskNode = resolve(document, reference);
-        if (maskNode == null || depth >= MAX_NESTING) {
+        if (maskNode == null || !"mask".equals(maskNode.tag()) || depth >= MAX_NESTING) {
+            return content;
+        }
+
+        Set<SvgNode> active = RESOURCES.get().active;
+        int[] pixels = ((DataBufferInt) content.getRaster().getDataBuffer()).getData();
+        if (active.contains(maskNode)) {
+            Arrays.fill(pixels, 0);
             return content;
         }
 
@@ -1647,18 +1691,28 @@ public final class SvgRenderer {
             return content;
         }
 
-        AffineTransform base = AffineTransform.getTranslateInstance(-clipBounds.getX(), -clipBounds.getY());
-        base.concatenate(layerTransform);
-        if ("objectBoundingBox".equals(maskNode.attribute("maskContentUnits"))) {
-            // 外层已应用目标变换，按当前帧的局部几何边界定位蒙版，百分比相对于单位方框。
-            Rectangle2D box = objectBounds(document, target, targetStyle, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
-            if (box == null || box.isEmpty()) {
-                java.util.Arrays.fill(((DataBufferInt) content.getRaster().getDataBuffer()).getData(), 0);
-                return content;
-            }
-            base.translate(box.getX(), box.getY());
-            base.scale(box.getWidth(), box.getHeight());
-            viewport = new Viewport(1, 1, viewport.scale);
+        // 蒙版区域默认相对于目标包围盒，内容默认使用当前用户坐标系。两者独立解析。
+        boolean regionInBox = !"userSpaceOnUse".equals(maskNode.attribute("maskUnits"));
+        boolean contentInBox = "objectBoundingBox".equals(maskNode.attribute("maskContentUnits"));
+        Rectangle2D box = regionInBox || contentInBox
+                ? objectBounds(document, target, targetStyle, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES}) : null;
+
+        Viewport basis = regionInBox ? new Viewport(1, 1, viewport.scale) : viewport;
+        SvgStyle style = SvgStyle.definition(maskNode, document.rules(), sample(maskNode, timeMs, basis));
+        double x = basis.length(maskNode, style, "x", -0.1 * basis.width);
+        double y = basis.length(maskNode, style, "y", -0.1 * basis.height);
+        double width = basis.length(maskNode, style, "width", 1.2 * basis.width);
+        double height = basis.length(maskNode, style, "height", 1.2 * basis.height);
+        if (width <= 0 || height <= 0 || ((regionInBox || contentInBox) && (box == null || box.isEmpty()))) {
+            Arrays.fill(pixels, 0);
+            return content;
+        }
+
+        if (regionInBox) {
+            x = box.getX() + x * box.getWidth();
+            y = box.getY() + y * box.getHeight();
+            width *= box.getWidth();
+            height *= box.getHeight();
         }
 
         int[] savedDevice = DEVICE.get().clone();
@@ -1668,26 +1722,33 @@ public final class SvgRenderer {
         BufferedImage mask = new BufferedImage(content.getWidth(), content.getHeight(), BufferedImage.TYPE_INT_ARGB);
         Graphics2D mg = mask.createGraphics();
         boolean alphaOnly;
+        active.add(maskNode);
         try {
             mg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             mg.setComposite(AlphaComposite.Clear);
             mg.fillRect(0, 0, content.getWidth(), content.getHeight());
             mg.setComposite(AlphaComposite.SrcOver);
 
-            mg.transform(base);
-
-            SvgStyle style = SvgStyle.definition(maskNode, document.rules());
+            mg.translate(-clipBounds.getX(), -clipBounds.getY());
+            mg.transform(layerTransform);
+            mg.clip(new Rectangle2D.Double(x, y, width, height));
+            if (contentInBox) {
+                mg.translate(box.getX(), box.getY());
+                mg.scale(box.getWidth(), box.getHeight());
+                viewport = new Viewport(1, 1, viewport.scale);
+            }
             alphaOnly = "alpha".equals(style.get("mask-type"));
             for (SvgNode child : maskNode.children()) {
                 draw(mg, document, child, style, timeMs, depth + 1, viewport, null);
             }
         } finally {
+            active.remove(maskNode);
             mg.dispose();
             DEVICE.get()[0] = savedDevice[0];
             DEVICE.get()[1] = savedDevice[1];
         }
-        // 两张图都是本次绘制新建的连续 ARGB 缓冲区，可直接修改内容层的透明度。
-        int[] pixels = ((DataBufferInt) content.getRaster().getDataBuffer()).getData();
+        // 模糊滤镜可能返回预乘颜色，此时三个颜色通道也要乘以相同的蒙版系数。
+        boolean premultiplied = content.isAlphaPremultiplied();
         int[] maskPixels = ((DataBufferInt) mask.getRaster().getDataBuffer()).getData();
         for (int i = 0; i < pixels.length; i++) {
             int src = pixels[i];
@@ -1697,10 +1758,24 @@ public final class SvgRenderer {
             // 默认蒙版按亮度加权，再乘蒙版和内容的透明度。显式 alpha 蒙版忽略颜色。
             int luminance = alphaOnly ? 255 : (2126 * (msk >> 16 & 255) + 7152 * (msk >> 8 & 255)
                                                + 722 * (msk & 255) + 5000) / 10000;
-            int outAlpha = ((src >>> 24) * (msk >>> 24) * luminance + 32512) / 65025;
-            pixels[i] = (outAlpha << 24) | (src & 0x00FFFFFF);
+            int factor = (msk >>> 24) * luminance;
+            if (factor == 65025) continue;
+            if (factor == 0) {
+                pixels[i] = 0;
+                continue;
+            }
+            int outAlpha = maskedChannel(src >>> 24, factor);
+            int rgb = premultiplied
+                    ? maskedChannel(src >> 16 & 255, factor) << 16 | maskedChannel(src >> 8 & 255, factor) << 8
+                      | maskedChannel(src & 255, factor)
+                    : src & 0x00ffffff;
+            pixels[i] = outAlpha << 24 | rgb;
         }
         return content;
+    }
+
+    private static int maskedChannel(int value, int factor) {
+        return (value * factor + 32512) / 65025;
     }
 
     static SvgNode resolve(SvgParser.Document document, String reference) {

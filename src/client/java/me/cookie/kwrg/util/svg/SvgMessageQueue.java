@@ -9,6 +9,8 @@ import java.util.function.Supplier;
 
 /** 解析可以并行，入队、回显和清理只在客户端线程执行。 */
 public final class SvgMessageQueue {
+    // 与原版聊天历史容量对齐，慢图片不能无限期积压后续的普通消息。
+    private static final int MAX_PENDING = 100;
     private final Semaphore decodes = new Semaphore(8);
     private static final System.Logger LOGGER = System.getLogger("kwrg-svg");
     private final ArrayDeque<Pending> pending = new ArrayDeque<>();
@@ -32,20 +34,26 @@ public final class SvgMessageQueue {
                     decodes.release();
                     return error == null ? message : null;
                 });
-        pending.addLast(new Pending(result, display));
+        enqueue(new Pending(result, display));
         result.thenRunAsync(this::flush, client);
     }
 
     public void ready(Runnable display) {
         if (pending.isEmpty()) display.run();
-        else pending.addLast(new Pending(CompletableFuture.completedFuture(null), ignored -> display.run()));
+        else enqueue(new Pending(CompletableFuture.completedFuture(null), ignored -> display.run()));
+    }
+
+    private void enqueue(Pending next) {
+        pending.addLast(next);
+        if (pending.size() > MAX_PENDING) flush();
     }
 
     private void flush() {
-        while (!pending.isEmpty() && pending.getFirst().result.isDone()) {
+        while (!pending.isEmpty() && (pending.size() > MAX_PENDING || pending.getFirst().result.isDone())) {
             Pending next = pending.removeFirst();
             try {
-                next.display.accept(next.result.join());
+                // 超限时只将仍未完成的队首图片降级为正文，晚到的结果不会再次显示。
+                next.display.accept(next.result.getNow(null));
             } catch (RuntimeException error) {
                 LOGGER.log(System.Logger.Level.WARNING, "显示 IRC 消息失败", error);
             }
