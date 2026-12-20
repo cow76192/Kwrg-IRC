@@ -12,8 +12,11 @@ import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.module.modules.debug.GuiFpsModule;
 import me.cookie.kwrg.module.modules.style.dynamic.DynamicIslandModule;
 import me.cookie.kwrg.module.modules.style.dynamic.DynamicTabModule;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
+import me.cookie.kwrg.util.svg.render.SvgIslandLayout;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Style;
@@ -37,6 +40,8 @@ public class DynamicIslandRenderer {
     private static final float BASE_HEIGHT = 20.0f;
     private static final float EXTRA_ROW_HEIGHT = 16.0f; // 每一行额外内容的高度
     private static final float CORNER_RADIUS = 10.0f;
+    private static final SvgIslandLayout PREVIEW_LAYOUT = new SvgIslandLayout();
+    private static SvgChatRenderer.Preview preview;
 
     private static final float WIDTH_ANIM_DURATION = 0.85f;
     private static final float HEIGHT_ANIM_DURATION = 0.45f;
@@ -341,7 +346,16 @@ public class DynamicIslandRenderer {
 
         DynamicIslandModule.Settings config = DynamicIslandModule.CONFIG.get();
         currentTabEase = updateTabAnimation(dt);
+        updatePreview(mc, dt);
         updateRenderRect(currentTabEase, dt, config);
+    }
+
+    private static void updatePreview(Minecraft mc, float dt) {
+        SvgChatRenderer.Preview next = !editorPreview ? SvgChatRenderer.islandPreview(mc) : null;
+        if (next != null) preview = next;
+        if (preview == null) return;
+        PREVIEW_LAYOUT.advance(next != null, dt);
+        if (PREVIEW_LAYOUT.ease() == 0f) preview = null;
     }
 
     private static float updateTabAnimation(float dt) {
@@ -404,7 +418,7 @@ public class DynamicIslandRenderer {
         boolean islandWanted = (DynamicIslandRenderer.isEnabled() || editorPreview) && (hasAnyOption || hasCustomNotices || editorPreview);
         boolean tabWanted = DynamicTabModule.CONFIG.get().dynamicTab && tabProgress > 0.005f;
 
-        return islandWanted || tabWanted;
+        return islandWanted || tabWanted || preview != null;
     }
 
     private static void updateTabShift(float screenW, float screenH) {
@@ -473,9 +487,22 @@ public class DynamicIslandRenderer {
 
         float pillW = Math.max(38.0f, Mth.lerp(expandRatio, normalTargetWidth, expandedTargetWidth));
         float pillH = currentIslandHeight;
+        if (preview != null) {
+            // 预览在性能指标和通知下方独立展开，避免干扰告警行的高度与配色。
+            // 常驻岛关闭时仅临时展示图片，不开启性能指标或改写 HUD 设置。
+            if (!isEnabled()) {
+                pillW = 38f;
+                pillH = BASE_HEIGHT;
+            }
+            pillW = PREVIEW_LAYOUT.width(pillW, preview.width(), screenW);
+            pillH = PREVIEW_LAYOUT.height(pillH, isEnabled(), preview.height(), screenH);
+        }
 
-        boolean islandOn = DynamicIslandRenderer.isEnabled();
+        boolean islandOn = DynamicIslandRenderer.isEnabled() || preview != null;
         float pillCx = islandOn ? resolveIslandCenterX(pillW) : screenW / 2.0f;
+        if (preview != null && pillW <= screenW) {
+            pillCx = Mth.clamp(pillCx, pillW / 2, screenW - pillW / 2);
+        }
         float pillTop = islandOn
                 ? Mth.clamp(resolveIslandTopY(pillH) - SLIDE_IN_DISTANCE * (1.0f - openEase),
                 0.0f, Math.max(0.0f, screenH - pillH))
@@ -498,6 +525,7 @@ public class DynamicIslandRenderer {
         float effectiveOpacity = DynamicIslandRenderer.isEnabled()
                 ? Mth.lerp(tabEase, HudElementRegistry.state(HudElementRegistry.ISLAND).opacity, tabOpacity)
                 : tabOpacity;
+        if (preview != null) effectiveOpacity = Mth.lerp(PREVIEW_LAYOUT.ease() * (1f - tabEase), effectiveOpacity, 1f);
         float expectedTargetAlpha = shouldShow ? (openEase * effectiveOpacity) : 0.0f;
         updateAlphaAnimation(expectedTargetAlpha, dt);
 
@@ -524,10 +552,16 @@ public class DynamicIslandRenderer {
             bgB = (int) Mth.lerp(accentMix, bgB, 42f);
         }
 
-        int bgAlpha = (int) (Mth.lerp(tabEase, 230f, 245f) * currentAlpha);
-        int borderAlpha = (int) ((210.0f + tabEase * 35.0f) * currentAlpha);
+        float panelAlpha = panelAlpha(tabEase);
+        int bgAlpha = (int) (Mth.lerp(tabEase, 230f, 245f) * panelAlpha);
+        int borderAlpha = (int) ((210.0f + tabEase * 35.0f) * panelAlpha);
         curBgColor = GuiColor.ofArgb(ARGB.color(bgAlpha, bgR, bgG, bgB));
         curBorderColor = GuiColor.ofArgb(ARGB.color(borderAlpha, borderR, borderG, borderB));
+    }
+
+    private static float panelAlpha(float tabEase) {
+        return preview != null && !isEnabled()
+                ? currentAlpha * Mth.lerp(tabEase, PREVIEW_LAYOUT.ease(), 1f) : currentAlpha;
     }
 
     public static void markSkyblockerTabRendered() {
@@ -560,12 +594,8 @@ public class DynamicIslandRenderer {
             int screenH = (int) (mc.getWindow().getGuiScaledHeight() / scale);
 
             if (skyblockerExtractMethod == null) {
-                for (Method m : tabLayer.getClass().getMethods()) {
-                    if (m.getName().equals("extractRenderStates") && m.getParameterCount() == 4) {
-                        skyblockerExtractMethod = m;
-                        break;
-                    }
-                }
+                skyblockerExtractMethod = tabLayer.getClass().getMethod(
+                        "extractRenderStates", GuiGraphicsExtractor.class, int.class, int.class, boolean.class);
             }
 
             graphics.pose().pushMatrix();
@@ -898,12 +928,12 @@ public class DynamicIslandRenderer {
         updateRenderRect(tabEase, dt, config);
 
         float cx = curRenderX + curRenderW / 2.0f;
-        boolean islandPillVisible = tabProgress <= 0.005f && (DynamicIslandRenderer.isEnabled() || editorPreview);
+        boolean islandPillVisible = tabProgress <= 0.005f && (isEnabled() || editorPreview || preview != null);
 
         if (islandPillVisible) {
             if (isShadowEnabled()) {
                 RenderUtil.drawSoftDropShadow(graphics, curRenderX, curRenderY, curRenderW, curRenderH, curCornerRadius,
-                        shadowBlur, shadowOffsetY, shadowBaseAlpha, currentAlpha);
+                        shadowBlur, shadowOffsetY, shadowBaseAlpha, panelAlpha(tabEase));
             }
             RenderUtil.drawSubpixelRoundedPanel(graphics, curRenderX, curRenderY, curRenderW, curRenderH, curCornerRadius, curBgColor, curBorderColor);
         }
@@ -920,7 +950,7 @@ public class DynamicIslandRenderer {
         graphics.enableScissor(scissorX1, scissorY1, scissorX2, scissorY2);
 
         float islandContentAlpha = currentAlpha * (1.0f - tabEase);
-        if (islandPillVisible && islandContentAlpha > 0.02f) {
+        if (islandPillVisible && (isEnabled() || editorPreview) && islandContentAlpha > 0.02f) {
             // 第一行：渲染主要性能槽位
             float row1Y = curRenderY + (BASE_HEIGHT - fontH) / 2.0f;
             float curX = cx - dynamicContentW / 2.0f;
@@ -994,5 +1024,23 @@ public class DynamicIslandRenderer {
         }
 
         graphics.disableScissor();
+        if (islandPillVisible && preview != null && islandContentAlpha > 0.02f
+                && mc.gui.screen() instanceof ChatScreen) {
+            drawPreview(graphics, cx, islandContentAlpha);
+        }
+    }
+
+    private static void drawPreview(GuiGraphicsExtractor graphics, float centerX, float alpha) {
+        // 只改变 GPU 裁剪框和透明度，纹理始终按完全展开时的尺寸生成，避免每帧重建图集。
+        var clip = PREVIEW_LAYOUT.clip(curRenderX, curRenderY, curRenderW, curRenderH,
+                isEnabled() ? currentIslandHeight : 0f);
+        if (clip.empty()) return;
+        int x = Math.round(centerX - preview.width() / 2f);
+        graphics.enableScissor(clip.left(), clip.top(), clip.right(), clip.bottom());
+        try {
+            preview.draw(graphics, x, clip.top(), Math.round(255 * alpha * PREVIEW_LAYOUT.ease()));
+        } finally {
+            graphics.disableScissor();
+        }
     }
 }

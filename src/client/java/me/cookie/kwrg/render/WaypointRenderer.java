@@ -1,14 +1,14 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.DepthStencilState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.platform.CompareOp;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.Minecraft;
@@ -37,7 +37,8 @@ public final class WaypointRenderer {
             .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/waypoint_beam"))
             .withVertexShader("core/position_tex_color")
             .withFragmentShader("core/position_tex_color")
-            .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+            .withBindGroupLayout(BindGroupLayouts.PROJECTION)
             .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
             .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
             .withPrimitiveTopology(PrimitiveTopology.QUADS)
@@ -172,7 +173,7 @@ public final class WaypointRenderer {
 
             poses.pushPose();
             try {
-                poses.mulPose(Axis.YP.rotationDegrees(animationTime * 2.25f - 45.0f));
+                poses.rotate(Axis.YP.rotationDegrees(animationTime * 2.25f - 45.0f));
                 column(poses.last(), vertices, beam.radius * 0.2f, beam.color, scroll);
             } finally {
                 poses.popPose();

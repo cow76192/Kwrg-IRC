@@ -4,7 +4,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import org.lwjgl.glfw.GLFW;
+import org.lwjgl.sdl.SDLMouse;
+import org.lwjgl.sdl.SDLScancode;
 
 import java.util.HashSet;
 import java.util.Locale;
@@ -46,7 +47,12 @@ public final class KeyInputs {
 
     public static InputConstants.Key parse(String name) {
         if (name == null || name.isBlank()) return null;
-        return InputConstants.getKey(name);
+        if (name.equals("key.keyboard.keypad.decimal")) name = "key.keyboard.keypad.period";
+        try {
+            return InputConstants.getKey(name);
+        } catch (IllegalArgumentException invalidKey) {
+            return null;
+        }
     }
 
     public static String nameOf(InputConstants.Key key) {
@@ -63,17 +69,19 @@ public final class KeyInputs {
 
     public static boolean isDown(String name) {
         InputConstants.Key key = parse(name);
-        if (key == null) return false;
-
-        var window = Minecraft.getInstance().getWindow();
-        if (window == null) return false;
+        if (key == null || Minecraft.getInstance().getWindow() == null) return false;
 
         if (key.getType() == InputConstants.Type.MOUSE) {
-            return GLFW.glfwGetMouseButton(window.handle(), key.getValue()) == GLFW.GLFW_PRESS;
+            return isMouseDown(key.getValue());
         }
-        if (key.getType() == InputConstants.Type.KEYSYM) {
-            return InputConstants.isKeyDown(window, key.getValue());
-        }
-        return false;
+        int scancode = key.getValue();
+        return key != InputConstants.UNKNOWN && scancode > 0 && scancode < SDLScancode.SDL_SCANCODE_COUNT
+                && InputConstants.isKeyDown(scancode);
+    }
+
+    public static boolean isMouseDown(int button) {
+        var window = Minecraft.getInstance().getWindow();
+        if (window == null || !window.isFocused() || button < 1 || button > 32) return false;
+        return (SDLMouse.SDL_GetMouseState(null, null) & (1 << (button - 1))) != 0;
     }
 }

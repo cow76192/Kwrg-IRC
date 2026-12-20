@@ -1,5 +1,6 @@
 package me.cookie.kwrg.module.modules.functions;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
@@ -15,7 +16,6 @@ import me.cookie.kwrg.util.EmojiUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import org.lwjgl.glfw.GLFW;
 
 public class AutoLModule extends Module {
 
@@ -59,8 +59,7 @@ public class AutoLModule extends Module {
         }, "autoL文本") {
             @Override
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-                boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
-                if (click.button() == 0 && shift) {
+                if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && click.hasShiftDown()) {
                     setText("");
                     CONFIG.update(config -> config.autoLText = "");
                     editing[0] = "";

@@ -12,7 +12,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.scores.DisplaySlot;
 
@@ -31,7 +31,7 @@ public final class SlayerESPManager {
 
     private static Session session;
     private static SlayerBossTracker bosses = new SlayerBossTracker();
-    private static EnderMan beaconBoss;
+    private static Enderman beaconBoss;
     private static VoidgloomBeacon beacon = new VoidgloomBeacon();
 
     private SlayerESPManager() {}
@@ -55,7 +55,7 @@ public final class SlayerESPManager {
         if (!updateSession(client)) return;
         WolfSlayerManager.onTick(client);
         bosses.update(client.level, client.player);
-        EnderMan enderman = bosses.active() instanceof EnderMan mob ? mob : null;
+        Enderman enderman = bosses.active() instanceof Enderman mob ? mob : null;
         if (enderman != beaconBoss) {
             beacon = new VoidgloomBeacon();
             beaconBoss = enderman;

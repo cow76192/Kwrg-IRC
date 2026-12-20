@@ -1,5 +1,7 @@
 package me.cookie.kwrg.module.modules.config;
 
+import com.mojang.blaze3d.Blaze3D;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -17,7 +19,6 @@ import me.cookie.kwrg.module.modules.functions.GlowColorModule;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.SafePaths;
 import net.minecraft.client.Minecraft;
-import org.lwjgl.glfw.GLFW;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -153,14 +154,14 @@ public class LoadModule extends Module {
 
         panel.child(inputPane);
         panel.child(TextInfoPaneComponent.header("配置文件列表 (Shift+左键删除 )", (pane, click) -> {
-            boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+            boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
             if (isShiftDown) {
                 Path configDir = IrcConfig.getKwrgDir();
                 try {
                     if (!Files.exists(configDir)) {
                         Files.createDirectories(configDir);
                     }
-                    net.minecraft.util.Util.getPlatform().openPath(configDir);
+                    Blaze3D.openPath(configDir);
                     ChatNotifier.send("§a[IRC] 已打开配置文件夹: §f" + configDir.toAbsolutePath(), NotificationType.SUCCESS);
                 } catch (Exception e) {
                     ChatNotifier.send("§c[IRC] 打开文件夹失败: " + e.getMessage(), NotificationType.ERR);
@@ -178,7 +179,7 @@ public class LoadModule extends Module {
                     profileName,
                     PanelItemComponent.ItemType.TOGGLE,
                     (btn, click) -> {
-                        boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
+                        boolean isShiftDown = (click.modifiers() & InputConstants.MOD_SHIFT) != 0 || click.hasShiftDown();
 
                         if (isShiftDown) {
                             if ("default".equalsIgnoreCase(profileName)) {

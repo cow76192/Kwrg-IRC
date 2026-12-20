@@ -1,5 +1,6 @@
 package me.cookie.kwrg.window.input;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.sun.jna.CallbackReference;
 import com.sun.jna.Native;
 import com.sun.jna.Memory;
@@ -9,9 +10,9 @@ import com.sun.jna.Structure;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.glfw.GLFWNativeWin32;
-import org.lwjgl.glfw.GLFWWindowFocusCallback;
+import org.lwjgl.sdl.SDLMouse;
+import org.lwjgl.sdl.SDLProperties;
+import org.lwjgl.sdl.SDLVideo;
 import me.cookie.kwrg.util.WindowThreadUtil;
 
 /**
@@ -121,15 +122,13 @@ public final class WindowInputFocus {
     }
 
     private static final WindowProcedure RELAY = WindowInputFocus::relayMessage;
-    private static final GLFWWindowFocusCallback FOCUS = GLFWWindowFocusCallback.create(WindowInputFocus::focusChanged);
-    private static volatile GLFWWindowFocusCallback previousFocus;
-    private static boolean focusHook, addedTransparent, modeChanged, magnification;
+    private static boolean addedTransparent, modeChanged, magnification;
     private static volatile boolean awaitingEntryRelease;
     private static volatile Pointer gameWindow;
     private static Pointer relayWindow, previousRelayProcedure;
     private static volatile Listener listener;
-    private static long glfwWindow;
-    private static int previousMode;
+    private static long sdlWindow;
+    private static boolean previousRelativeMode, previousCursorVisible;
     private static RawDevice previousDevice;
     private static final Memory RAW = new Memory(48);
     private static volatile double mouseX, mouseY;
@@ -164,20 +163,18 @@ public final class WindowInputFocus {
         }
     }
 
-    private static void focusChanged(long window, boolean focused) {
-        GLFWWindowFocusCallback previous = previousFocus;
-        try {
-            if (previous != null) previous.invoke(window, focused);
-        } finally {
-            if (!focused && window == glfwWindow) release();
-        }
+    static Pointer gameHandle(long window) {
+        long address = SDLProperties.SDL_GetPointerProperty(SDLVideo.SDL_GetWindowProperties(window),
+                SDLVideo.SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
+        if (address == 0) throw new IllegalStateException("Minecraft window handle unavailable");
+        return new Pointer(address);
     }
 
     public static boolean keepGameForeground(long window, Listener input) {
         if (!Platform.isWindows()) return false;
         try {
             Pointer foreground = Windows.API.GetForegroundWindow();
-            Pointer expected = new Pointer(GLFWNativeWin32.glfwGetWin32Window(window));
+            Pointer expected = gameHandle(window);
             if (!expected.equals(foreground)) {
                 release();
                 return false;
@@ -210,9 +207,10 @@ public final class WindowInputFocus {
     }
 
     private static void acquireMouse(long window, Pointer game) {
-        glfwWindow = window;
+        sdlWindow = window;
         gameWindow = game;
-        previousMode = GLFW.glfwGetInputMode(window, GLFW.GLFW_CURSOR);
+        previousRelativeMode = SDLMouse.SDL_GetWindowRelativeMouseMode(window);
+        previousCursorVisible = SDLMouse.SDL_CursorVisible();
         Point cursor = new Point();
         Rect clip = new Rect();
         if (!Windows.API.GetCursorPos(cursor) || !Windows.API.GetClipCursor(clip)) throw new IllegalStateException("Mouse capture unavailable");
@@ -229,9 +227,9 @@ public final class WindowInputFocus {
         if (Windows.API.SetWindowLongPtrW(relayWindow, -4, CallbackReference.getFunctionPointer(RELAY)) == null)
             throw new IllegalStateException("Mouse relay setup failed");
 
-        // GLFW's disabled mode recenters the OS pointer every poll, clearing browser hover.
         modeChanged = true;
-        GLFW.glfwSetInputMode(window, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_HIDDEN);
+        if (!SDLMouse.SDL_SetWindowRelativeMouseMode(window, false) || !SDLMouse.SDL_HideCursor())
+            throw new IllegalStateException("SDL mouse capture setup failed");
         magnification = Magnification.API.MagInitialize();
         if (!magnification || !Magnification.API.MagShowSystemCursor(false))
             throw new IllegalStateException("System cursor hiding failed");
@@ -250,9 +248,6 @@ public final class WindowInputFocus {
         } else entryReleased();
 
         Windows.API.ClipCursor(null);
-        // Input interception runs in the helper, independently of Minecraft's frame/message rate.
-        previousFocus = GLFW.glfwSetWindowFocusCallback(window, FOCUS);
-        focusHook = true;
         if (awaitingEntryRelease && (Windows.API.GetAsyncKeyState(2) & 0x8000) == 0) entryReleased();
     }
 
@@ -299,7 +294,7 @@ public final class WindowInputFocus {
             else {
                 int button = message <= 0x203 ? 0 : message <= 0x206 ? 1 : message <= 0x209 ? 2 : (detail >>> 16) + 2;
                 boolean up = message == 0x202 || message == 0x205 || message == 0x208 || message == 0x20C;
-                listener.button(button, up ? GLFW.GLFW_RELEASE : GLFW.GLFW_PRESS, (detail & 0x8000) != 0);
+                listener.button(button, up ? InputConstants.RELEASE : InputConstants.PRESS, (detail & 0x8000) != 0);
             }
         }
     }
@@ -364,12 +359,6 @@ public final class WindowInputFocus {
         Pointer game = gameWindow;
         if (game != null) {
             try {
-                if (focusHook) {
-                    GLFW.glfwSetWindowFocusCallback(glfwWindow, previousFocus);
-                    focusHook = false;
-                    previousFocus = null;
-                }
-
                 boolean active = game.equals(Windows.API.GetForegroundWindow());
                 Windows.API.RemovePropW(game, "kwrg_projection_entry_release");
                 awaitingEntryRelease = false;
@@ -392,7 +381,11 @@ public final class WindowInputFocus {
                     }
 
                     try {
-                        if (modeChanged) GLFW.glfwSetInputMode(glfwWindow, GLFW.GLFW_CURSOR, previousMode);
+                        if (modeChanged) {
+                            SDLMouse.SDL_SetWindowRelativeMouseMode(sdlWindow, previousRelativeMode);
+                            if (previousCursorVisible) SDLMouse.SDL_ShowCursor();
+                            else SDLMouse.SDL_HideCursor();
+                        }
                     } catch (LinkageError | RuntimeException ignored) {
                     }
 

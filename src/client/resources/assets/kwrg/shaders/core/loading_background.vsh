@@ -1,9 +1,10 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-out vec2 screenUv;
+layout(location = 0) out vec2 screenUv;
 
 void main() {
     // One oversized triangle covers the viewport without a vertex buffer.
-    screenUv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    screenUv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
     gl_Position = vec4(screenUv * 2.0 - 1.0, 0.0, 1.0);
 }

@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.pane;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import me.cookie.kwrg.gui.component.BaseGuiComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -10,7 +11,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
+import me.cookie.kwrg.util.KeyInputs;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -177,12 +178,6 @@ public class SliderPaneComponent extends BaseGuiComponent {
         }
     }
 
-    private static boolean isGlfwLeftMouseDown() {
-        var window = Minecraft.getInstance().getWindow();
-        if (window == null) return false;
-        return GLFW.glfwGetMouseButton(window.handle(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-    }
-
     @Override
     public boolean canFocus(FocusSource source) {
         return true;
@@ -198,7 +193,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
         float trackW = Math.max(10.0f, this.width - PADDING_X * 2.0f);
 
         if (dragging) {
-            if (isGlfwLeftMouseDown()) {
+            if (KeyInputs.isMouseDown(InputConstants.MOUSE_BUTTON_LEFT)) {
                 if (!isDraggingMotion && Math.abs(mouseX - mouseDownX) >= DRAG_THRESHOLD_PX) {
                     isDraggingMotion = true;
                 }
@@ -360,13 +355,13 @@ public class SliderPaneComponent extends BaseGuiComponent {
         float trackX = this.x + PADDING_X;
         float trackW = Math.max(10.0f, this.width - PADDING_X * 2.0f);
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.dragging = true;
             this.isDraggingMotion = false;
             this.mouseDownX = globalX;
             applyClickAt(globalX, trackX, trackW);
             return true;
-        } else if (click.button() == 1) {
+        } else if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
             // 右键平滑重置为默认值
             resetToDefault();
             return true;
@@ -376,7 +371,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
 
     @Override
     public boolean onMouseDrag(MouseButtonEvent click, double deltaX, double deltaY) {
-        if (this.dragging && click.button() == 0) {
+        if (this.dragging && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             double globalX = click.x();
             if (!this.isDraggingMotion && Math.abs(globalX - this.mouseDownX) >= DRAG_THRESHOLD_PX) {
                 this.isDraggingMotion = true;
@@ -391,7 +386,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
 
     @Override
     public boolean onMouseUp(MouseButtonEvent click) {
-        if (this.dragging && click.button() == 0) {
+        if (this.dragging && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             double globalX = click.x();
             float trackX = this.x + PADDING_X;
             float trackW = Math.max(10.0f, this.width - PADDING_X * 2.0f);

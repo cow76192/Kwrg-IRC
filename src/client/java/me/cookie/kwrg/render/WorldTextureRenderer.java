@@ -1,8 +1,8 @@
 package me.cookie.kwrg.render;
 
-import com.mojang.blaze3d.pipeline.DepthStencilState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.platform.CompareOp;
+import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -263,8 +263,8 @@ public class WorldTextureRenderer {
         poseStack.translate(bottomLeft.x - camPos.x, bottomLeft.y - camPos.y, bottomLeft.z - camPos.z);
 
         // 对齐相机视角
-        poseStack.mulPose(camera.rotation());
-        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
+        poseStack.rotate(camera.rotation());
+        poseStack.rotate(Axis.YP.rotationDegrees(180.0F));
 
         int finalColor = ColorUtil.ensureAlpha(color);
         bufferSource.submitCustomGeometry(poseStack, getRenderType(texture), (pose, consumer) ->
@@ -330,7 +330,7 @@ public class WorldTextureRenderer {
 
         poseStack.pushPose();
         poseStack.translate(bottomLeft.x - camPos.x, bottomLeft.y - camPos.y, bottomLeft.z - camPos.z);
-        poseStack.mulPose(Axis.YP.rotation(yaw));
+        poseStack.rotate(Axis.YP.rotation(yaw));
 
         int finalColor = ColorUtil.ensureAlpha(color);
         bufferSource.submitCustomGeometry(poseStack, getRenderType(texture), (pose, consumer) ->

@@ -1,5 +1,6 @@
 package me.cookie.kwrg.gui.component.pane;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
@@ -19,7 +20,6 @@ import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -465,9 +465,8 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
     // ==================== 物理 Shift 键判定 ====================
 
     private static boolean isShiftPressed() {
-        long handle = Minecraft.getInstance().getWindow().handle();
-        return GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
-                || GLFW.glfwGetKey(handle, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+        return InputConstants.isKeyDown(InputConstants.KEY_LSHIFT)
+                || InputConstants.isKeyDown(InputConstants.KEY_RSHIFT);
     }
 
     // ==================== 排版与换行缓存 ====================
@@ -722,14 +721,14 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         if (super.onMouseDown(click, doubled)) return true;
 
         if (this.readOnly) {
-            if (click.button() == 0 && this.onReadOnlyClick != null) {
+            if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && this.onReadOnlyClick != null) {
                 this.onReadOnlyClick.run();
                 return true;
             }
             return false;
         }
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.focused = true;
             clearTabCycle();
             resetCursorBlink();
@@ -797,7 +796,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         if (!this.focused || this.readOnly) return false;
 
         // 回车提交
-        if (input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER) {
+        if (input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER) {
             String val = this.text.trim();
             clearTabCycle();
             if (this.onEnterSubmit != null) {
@@ -811,32 +810,32 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         boolean ctrl = input.hasControlDown();
 
         // Tab 补全 ( Tab / Shift+Tab 切换候选)
-        if (input.key() == GLFW.GLFW_KEY_TAB && !ctrl) {
+        if (input.key() == InputConstants.KEY_TAB && !ctrl) {
             if (handleTabAutocomplete(shift)) {
                 return true;
             }
         }
 
         // 撤销填充 / 编辑 (Ctrl + Z)
-        if (ctrl && !shift && input.key() == GLFW.GLFW_KEY_Z) {
+        if (ctrl && !shift && input.shortcutKey() == InputConstants.KEYCODE_Z) {
             undo();
             return true;
         }
 
         // 重做 (Ctrl + Y 或 Ctrl + Shift + Z)
-        if ((ctrl && input.key() == GLFW.GLFW_KEY_Y) || (ctrl && shift && input.key() == GLFW.GLFW_KEY_Z)) {
+        if ((ctrl && input.shortcutKey() == InputConstants.KEYCODE_Y) || (ctrl && shift && input.shortcutKey() == InputConstants.KEYCODE_Z)) {
             redo();
             return true;
         }
 
         // 全选 Ctrl+A
-        if (ctrl && input.key() == GLFW.GLFW_KEY_A) {
+        if (ctrl && input.shortcutKey() == InputConstants.KEYCODE_A) {
             selectAll();
             return true;
         }
 
         // 光标左移
-        if (input.key() == GLFW.GLFW_KEY_LEFT) {
+        if (input.key() == InputConstants.KEY_LEFT) {
             clearTabCycle();
             if (shift) {
                 this.cursorPos = ctrl ? findPreviousWord(this.text, this.cursorPos) : Math.max(0, this.cursorPos - 1);
@@ -854,7 +853,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // 光标右移
-        if (input.key() == GLFW.GLFW_KEY_RIGHT) {
+        if (input.key() == InputConstants.KEY_RIGHT) {
             clearTabCycle();
             if (shift) {
                 this.cursorPos = ctrl ? findNextWord(this.text, this.cursorPos) : Math.min(this.text.length(), this.cursorPos + 1);
@@ -875,7 +874,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         var font = Minecraft.getInstance().font;
         updateLayoutCache(font, Math.max(154, this.width() - 16));
 
-        if (input.key() == GLFW.GLFW_KEY_UP) {
+        if (input.key() == InputConstants.KEY_UP) {
             clearTabCycle();
             int curLineIdx = getCursorLineIndex(this.cachedLines);
             if (curLineIdx > 0) {
@@ -897,7 +896,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // 光标下移
-        if (input.key() == GLFW.GLFW_KEY_DOWN) {
+        if (input.key() == InputConstants.KEY_DOWN) {
             clearTabCycle();
             int curLineIdx = getCursorLineIndex(this.cachedLines);
             if (curLineIdx < this.cachedLines.size() - 1) {
@@ -919,7 +918,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // Home
-        if (input.key() == GLFW.GLFW_KEY_HOME) {
+        if (input.key() == InputConstants.KEY_HOME) {
             clearTabCycle();
             if (ctrl) {
                 this.cursorPos = 0;
@@ -936,7 +935,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // End
-        if (input.key() == GLFW.GLFW_KEY_END) {
+        if (input.key() == InputConstants.KEY_END) {
             clearTabCycle();
             if (ctrl) {
                 this.cursorPos = this.text.length();
@@ -953,7 +952,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // Backspace
-        if (input.key() == GLFW.GLFW_KEY_BACKSPACE) {
+        if (input.key() == InputConstants.KEY_BACKSPACE) {
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
@@ -973,7 +972,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // Delete
-        if (input.key() == GLFW.GLFW_KEY_DELETE) {
+        if (input.key() == InputConstants.KEY_DELETE) {
             clearTabCycle();
             if (hasSelection()) {
                 pushUndoState();
@@ -991,7 +990,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // 剪贴板粘贴 (Ctrl + V)
-        if (ctrl && input.key() == GLFW.GLFW_KEY_V) {
+        if (ctrl && input.shortcutKey() == InputConstants.KEYCODE_V) {
             String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
             if (clip != null && !clip.isEmpty()) {
                 String cleanClip = clip.replaceAll("[\r\n]", "");
@@ -1005,7 +1004,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // 复制 (Ctrl + C)
-        if (ctrl && input.key() == GLFW.GLFW_KEY_C) {
+        if (ctrl && input.shortcutKey() == InputConstants.KEYCODE_C) {
             if (hasSelection()) {
                 Minecraft.getInstance().keyboardHandler.setClipboard(getSelectedText());
             }
@@ -1013,7 +1012,7 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         }
 
         // 剪切 (Ctrl + X)
-        if (ctrl && input.key() == GLFW.GLFW_KEY_X) {
+        if (ctrl && input.shortcutKey() == InputConstants.KEYCODE_X) {
             if (!this.readOnly && hasSelection()) {
                 pushUndoState();
                 clearTabCycle();

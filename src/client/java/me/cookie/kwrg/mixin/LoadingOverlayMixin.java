@@ -2,7 +2,7 @@ package me.cookie.kwrg.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import me.cookie.kwrg.render.utils.LoadingFramePacer;
 import me.cookie.kwrg.render.utils.LoadingOverlayRenderer;
 import net.minecraft.client.Minecraft;
@@ -64,7 +64,7 @@ public abstract class LoadingOverlayMixin {
     }
 
     @WrapWithCondition(method = "extractRenderState", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blit(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIFFIIIIIII)V"))
+            target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;blit(Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;Lnet/minecraft/resources/Identifier;IIFFIIIIIII)V"))
     private boolean kwrg$showVanillaLogo(GuiGraphicsExtractor graphics, RenderPipeline pipeline, Identifier texture,
                                         int x, int y, float u, float v, int width, int height, int regionWidth,
                                         int regionHeight, int textureWidth, int textureHeight, int color) {

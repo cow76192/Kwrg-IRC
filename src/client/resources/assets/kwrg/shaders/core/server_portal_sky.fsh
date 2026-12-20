@@ -1,10 +1,11 @@
 #version 330 core
+#extension GL_ARB_separate_shader_objects : require
 
-#moj_import <kwrg:server_portal.glsl>
-#moj_import <kwrg:starfield.glsl>
+#include <kwrg:server_portal.glsl>
+#include <kwrg:starfield.glsl>
 
-in vec2 screenUv;
-out vec4 fragColor;
+layout(location = 0) in vec2 screenUv;
+layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec2 p = (screenUv * 2.0 - 1.0) * vec2(Viewport.x / Viewport.y, 1.0);

@@ -1,12 +1,13 @@
 #version 330
+#extension GL_ARB_separate_shader_objects : require
 
 uniform sampler2D Sampler0;
 
-in vec2 texCoord;
-in vec4 glowColor;
-in vec2 glowParams;
+layout(location = 0) in vec2 texCoord;
+layout(location = 1) in vec4 glowColor;
+layout(location = 2) in vec2 glowParams;
 
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
 
 void main() {
     // Distance to the whole glyph in font pixels. A bright tube sits inside a broad colored bloom.

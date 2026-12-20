@@ -1,12 +1,12 @@
 package me.cookie.cookieGlib.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorType;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.cookieGlib.CookieGui;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.Mth;
-import org.lwjgl.glfw.GLFW;
 
 import java.awt.Color;
 import java.util.function.IntConsumer;
@@ -85,7 +85,7 @@ public final class UiColorPicker extends UiComponent {
     /** 在按下时确定拖动的区域。 */
     @Override
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-        if (click.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT || colorWidth() <= 0 || height <= 2) {
+        if (click.button() != InputConstants.MOUSE_BUTTON_LEFT || colorWidth() <= 0 || height <= 2) {
             return false;
         }
         draggingHue = click.x() >= hueLeft();

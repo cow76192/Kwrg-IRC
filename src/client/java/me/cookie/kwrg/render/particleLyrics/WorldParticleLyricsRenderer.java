@@ -1,9 +1,9 @@
 package me.cookie.kwrg.render.particleLyrics;
 
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import me.cookie.kwrg.util.lyrics.LyricTimeline;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;
@@ -80,7 +80,8 @@ public final class WorldParticleLyricsRenderer {
                                 .withLocation(Identifier.fromNamespaceAndPath("kwrg", "pipeline/world_lyric_particles"))
                                 .withVertexShader("core/position_color")
                                 .withFragmentShader("core/position_color")
-                                .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
+                                .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+                                .withBindGroupLayout(BindGroupLayouts.PROJECTION)
                                 .withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR)
                                 .withPrimitiveTopology(PrimitiveTopology.QUADS)
                                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
@@ -321,11 +322,13 @@ public final class WorldParticleLyricsRenderer {
         Vector3f toPlayer = rotation.transformInverse(eye.subtract(center).toVector3f());
         WorldTextRenderer.pushAt(pose, camera, center);
         try {
-            pose.mulPose(rotation);
-            pose.mulPose(facingRotation(toPlayer, maxTilt));
+            pose.rotate(rotation);
+            pose.rotate(facingRotation(toPlayer, maxTilt));
             if (line.glow() != null) line.glow().draw(context, animation, scale);
             float radius = quad.radius() / scale;
-            context.submitNodeCollector().submitCustomGeometry(pose, ParticleRenderType.TYPE, (entry, vertices) -> {
+            // 26.3 batches custom geometry by RenderType within an order. Keep the glow behind the particles.
+            var particles = context.submitNodeCollector().order(line.glow() == null ? 0 : 1);
+            particles.submitCustomGeometry(pose, ParticleRenderType.TYPE, (entry, vertices) -> {
                 var matrix = entry.pose();
                 animation.draw(density, (x, y, color) -> {
                     float centered = x - width * 0.5f;

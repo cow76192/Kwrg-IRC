@@ -7,7 +7,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.FallingBlockEntity;
-import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enderman;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -27,7 +27,7 @@ final class VoidgloomBeacon {
     private BlockPos placed;
     private int placedAt;
 
-    void update(ClientLevel level, EnderMan boss, int tick) {
+    void update(ClientLevel level, Enderman boss, int tick) {
         if (placed != null && (tick - placedAt > PLACED_LIFETIME_TICKS || !level.getBlockState(placed).is(Blocks.BEACON))) {
             placed = null;
         }

@@ -1,6 +1,6 @@
 package me.cookie.kwrg.render.utils;
 
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import me.cookie.kwrg.CookieMain;
 import me.cookie.kwrg.duck.KwrgAtlasStaging;
 import net.minecraft.client.Minecraft;

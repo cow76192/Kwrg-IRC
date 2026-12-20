@@ -1,8 +1,8 @@
 package me.cookie.kwrg.irc.manager;
 
 import me.cookie.kwrg.module.modules.functions.AutoLModule;
+import me.cookie.kwrg.util.ChatText;
 import me.cookie.kwrg.util.ColorUtil;
-import me.cookie.kwrg.util.EmojiUtil;
 import me.cookie.kwrg.util.PlayerFinderChatState;
 import net.minecraft.client.Minecraft;
 
@@ -30,7 +30,7 @@ public final class AutoLManager {
 
     public static void onSystemChat(String message) {
         if (message == null || message.isEmpty()) return;
-        Minecraft.getInstance().execute(() -> handleSystemChat(message));
+        handleSystemChat(message);
     }
 
     public static void sendTest() {
@@ -104,7 +104,8 @@ public final class AutoLManager {
         if (settings == null) return "";
         String raw = settings.autoLText;
         if (raw == null || raw.isBlank()) return "";
-        return ColorUtil.convertLegacyCodes(EmojiUtil.replaceShortcodes(raw), false).trim();
+        // 这里仅清理样式，表情和语气词统一由 /pc 的发送入口处理。
+        return ChatText.outsideLinks(raw, part -> ColorUtil.convertLegacyCodes(part, false)).trim();
     }
 
     private static int cooldownMs(AutoLModule.Settings settings) {

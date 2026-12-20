@@ -1,0 +1,276 @@
+package me.cookie.kwrg.util.svg;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import me.cookie.kwrg.util.ChatTextCheck;
+import me.cookie.kwrg.util.svg.render.SvgChatLayout;
+import me.cookie.kwrg.util.svg.render.SvgIslandLayout;
+
+import java.util.ArrayDeque;
+import java.util.List;
+
+public final class SvgChatCheck {
+    private static final String SMALL = "<svg width='1' height='2' viewBox='0 0 10 10'><circle r='5'/></svg>";
+    private static final String LARGE = "<svg width='3000' height='4' viewBox='0 0 10 10'><path d='M1 2L3 4'/></svg>";
+
+    public static void run() {
+        try {
+            ChatTextCheck.run();
+            draft();
+            history();
+            protocol();
+            ordering();
+            scrolling();
+            island();
+        } finally {
+            SvgImage.Draft.clear();
+            SvgImage.History.clear();
+        }
+    }
+
+    private static void draft() {
+        check(!SvgImage.Draft.looksLikeSvg("普通聊天 :smile:") && !SvgImage.Draft.looksLikeSvg("v1: 版本说明")
+                && !SvgImage.Draft.looksLikeSvg("关于 <svg> 标签的说明")
+                && !SvgImage.Draft.looksLikeSvg("try <svg></svg>")
+                && !SvgImage.Draft.looksLikeSvg("fix <svg width=bad>")
+                && !SvgImage.Draft.looksLikeSvg("<svg width=bad>"), "普通文本与非完整标签片段允许正常粘贴");
+        String pctUrl = "data:image/svg+xml,%3Csvg%20width%3D%22100%25%22%20viewBox%3D%220%200%2010%2010%22%3E%3Crect%20width%3D%22calc(1+2)%22%2F%3E%3C%2Fsvg%3E";
+        String wrappedBase64 = "data:image/svg+xml;charset=utf-8;base64,PHN2\nZy8+";
+        for (String source : List.of(SMALL, "<?xml version='1.0'?>" + SMALL, SvgImage.encode(SMALL),
+                "data:image/svg+xml," + SMALL, "data:image/svg+xml;utf8," + SMALL, pctUrl,
+                "data:image/svg+xml;base64,PHN2Zy8+", wrappedBase64)) {
+            check(SvgImage.Draft.looksLikeSvg(source), "图片只允许首次粘贴");
+        }
+        SvgImage a = SvgImage.Draft.fromClipboard(SMALL);
+        SvgImage b = SvgImage.Draft.fromClipboard("data:image/svg+xml," + LARGE);
+        SvgImage pct = SvgImage.Draft.fromClipboard(pctUrl);
+        SvgImage b64 = SvgImage.Draft.fromClipboard(wrappedBase64);
+        check(a != null && b != null && pct != null && pct.source().contains("calc(1+2)") && b64 != null,
+                "剪贴板支持原始、百分号编码与换行 Base64 的 SVG Data URI");
+        String first = SvgImage.Draft.put(a, "左右");
+        String second = SvgImage.Draft.put(b, "左" + first + "右");
+        check(first.length() == 1 && second.length() == 1 && !first.equals(second), "独立的单字符图片");
+        String value = "左" + second + "中" + first + "右";
+        check(SvgImage.Draft.nearest(value, 0) == b && SvgImage.Draft.nearest(value, value.length()) == a,
+                "预览跟随光标选取最近的图片");
+        check(SvgImage.Draft.nearest(value, 3) == b, "等距时预览光标左侧的图片");
+        SvgMessage draft = SvgMessage.fromDraft(value);
+        check(draft.images().equals(List.of(b, a)), "中途插图按光标位置排序");
+        check(draft.text().equals(List.of("左", "中", "右")), "文字分段");
+        check(SvgImage.Draft.plainText(value).equals("左[svg]中[svg]右"), "历史记录仅保留占位符");
+
+        int caret = value.indexOf(second) + 1;
+        String after = new StringBuilder(value).deleteCharAt(caret - 1).toString();
+        SvgImage.Draft.retain(after);
+        check(SvgImage.Draft.nearest(after, 0) == a, "退格后预览切换到剩余图片");
+        check(SvgImage.Draft.get(second.charAt(0)) == null, "退格即移除对应载荷");
+        check(SvgMessage.fromDraft(after).images().equals(List.of(a)), "删除后保留另一张图");
+        SvgImage.Draft.retain("替换选区");
+        check(!SvgImage.Draft.has(), "全选替换后清理草稿");
+
+        // 复制粘贴草稿私有区占位符超过上限时，裁剪与解析均安全降级而不崩溃或泄漏原始占位符。
+        String marker = SvgImage.Draft.put(a, "");
+        String excess = "前" + marker.repeat(SvgMessage.MAX_IMAGES + 2) + "后";
+        String clamped = SvgImage.Draft.clamp(excess);
+        check(SvgImage.Draft.count(clamped) == SvgMessage.MAX_IMAGES
+                && clamped.equals("前" + marker.repeat(SvgMessage.MAX_IMAGES) + "后"), "超量草稿占位符自动裁剪到上限");
+        check(SvgImage.Draft.clampedCursor(excess, excess.length()) == clamped.length(), "裁剪后光标位置正确收敛");
+        SvgMessage fromExcess = SvgMessage.fromDraft(excess);
+        check(fromExcess.images().size() == SvgMessage.MAX_IMAGES
+                && fromExcess.text().getFirst().equals("前") && fromExcess.text().getLast().equals("后"),
+                "直接解析超量草稿不崩溃且不泄漏私有区字符");
+        SvgImage.Draft.clear();
+
+        JsonObject plain = encode(SvgMessage.fromDraft("手打[svg]"));
+        check(!plain.has("svg") && plain.get("content").getAsString().equals("手打[svg]"), "普通文字不带载荷");
+    }
+
+    private static void history() {
+        SvgImage.Draft.clear();
+        SvgImage.History.clear();
+        SvgImage a = SvgImage.of(SMALL);
+        SvgImage b = SvgImage.of(LARGE);
+        ArrayDeque<String> recent = new ArrayDeque<>();
+
+        // 模拟发送第一条带多图与手打 [svg] 的消息。
+        String m1 = SvgImage.Draft.put(a, "/ic 前[svg]");
+        String m2 = SvgImage.Draft.put(b, "/ic 前[svg]" + m1 + "后");
+        String draft1 = "/ic 前[svg]" + m1 + "中" + m2 + "后";
+        String stored1 = SvgImage.History.prepare(draft1);
+        check(stored1.equals("/ic 前[svg][svg]中[svg]后"), "历史文本仍使用安全占位符");
+        recent.addLast(stored1);
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 模拟中间插入一条纯文本消息，再发送一条同名占位符但不同图片的消息。
+        String plain = SvgImage.History.prepare("普通文字");
+        recent.addLast(plain);
+        SvgImage.History.commit(recent.peekLast());
+
+        String m3 = SvgImage.Draft.put(b, "");
+        String stored2 = SvgImage.History.prepare(m3);
+        recent.addLast(stored2);
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 模拟连续发送两条纯图消息（原版 addRecentChat 会因 equals 复用尾部对象，快照必须更新为最新图片）。
+        String m4 = SvgImage.Draft.put(a, "");
+        String stored3 = SvgImage.History.prepare(m4);
+        check(stored3.equals(recent.peekLast()), "连续纯图消息文本相等");
+        SvgImage.History.commit(recent.peekLast());
+        SvgImage.Draft.clear();
+
+        // 上方向键依次恢复：最新纯图应为 a，普通文字无图，最早多图应完整恢复两张图与手打 [svg]。
+        SvgMessage restoredLatest = SvgImage.History.get(recent.peekLast());
+        check(restoredLatest != null && restoredLatest.images().equals(List.of(a)),
+                "连续发送同名占位符后历史恢复为最新图片");
+        String restoredDraft1 = SvgImage.Draft.restore(SvgImage.History.get(stored1));
+        SvgMessage parsed1 = SvgMessage.fromDraft(restoredDraft1);
+        check(parsed1.text().equals(List.of("/ic 前[svg]", "中", "后"))
+                && parsed1.images().equals(List.of(a, b)),
+                "上方向键恢复多图消息时保留手打占位符与图片顺序");
+
+        // 连续在纯图后手打纯文本 [svg] 时，应清除该历史槽位绑定的旧图片。
+        String literal = SvgImage.History.prepare("[svg]");
+        check(literal.equals(recent.peekLast()), "手打占位符命中去重");
+        SvgImage.History.commit(recent.peekLast());
+        check(SvgImage.History.get(recent.peekLast()) == null, "手打纯文本覆盖旧条目后不再误恢复图片");
+    }
+
+    private static JsonObject encode(SvgMessage message) {
+        JsonObject json = new JsonObject();
+        message.writeTo(json);
+        return JsonParser.parseString(json.toString()).getAsJsonObject();
+    }
+
+    private static void protocol() {
+        SvgImage loop = SvgImage.decode(SvgImage.encode("<svg><g><animateTransform attributeName='transform' "
+                + "type='rotate' values='0;360' dur='1s' repeatCount='indefinite'/></g></svg>"));
+        check(loop.animated() && loop.elapsed(1000) == 0 && loop.elapsed(601500) == 600500,
+                "聊天载荷往返后循环动画超过十分钟仍继续播放");
+        SvgImage a = SvgImage.of(SMALL);
+        SvgImage b = SvgImage.of(LARGE);
+        JsonObject one = encode(new SvgMessage(List.of("", ""), List.of(a)));
+        check(one.get("content").getAsString().equals("[svg]") && one.get("svg").getAsString().startsWith("v1:"),
+                "单图消息沿用字符串载荷");
+        check(SvgMessage.read("旧版正文", one).text().equals(List.of("旧版正文", "")), "旧消息在末尾补图");
+        SvgMessage multi = new SvgMessage(List.of("开头🎨[svg]", "", "结尾"), List.of(b, a));
+        JsonObject json = encode(multi);
+        String content = json.get("content").getAsString();
+        check(content.equals("开头🎨[svg][svg][svg]结尾"), "正文只发占位符");
+        SvgMessage copy = SvgMessage.read(content, json);
+        check(copy.text().equals(multi.text()), "手打占位符与连续图片共存");
+        check(copy.images().get(0).source().equals(LARGE) && copy.images().get(1).source().equals(SMALL),
+                "往返编码保持载荷顺序");
+        json.remove("svgOffsets");
+        check(SvgMessage.read("[svg]文本[svg]", json).text().equals(List.of("", "文本", "")), "首尾插图");
+        try {
+            SvgMessage.read("仅一张[svg]", json);
+            throw new AssertionError("不能把缺少占位符的载荷追加到错误位置");
+        } catch (IllegalArgumentException expected) {
+            // 由接收端回退到原始正文。
+        }
+
+        // 多字节 UTF-8 源码在发送端 of()/encode() 与接收端 decode() 遵循同一字节上限。
+        String oversizedUtf8 = "<svg viewBox='0 0 10 10'><title>" + "汉".repeat(25000) + "</title><rect width='10' height='10'/></svg>";
+        for (Runnable checkSize : List.<Runnable>of(() -> SvgImage.of(oversizedUtf8), () -> SvgImage.encode(oversizedUtf8))) {
+            try {
+                checkSize.run();
+                throw new AssertionError("超出 UTF-8 字节上限的多字节 SVG 应在发送前被拒绝");
+            } catch (IllegalArgumentException expected) {
+                // 预期按 UTF-8 字节上限拒绝。
+            }
+        }
+
+        // 协议 JSON 含显式 null 或畸形字段时，应按约定正常解析或抛出 IllegalArgumentException，而非 ClassCastException。
+        JsonObject explicitNullOffsets = JsonParser.parseString(
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":null}").getAsJsonObject();
+        check(SvgMessage.read("[svg]", explicitNullOffsets).images().size() == 1, "显式 svgOffsets=null 正常解析");
+        for (String malformed : List.of(
+                "{\"svg\":null}",
+                "{\"svg\":{}}",
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":\"bad\"}",
+                "{\"svg\":\"" + SvgImage.encode(SMALL) + "\",\"svgOffsets\":[null]}")) {
+            try {
+                SvgMessage.read("[svg]", JsonParser.parseString(malformed).getAsJsonObject());
+                throw new AssertionError("畸形 SVG 协议 JSON 不应被接受: " + malformed);
+            } catch (IllegalArgumentException expected) {
+                // 预期抛出受控参数异常，由消息队列安全回退纯文本。
+            }
+        }
+    }
+
+    private static void ordering() {
+        ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+        SvgMessageQueue queue = new SvgMessageQueue(jobs::addLast, Runnable::run);
+        StringBuilder display = new StringBuilder();
+        SvgMessage image = new SvgMessage(List.of("", ""), List.of(SvgImage.of(SMALL)));
+        queue.receive(() -> image, m -> display.append("图一"));
+        queue.receive(null, m -> display.append("文"));
+        queue.receive(() -> image, m -> display.append("图二"));
+        queue.ready(() -> display.append("回显"));
+        jobs.removeLast().run();
+        check(display.isEmpty(), "后图先解析完仍等待前图");
+        jobs.removeFirst().run();
+        check(display.toString().equals("图一文图二回显"), "接收和本地回显保持顺序");
+        queue.receive(() -> { throw new IllegalArgumentException(); }, m -> display.append(m == null ? "降级" : "错误"));
+        queue.ready(() -> display.append("继续"));
+        jobs.removeFirst().run();
+        check(display.toString().endsWith("降级继续"), "损坏的载荷不能阻塞后续消息");
+        queue.receive(() -> image, m -> display.append("过期"));
+        queue.clear();
+        jobs.removeFirst().run();
+        check(!display.toString().contains("过期"), "断开后不显示旧连接的图片");
+    }
+
+    private static void island() {
+        var layout = new SvgIslandLayout();
+        int previous = 0;
+        for (int i = 0; i < 40; i++) {
+            layout.advance(true, .01f);
+            if (i == 17) check(Math.abs(layout.ease() - .875f) < .001f, "展开用时过半时已展开八分之七");
+            float width = layout.width(72, 198, 320);
+            float height = layout.height(36, true, 111, 240);
+            var clip = layout.clip(160.25f - width / 2, 7.5f, width, height, 36);
+            int visible = Math.max(0, clip.bottom() - clip.top());
+            check(clip.top() == 44 && visible >= previous && visible <= 111, "展开期间不盖住通知，不改变图片原点");
+            previous = visible;
+        }
+        check(previous == 111 && layout.ease() == 1, "展开后显示完整高度");
+        float width = layout.width(38, 198, 320);
+        var clip = layout.clip(160.25f - width / 2, 7, width, layout.height(20, false, 111, 240), 0);
+        check(clip.left() <= 61 && clip.right() >= 259 && clip.bottom() - clip.top() == 111,
+                "临时预览保留圆角内边距且不裁掉图片边缘");
+        layout.advance(false, .12f);
+        check(Math.abs(layout.ease() - .125f) < .001f, "收起用时过半时只剩八分之一");
+        float before = layout.ease();
+        layout.advance(true, 0f);
+        check(layout.ease() == before, "反向时保持当前展开比例");
+        layout.advance(true, .01f);
+        check(layout.ease() > before && layout.ease() < before + .1f, "快速反向时不跳帧");
+        layout.advance(false, .24f);
+        check(layout.ease() == 0 && layout.width(72, 198, 320) == 72, "收起恢复原宽度");
+    }
+
+    private static void scrolling() {
+        SvgChatLayout layout = SvgChatLayout.of(320, 180, 1, 0);
+        check(layout.width() == 320 && layout.height() == 180, "尺寸由聊天框决定");
+        check(Math.abs(layout.previewScale(1f) * 324 - 200) < 0.001f, "横向预览含边距限宽 200");
+        check(Math.abs(new SvgChatLayout(80, 30, 9).previewScale(1f) * 274 - 200) < 0.001f, "纵向预览限高 200");
+        check(layout.previewScale(0.5f) == 0.5f, "小预览保持原缩放");
+        int bottom = 300;
+        for (int offset = -19; offset <= 19; offset++) {
+            int firstVisible = Math.min(19, 19 + offset);
+            int row = Math.max(0, offset);
+            int top = layout.imageTop(bottom, firstVisible, row);
+            check(top == bottom - (20 + offset) * 9, "上下裁剪不改变图片原点");
+            check(top + layout.height() == bottom - offset * 9, "图片底边跟随整行滚动");
+        }
+        SvgChatLayout scaled = SvgChatLayout.of(250, 155, 0.5, 0.5);
+        check(scaled.width() == 500 && scaled.height() == 143, "缩放和行距遵循原版整行布局");
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}
