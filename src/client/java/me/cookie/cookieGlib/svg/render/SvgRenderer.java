@@ -555,7 +555,7 @@ public final class SvgRenderer {
         }
 
         if (maskRef != null) {
-            layer = applyMask(document, maskRef, layer, area, g.getTransform(), viewport, depth + 1, timeMs);
+            layer = applyMask(document, node, style, maskRef, layer, area, g.getTransform(), viewport, depth, timeMs);
         }
 
         if (filter == null) return layer;
@@ -964,20 +964,44 @@ public final class SvgRenderer {
         }
     }
 
-    private static void collectTextParts(SvgNode node, List<SvgNode> parts, int depth) {
-        if (node == null || depth > 8) {
-            return;
+    // position 仅在进入元素时非空，子元素后的文字从当前光标继续，不重复应用 x、dx 等。
+    private record TextPart(SvgNode position, SvgStyle style, Font font, float opacity, String text) {}
+
+    private static final class TextRuns {
+        final List<TextPart> parts = new ArrayList<>();
+        private boolean hasText;
+        private boolean pendingSpace;
+
+        void append(SvgNode position, SvgStyle style, Font font, float opacity, String raw) {
+            // 按整个 text 元素折叠空白，避免逐个 trim 丢失跨 tspan 的词间空格。
+            StringBuilder text = new StringBuilder();
+            if (raw != null) {
+                for (int i = 0; i < raw.length(); i++) {
+                    char c = raw.charAt(i);
+                    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                        pendingSpace = hasText;
+                    } else {
+                        if (pendingSpace) text.append(' ');
+                        pendingSpace = false;
+                        text.append(c);
+                        hasText = true;
+                    }
+                }
+            }
+            if (position != null || !text.isEmpty()) parts.add(new TextPart(position, style, font, opacity, text.toString()));
         }
 
-        String text = node.text();
-        if (text != null && !text.isEmpty()) {
-            parts.add(node);
-        }
-
-        for (SvgNode child : node.children()) {
-            String childTag = child.tag();
-            if ("tspan".equals(childTag) || "textpath".equals(childTag) || "text".equals(childTag)) {
-                collectTextParts(child, parts, depth + 1);
+        void collect(SvgParser.Document document, SvgNode node, SvgStyle style, float opacity, int depth) {
+            if (depth > 8 || !style.displayed()) return;
+            Font font = textFont(style);
+            if (font == null) return;
+            append(node, style, font, opacity, node.text());
+            for (SvgNode child : node.children()) {
+                if (child.isTextElement()) {
+                    SvgStyle nested = SvgStyle.of(style, child, document.rules(), Map.of());
+                    collect(document, child, nested, opacity * nested.opacity("opacity", 1.0f), depth + 1);
+                }
+                if (child.tail() != null) append(null, style, font, opacity, child.tail());
             }
         }
     }
@@ -1011,12 +1035,9 @@ public final class SvgRenderer {
     // 测量裁剪目标时不绘制，复用文字锚点、分段定位和渐变使用的逻辑边界。
     private static Rectangle2D layoutText(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
                                           Viewport viewport, float elementOpacity) {
-        List<SvgNode> parts = new ArrayList<>();
-        collectTextParts(node, parts, 0);
-        if (parts.isEmpty()) return null;
-
-        Font font = textFont(style);
-        if (font == null) return null;
+        TextRuns runs = new TextRuns();
+        runs.collect(document, node, style, elementOpacity, 0);
+        if (!runs.hasText) return null;
 
         Rectangle2D bounds = null;
         float cursorX = viewport.length(node, style, "x", 0.0f);
@@ -1024,8 +1045,8 @@ public final class SvgRenderer {
         String anchor = style.get("text-anchor", "start");
         if (!"start".equals(anchor)) {
             float total = 0.0f;
-            for (SvgNode part : parts) {
-                total += textWidth(g, font, part.text());
+            for (TextPart part : runs.parts) {
+                total += textWidth(g, part.font(), part.text());
             }
 
             if ("middle".equals(anchor)) {
@@ -1034,21 +1055,23 @@ public final class SvgRenderer {
                 cursorX -= total;
             }
         }
-        for (SvgNode part : parts) {
-            SvgStyle partStyle = part == node ? style
-                    : SvgStyle.of(style, part, document.rules(), java.util.Collections.emptyMap());
-            Font partFont = part == node ? font : textFont(partStyle);
-            if (partFont == null) {
-                continue;
+        for (TextPart part : runs.parts) {
+            SvgStyle partStyle = part.style();
+            Font partFont = part.font();
+            SvgNode position = part.position();
+            if (position != null) {
+                if (position != node) {
+                    cursorX = viewport.length(position, partStyle, "x", cursorX);
+                    cursorY = viewport.length(position, partStyle, "y", cursorY);
+                }
+                cursorX += viewport.length(position, partStyle, "dx", 0.0f);
+                cursorY += viewport.length(position, partStyle, "dy", 0.0f);
             }
-
-            float size = partStyle.number("font-size", 12.0f);
-            float x = part == node ? cursorX : viewport.length(part, partStyle, "x", cursorX);
-            float y = part == node ? cursorY : viewport.length(part, partStyle, "y", cursorY);
-            x += viewport.length(part, partStyle, "dx", 0.0f);
-            y += viewport.length(part, partStyle, "dy", 0.0f);
-
             String content = part.text();
+            if (content.isEmpty()) continue;
+            float x = cursorX;
+            float y = cursorY;
+            float size = partStyle.number("font-size", 12.0f);
             float width = textWidth(g, partFont, content);
             Rectangle2D box = new Rectangle2D.Float(x, y - size, width, size);
             if (g == null) {
@@ -1056,8 +1079,7 @@ public final class SvgRenderer {
                 else bounds.add(box);
             } else if (partStyle.visible()) {
                 // 文字不经过 paintShape，需在绘制字形时应用节点自身透明度与 fill-opacity 并恢复合成状态。
-                float partOpacity = part == node ? elementOpacity : elementOpacity * partStyle.opacity("opacity", 1.0f);
-                float alpha = Math.clamp(partStyle.opacity("fill-opacity", 1.0f) * partOpacity, 0.0f, 1.0f);
+                float alpha = Math.clamp(partStyle.opacity("fill-opacity", 1.0f) * part.opacity(), 0.0f, 1.0f);
                 Paint paint = alpha > 0.0f ? SvgPaint.of(document.root(), partStyle, partStyle.get("fill", "black"),
                         box, viewport.width, viewport.height) : null;
                 if (paint != null) {
@@ -1289,17 +1311,31 @@ public final class SvgRenderer {
         }
     }
 
-    private static BufferedImage applyMask(SvgParser.Document document, String reference, BufferedImage content,
-                                           Rectangle2D clipBounds, AffineTransform layerTransform, Viewport viewport,
-                                           int depth, long timeMs) {
+    private static BufferedImage applyMask(SvgParser.Document document, SvgNode target, SvgStyle targetStyle,
+                                           String reference, BufferedImage content, Rectangle2D clipBounds,
+                                           AffineTransform layerTransform, Viewport viewport, int depth, long timeMs) {
         SvgNode maskNode = resolve(document, reference);
-        if (maskNode == null || depth > MAX_NESTING) {
+        if (maskNode == null || depth >= MAX_NESTING) {
             return content;
         }
 
         int[] applies = MASK_APPLIES.get();
         if (++applies[0] > MAX_MASK_APPLICATIONS) {
             return content;
+        }
+
+        AffineTransform base = AffineTransform.getTranslateInstance(-clipBounds.getX(), -clipBounds.getY());
+        base.concatenate(layerTransform);
+        if ("objectBoundingBox".equals(maskNode.attribute("maskContentUnits"))) {
+            // 外层已应用目标变换，按当前帧的局部几何边界定位蒙版，百分比相对于单位方框。
+            Rectangle2D box = objectBounds(document, target, targetStyle, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
+            if (box == null || box.isEmpty()) {
+                java.util.Arrays.fill(((DataBufferInt) content.getRaster().getDataBuffer()).getData(), 0);
+                return content;
+            }
+            base.translate(box.getX(), box.getY());
+            base.scale(box.getWidth(), box.getHeight());
+            viewport = new Viewport(1, 1, viewport.scale);
         }
 
         int[] savedDevice = DEVICE.get().clone();
@@ -1315,15 +1351,12 @@ public final class SvgRenderer {
             mg.fillRect(0, 0, content.getWidth(), content.getHeight());
             mg.setComposite(AlphaComposite.SrcOver);
 
-            AffineTransform base = new AffineTransform();
-            base.translate(-clipBounds.getX(), -clipBounds.getY());
-            base.concatenate(layerTransform);
             mg.transform(base);
 
             SvgStyle style = SvgStyle.definition(maskNode, document.rules());
             alphaOnly = "alpha".equals(style.get("mask-type"));
             for (SvgNode child : maskNode.children()) {
-                draw(mg, document, child, style, timeMs, depth, viewport, null);
+                draw(mg, document, child, style, timeMs, depth + 1, viewport, null);
             }
         } finally {
             mg.dispose();

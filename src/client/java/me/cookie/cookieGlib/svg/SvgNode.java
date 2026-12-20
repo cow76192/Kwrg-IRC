@@ -22,6 +22,8 @@ public final class SvgNode {
     private final List<SvgNode> childView = Collections.unmodifiableList(children);
     private SvgNode parent;
     private String text;
+    // 混合内容中，子元素结束到下一兄弟元素之间的直接文本仍使用父节点的样式。
+    private String tail;
     private Map<String, SvgNode> index = Map.of();
     // 延迟缓存路径边界，避免分层编译和滤镜区域计算重复扫描长路径。
     private volatile Rectangle2D pathBounds;
@@ -109,6 +111,18 @@ public final class SvgNode {
 
     public SvgNode parent() {
         return parent;
+    }
+
+    public boolean isTextElement() {
+        return "text".equals(tag) || "tspan".equals(tag) || "textpath".equals(tag);
+    }
+
+    public String tail() {
+        return tail;
+    }
+
+    void tail(String value) {
+        this.tail = value;
     }
 
     public String text() {

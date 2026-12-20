@@ -67,6 +67,13 @@ public final class SvgParser {
     }
 
     private record Frame(SvgNode node, StringBuilder text) {
+        // SAX 可能把一个片段拆成多次 characters 回调，只在元素边界分段。
+        void flushText() {
+            if (text.isEmpty()) return;
+            if (node.children().isEmpty()) node.text(text.toString());
+            else node.children().getLast().tail(text.toString());
+            text.setLength(0);
+        }
     }
 
     private static final class Builder extends DefaultHandler {
@@ -138,7 +145,9 @@ public final class SvgParser {
             if (root == null) {
                 root = node;
             } else if (!"style".equals(tag)) {
-                stack.peek().node.add(node);
+                Frame parent = stack.peek();
+                if (parent.node.isTextElement()) parent.flushText();
+                parent.node.add(node);
             }
             if (SvgAnimation.isAnimation(tag)) animated = true;
             if (attributes.containsKey("style")) {
@@ -168,6 +177,8 @@ public final class SvgParser {
                     if (room > 0) {
                         rules.addAll(parsed.size() <= room ? parsed : parsed.subList(0, room));
                     }
+                } else if (frame.node.isTextElement()) {
+                    frame.flushText();
                 } else if (!frame.text.isEmpty()) {
                     frame.node.text(frame.text.toString().trim());
                 }
