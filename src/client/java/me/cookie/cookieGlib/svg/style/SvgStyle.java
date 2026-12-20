@@ -273,13 +273,13 @@ public final class SvgStyle {
 
 
     private static final Set<String> INHERITED = Set.of(
-            "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+            "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility"
     );
 
     private static final Set<String> PRESENTATION = Set.of(
-            "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+            "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
             "opacity", "display", "clip-path", "mask", "mask-type", "filter", "stop-color", "stop-opacity", "letter-spacing"
@@ -333,6 +333,7 @@ public final class SvgStyle {
         style.props.put("fill", "black");
         style.props.put("fill-opacity", "1");
         style.props.put("fill-rule", "nonzero");
+        style.props.put("clip-rule", "nonzero");
         style.props.put("stroke", "none");
         style.props.put("stroke-width", "1");
         style.props.put("stroke-opacity", "1");

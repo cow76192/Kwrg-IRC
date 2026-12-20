@@ -313,6 +313,7 @@ public final class SvgAnimation {
         private final double[] times;
         private final boolean monotonic;
         private final boolean discrete;
+        private final boolean replace;
         private final double min;
         private final double max;
         private final double maxScale;
@@ -323,6 +324,7 @@ public final class SvgAnimation {
             this.type = type;
             this.points = points;
             discrete = forceDiscrete || isDiscrete(element);
+            replace = "replace".equalsIgnoreCase(attr(element, "additive"));
             List<Double> parsedTimes = keyTimes(attr(element, "keyTimes"), points.length, discrete);
             times = new double[parsedTimes.size()];
             boolean ordered = true;
@@ -460,9 +462,9 @@ public final class SvgAnimation {
             return Math.min(pick, n - 1);
         }
 
-        public void apply(AffineTransform transform, long time) {
+        public boolean apply(AffineTransform transform, long time) {
             double phase = progress(window, time);
-            if (phase < 0) return;
+            if (phase < 0) return false;
             int i = pickSegment(phase);
             double[] a = points[i];
             double v0 = a[0];
@@ -485,6 +487,12 @@ public final class SvgAnimation {
                 case "skewX" -> transform.shear(Math.tan(Math.toRadians(v0)), 0);
                 case "skewY" -> transform.shear(0, Math.tan(Math.toRadians(v0)));
             }
+            return true;
+        }
+
+        /** 是否在生效期间替代目标元素的静态 transform 属性（additive="replace"）。 */
+        public boolean replace() {
+            return replace;
         }
 
         public double value(long time) {

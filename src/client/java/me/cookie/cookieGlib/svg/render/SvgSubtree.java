@@ -71,8 +71,16 @@ final class SvgSubtree {
             } else {
                 this.fixedWorld = null;
                 double baseScale = parent == null ? 1.0 : parent.maxScale;
-                double ownScale = css != null ? css.maxTransformScale(this.local) : SvgTransform.maxScale(this.local);
-                if (track != null) ownScale *= track.maxScale();
+                double localScale = SvgTransform.maxScale(this.local);
+                double ownScale;
+                if (css != null) {
+                    ownScale = css.maxTransformScale(this.local);
+                } else if (track != null && track.replace()) {
+                    // replace 模式在生效期间替代静态局部变换，最大倍率取两者较大值而非相乘。
+                    ownScale = Math.max(localScale, track.maxScale());
+                } else {
+                    ownScale = localScale * (track == null ? 1.0 : track.maxScale());
+                }
                 this.maxScale = baseScale * ownScale;
                 this.dynamicRoot = (track != null || css != null) ? this : parent.dynamicRoot;
             }
@@ -121,7 +129,16 @@ final class SvgSubtree {
         private void applyOwn(AffineTransform target, long time) {
             if (css != null) {
                 css.applyTransform(target, time, local);
-            } else if (local != null) {
+                return;
+            }
+            // additive="replace" 轨道在生效区间内替代节点自身静态 transform，同时保留祖先变换；失效区间回退静态局部变换。
+            if (track != null && track.replace()) {
+                if (!track.apply(target, time) && local != null) {
+                    target.concatenate(local);
+                }
+                return;
+            }
+            if (local != null) {
                 target.concatenate(local);
             }
             if (track != null) track.apply(target, time);

@@ -40,6 +40,8 @@ public final class SvgCheck {
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
         smilAndCssAnimationDetails();
+        replaceTransformCompilation();
+        clipRuleEvenOdd();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -1566,6 +1568,157 @@ public final class SvgCheck {
         BufferedImage cssEnd = SvgRenderer.render(cssForwards, 20, 10, 2000, false, false);
         pixel(cssEnd, 2, 5, 0);
         pixel(cssEnd, 15, 5, 0xff0000ff);
+    }
+
+    private static void replaceTransformCompilation() {
+        // 叶节点带静态 transform 与 additive="replace" 时，编译路径生效期内应替代局部变换并保留祖先变换，结束后恢复静态局部变换。
+        var leafReplace = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <g transform="translate(5 0)">
+                    <rect transform="translate(50 0)" width="10" height="10" fill="red">
+                      <animateTransform attributeName="transform" type="translate"
+                                        from="0 0" to="20 0" dur="1s" additive="replace"/>
+                    </rect>
+                  </g>
+                </svg>""");
+        SvgScene leafScene = SvgScene.compile(leafReplace, 100, 20);
+        check(leafScene != null && leafScene.layers().size() == 1, "叶节点 replace 变换应可编译为单图层场景");
+        SvgScene.Layer leafLayer = leafScene.layers().getFirst();
+        Point2D leafCenter = new Point2D.Double(leafLayer.width() / 2.0, leafLayer.height() / 2.0);
+        SvgScene.Frame leafFrame = leafScene.newFrame();
+
+        // t=500ms 生效中：祖先 +5 与动画 +10 叠加，矩形位于 [15,25]，中心在 x=20。
+        check(leafLayer.at(500).transform().transform(leafCenter, null).distance(20, 5) < 1e-3,
+                "叶节点 replace 在 500ms 抑制静态 translate(50 0) 并保留祖先 translate(5 0)");
+        leafFrame.begin(500);
+        leafFrame.evaluate(leafLayer);
+        check(leafFrame.transform().transform(leafCenter, null).distance(20, 5) < 1e-3,
+                "叶节点 Frame 缓存求值在 500ms 与 at() 一致");
+        BufferedImage leafSw500 = SvgRenderer.render(leafReplace, 100, 20, 500, false, false);
+        pixel(leafSw500, 20, 5, 0xffff0000);
+        pixel(leafSw500, 60, 5, 0);
+
+        // t=1500ms 动画结束（未 freeze）：恢复静态 translate(50 0)，矩形位于 [55,65]，中心在 x=60。
+        check(leafLayer.at(1500).transform().transform(leafCenter, null).distance(60, 5) < 1e-3,
+                "叶节点 replace 动画结束后恢复静态 translate(50 0)");
+        leafFrame.begin(1500);
+        leafFrame.evaluate(leafLayer);
+        check(leafFrame.transform().transform(leafCenter, null).distance(60, 5) < 1e-3,
+                "叶节点 Frame 缓存求值在 1500ms 与 at() 一致");
+        BufferedImage leafSw1500 = SvgRenderer.render(leafReplace, 100, 20, 1500, false, false);
+        pixel(leafSw1500, 20, 5, 0);
+        pixel(leafSw1500, 60, 5, 0xffff0000);
+
+        // 容器 <g> 带延迟 begin 与 fill="freeze" 的 additive="replace"：未开始走静态、生效与冻结期替换静态，均保留祖先变换。
+        var groupReplace = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <g transform="translate(5 0)">
+                    <g transform="translate(50 0)">
+                      <animateTransform attributeName="transform" type="translate"
+                                        from="0 0" to="20 0" begin="0.2s" dur="1s" fill="freeze" additive="replace"/>
+                      <rect width="10" height="10" fill="blue"/>
+                    </g>
+                  </g>
+                </svg>""");
+        SvgScene groupScene = SvgScene.compile(groupReplace, 100, 20);
+        check(groupScene != null && groupScene.layers().size() == 1, "容器 replace 变换应可编译为单图层场景");
+        SvgScene.Layer groupLayer = groupScene.layers().getFirst();
+        Point2D groupCenter = new Point2D.Double(groupLayer.width() / 2.0, groupLayer.height() / 2.0);
+        check(groupLayer.at(0).transform().transform(groupCenter, null).distance(60, 5) < 1e-3,
+                "begin 之前使用静态 translate(50 0)");
+        check(groupLayer.at(700).transform().transform(groupCenter, null).distance(20, 5) < 1e-3,
+                "容器 replace 生效期替代局部变换并保留祖先变换");
+        check(groupLayer.at(2000).transform().transform(groupCenter, null).distance(30, 5) < 1e-3,
+                "容器 replace + fill='freeze' 冻结期继续抑制静态局部变换");
+
+        // 对照：未声明 replace 时仍与静态局部变换叠加。
+        var groupAdditive = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <g transform="translate(50 0)">
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="1s"/>
+                    <rect width="10" height="10" fill="lime"/>
+                  </g>
+                </svg>""");
+        SvgScene additiveScene = SvgScene.compile(groupAdditive, 100, 20);
+        SvgScene.Layer additiveLayer = additiveScene.layers().getFirst();
+        Point2D additiveCenter = new Point2D.Double(additiveLayer.width() / 2.0, additiveLayer.height() / 2.0);
+        check(additiveLayer.at(500).transform().transform(additiveCenter, null).distance(65, 5) < 1e-3,
+                "默认叠加模式仍组合静态局部变换与动画变换");
+    }
+
+    private static void clipRuleEvenOdd() {
+        // 两个同向嵌套正方形子路径：nonzero 实心填充中心，evenodd 掏空中心孔洞。
+        String nestedSquares = "M0 0H20V20H0ZM5 5H15V15H5Z";
+        var nonzero = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <defs><clipPath id="c"><path d="%s"/></clipPath></defs>
+                  <rect width="20" height="20" fill="red" clip-path="url(#c)"/>
+                </svg>""".formatted(nestedSquares));
+        BufferedImage nonzeroImg = SvgRenderer.render(nonzero, 20, 20);
+        pixel(nonzeroImg, 2, 10, 0xffff0000);
+        pixel(nonzeroImg, 10, 10, 0xffff0000);
+
+        var directEvenOdd = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <defs><clipPath id="c"><path d="%s" clip-rule="evenodd"/></clipPath></defs>
+                  <rect width="20" height="20" fill="red" clip-path="url(#c)"/>
+                </svg>""".formatted(nestedSquares));
+        BufferedImage directImg = SvgRenderer.render(directEvenOdd, 20, 20);
+        pixel(directImg, 2, 10, 0xffff0000);
+        pixel(directImg, 10, 10, 0);
+
+        // 从 clipPath / CSS / 祖先继承 clip-rule="evenodd"。
+        var inheritedCss = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <style>#c { clip-rule: evenodd; }</style>
+                  <defs><clipPath id="c"><g><path d="%s"/></g></clipPath></defs>
+                  <rect width="20" height="20" fill="red" clip-path="url(#c)"/>
+                </svg>""".formatted(nestedSquares));
+        BufferedImage inheritedImg = SvgRenderer.render(inheritedCss, 20, 20);
+        pixel(inheritedImg, 2, 10, 0xffff0000);
+        pixel(inheritedImg, 10, 10, 0);
+
+        // 通过 <use> 引用路径时，目标自身 clip-rule、从 clipPath/use 继承的 clip-rule 以及显式 nonzero 覆盖均生效，且不污染原路径缓存。
+        var viaUse = SvgParser.parse("""
+                <svg viewBox="0 0 80 20">
+                  <defs>
+                    <path id="plain" d="%s"/>
+                    <path id="tagged" d="%s" clip-rule="evenodd"/>
+                    <path id="forceNz" d="%s" clip-rule="nonzero"/>
+                    <clipPath id="fromTarget"><use href="#tagged"/></clipPath>
+                    <clipPath id="fromParent" clip-rule="evenodd"><use href="#plain"/></clipPath>
+                    <clipPath id="overrideNz" clip-rule="evenodd"><use href="#forceNz"/></clipPath>
+                  </defs>
+                  <rect width="20" height="20" fill="red" clip-path="url(#fromTarget)"/>
+                  <g transform="translate(20 0)"><rect width="20" height="20" fill="blue" clip-path="url(#fromParent)"/></g>
+                  <g transform="translate(40 0)"><rect width="20" height="20" fill="lime" clip-path="url(#overrideNz)"/></g>
+                  <g transform="translate(60 0)"><use href="#plain" fill="red"/></g>
+                </svg>""".formatted(nestedSquares, nestedSquares, nestedSquares));
+        BufferedImage useImg = SvgRenderer.render(viaUse, 80, 20);
+        pixel(useImg, 2, 10, 0xffff0000);
+        pixel(useImg, 10, 10, 0);
+        pixel(useImg, 22, 10, 0xff0000ff);
+        pixel(useImg, 30, 10, 0);
+        pixel(useImg, 42, 10, 0xff00ff00);
+        pixel(useImg, 50, 10, 0xff00ff00);
+        pixel(useImg, 70, 10, 0xffff0000);
+
+        // GPU 编译路径面对 evenodd 孔洞裁剪时不得误判为实心矩形裁剪，生成的蒙版中心保持透明。
+        var gpuDonut = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <defs><clipPath id="c" clip-rule="evenodd"><path d="%s"/></clipPath></defs>
+                  <g clip-path="url(#c)">
+                    <rect width="20" height="20" fill="red">
+                      <animateTransform attributeName="transform" type="translate" from="0 0" to="2 0" dur="1s"/>
+                    </rect>
+                  </g>
+                </svg>""".formatted(nestedSquares));
+        SvgScene donutScene = SvgScene.compile(gpuDonut, 20, 20);
+        check(donutScene != null && donutScene.layers().size() == 1, "evenodd 孔洞裁剪的动画矩形走蒙版裁剪图层");
+        BufferedImage donutMask = donutScene.layers().getFirst().mask();
+        check(donutMask != null, "孔洞裁剪必须生成 svg_clip 蒙版而非实心矩形裁剪");
+        pixel(donutMask, donutMask.getWidth() / 2, donutMask.getHeight() / 2, 0);
+        pixel(donutMask, 3, donutMask.getHeight() / 2, 0xffffffff);
     }
 
     private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {

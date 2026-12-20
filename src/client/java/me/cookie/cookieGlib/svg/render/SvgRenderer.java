@@ -707,12 +707,16 @@ public final class SvgRenderer {
     }
 
     private static Shape fillShape(Shape shape, SvgStyle style) {
-        if (!(shape instanceof Path2D)) {
+        return windingShape(shape, style, "fill-rule");
+    }
+
+    /** 按指定的填充或裁剪绕数规则返回几何路径副本，避免修改缓存的原始路径对象。 */
+    private static Shape windingShape(Shape shape, SvgStyle style, String property) {
+        if (!(shape instanceof Path2D path)) {
             return shape;
         }
 
-        Path2D path = (Path2D) shape;
-        String raw = style.get("fill-rule");
+        String raw = style == null ? null : style.get(property);
         int rule = raw != null && "evenodd".equalsIgnoreCase(raw.trim()) ? Path2D.WIND_EVEN_ODD : Path2D.WIND_NON_ZERO;
         if (path.getWindingRule() == rule) {
             return path;
@@ -1186,12 +1190,12 @@ public final class SvgRenderer {
 
     static Shape clipShape(SvgParser.Document document, SvgNode target, SvgStyle style, Viewport viewport, long timeMs) {
         String raw = style.get("clip-path");
-        if (raw == null || !raw.startsWith("url(")) {
+        if (raw == null || !raw.trim().regionMatches(true, 0, "url(", 0, 4)) {
             return null;
         }
 
         SvgNode clipNode = resolve(document, raw);
-        if (clipNode == null) {
+        if (clipNode == null || !"clippath".equals(clipNode.tag())) {
             return null;
         }
 
@@ -1206,7 +1210,9 @@ public final class SvgRenderer {
             transform.scale(box.getWidth(), box.getHeight());
             viewport = new Viewport(1, 1, viewport.scale);
         }
-        collectClip(document, clipNode, area, transform, viewport);
+        // 从 clipPath 定义处继承样式与变量，确保 clip-rule 与 display 在子几何和 use 引用中生效。
+        SvgStyle clipStyle = SvgStyle.definition(clipNode, document.rules());
+        collectClip(document, clipNode, clipStyle, area, transform, viewport, 0);
         return area;
     }
 
@@ -1277,7 +1283,9 @@ public final class SvgRenderer {
         return placement == null || result == null ? result : placement.createTransformedShape(result).getBounds2D();
     }
 
-    private static void collectClip(SvgParser.Document document, SvgNode node, Area area, AffineTransform parent, Viewport viewport) {
+    private static void collectClip(SvgParser.Document document, SvgNode node, SvgStyle nodeStyle, Area area,
+                                    AffineTransform parent, Viewport viewport, int depth) {
+        if (depth > MAX_NESTING) return;
         AffineTransform current = parent;
         AffineTransform local = node.transform();
         if (local != null) {
@@ -1289,25 +1297,35 @@ public final class SvgRenderer {
             SvgNode target = resolve(document, node.href());
             if (target == null) return;
 
+            SvgStyle targetStyle = SvgStyle.of(nodeStyle, target, document.rules(), Map.of());
+            if (!targetStyle.displayed()) return;
+
             // 裁剪时只引用几何图形，避免沿 use 引用链递归解析。
             current = new AffineTransform(current);
-            current.translate(viewport.length(node, "x", 0), viewport.length(node, "y", 0));
+            current.translate(viewport.length(node, nodeStyle, "x", 0), viewport.length(node, nodeStyle, "y", 0));
 
             AffineTransform transform = target.transform();
             if (transform != null) current.concatenate(transform);
 
-            Shape geometry = shapeOf(target, viewport, null);
-            if (geometry != null) area.add(new Area(current.createTransformedShape(geometry)));
+            Shape geometry = shapeOf(target, viewport, targetStyle);
+            if (geometry != null) {
+                Shape ruled = windingShape(geometry, targetStyle, "clip-rule");
+                area.add(new Area(current.createTransformedShape(ruled)));
+            }
             return;
         }
 
-        Shape shape = shapeOf(node, viewport, null);
+        Shape shape = shapeOf(node, viewport, nodeStyle);
         if (shape != null) {
-            area.add(new Area(current.createTransformedShape(shape)));
+            Shape ruled = windingShape(shape, nodeStyle, "clip-rule");
+            area.add(new Area(current.createTransformedShape(ruled)));
         }
 
         for (SvgNode child : node.children()) {
-            collectClip(document, child, area, current, viewport);
+            if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
+            SvgStyle childStyle = SvgStyle.of(nodeStyle, child, document.rules(), Map.of());
+            if (!childStyle.displayed()) continue;
+            collectClip(document, child, childStyle, area, current, viewport, depth + 1);
         }
     }
 
