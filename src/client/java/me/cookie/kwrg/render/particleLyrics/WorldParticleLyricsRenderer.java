@@ -326,7 +326,9 @@ public final class WorldParticleLyricsRenderer {
             pose.rotate(facingRotation(toPlayer, maxTilt));
             if (line.glow() != null) line.glow().draw(context, animation, scale);
             float radius = quad.radius() / scale;
-            context.submitNodeCollector().submitCustomGeometry(pose, ParticleRenderType.TYPE, (entry, vertices) -> {
+            // 26.3 batches custom geometry by RenderType within an order. Keep the glow behind the particles.
+            var particles = context.submitNodeCollector().order(line.glow() == null ? 0 : 1);
+            particles.submitCustomGeometry(pose, ParticleRenderType.TYPE, (entry, vertices) -> {
                 var matrix = entry.pose();
                 animation.draw(density, (x, y, color) -> {
                     float centered = x - width * 0.5f;
