@@ -74,12 +74,13 @@ public final class SvgAnimation {
         }
         if (value == null) return;
         if (transform) {
-            String additive = attr(element, "additive");
-            String base = "sum".equalsIgnoreCase(additive) ? result.get(name) : null;
-            if (base == null && !"replace".equalsIgnoreCase(additive)) {
-                base = attr(node, "transform");
+            // 按 SMIL / SVG 规范，animateTransform 默认 additive="replace"，仅显式 additive="sum" 时叠加静态或前序变换。
+            if ("sum".equalsIgnoreCase(attr(element, "additive"))) {
+                String base = result.containsKey(name) ? result.get(name) : attr(node, "transform");
+                result.put(name, base == null ? value : base + " " + value);
+            } else {
+                result.put(name, value);
             }
-            result.put(name, base == null ? value : base + " " + value);
         } else {
             result.put(name, value);
         }
@@ -324,7 +325,8 @@ public final class SvgAnimation {
             this.type = type;
             this.points = points;
             discrete = forceDiscrete || isDiscrete(element);
-            replace = "replace".equalsIgnoreCase(attr(element, "additive"));
+            // 按 SMIL / SVG 规范，animateTransform 默认 additive="replace"，仅显式 additive="sum" 才叠加静态局部变换。
+            replace = !"sum".equalsIgnoreCase(attr(element, "additive"));
             List<Double> parsedTimes = keyTimes(attr(element, "keyTimes"), points.length, discrete);
             times = new double[parsedTimes.size()];
             boolean ordered = true;

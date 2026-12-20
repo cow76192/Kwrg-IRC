@@ -43,6 +43,7 @@ public final class SvgCheck {
         replaceTransformCompilation();
         clipRuleEvenOdd();
         shapeOpacityAndFilterMaskOrder();
+        textStrokes();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -1632,19 +1633,38 @@ public final class SvgCheck {
         check(groupLayer.at(2000).transform().transform(groupCenter, null).distance(30, 5) < 1e-3,
                 "容器 replace + fill='freeze' 冻结期继续抑制静态局部变换");
 
-        // 对照：未声明 replace 时仍与静态局部变换叠加。
-        var groupAdditive = SvgParser.parse("""
+        // 省略 additive 时默认按 replace 替换静态局部变换（软件与编译路径一致），仅显式 additive="sum" 才叠加。
+        var omittedAdditive = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect transform="translate(50 0)" width="10" height="10" fill="red">
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="1s"/>
+                  </rect>
+                </svg>""");
+        BufferedImage omittedSw = SvgRenderer.render(omittedAdditive, 100, 20, 500, false, false);
+        pixel(omittedSw, 15, 5, 0xffff0000);
+        pixel(omittedSw, 65, 5, 0);
+        SvgScene omittedScene = SvgScene.compile(omittedAdditive, 100, 20);
+        SvgScene.Layer omittedLayer = omittedScene.layers().getFirst();
+        Point2D omittedCenter = new Point2D.Double(omittedLayer.width() / 2.0, omittedLayer.height() / 2.0);
+        check(omittedLayer.at(500).transform().transform(omittedCenter, null).distance(15, 5) < 1e-3,
+                "省略 additive 在编译路径默认按 replace 替代静态局部变换");
+
+        var explicitSum = SvgParser.parse("""
                 <svg viewBox="0 0 100 20">
                   <g transform="translate(50 0)">
-                    <animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="1s"/>
+                    <animateTransform attributeName="transform" type="translate"
+                                      from="0 0" to="20 0" dur="1s" additive="sum"/>
                     <rect width="10" height="10" fill="lime"/>
                   </g>
                 </svg>""");
-        SvgScene additiveScene = SvgScene.compile(groupAdditive, 100, 20);
-        SvgScene.Layer additiveLayer = additiveScene.layers().getFirst();
-        Point2D additiveCenter = new Point2D.Double(additiveLayer.width() / 2.0, additiveLayer.height() / 2.0);
-        check(additiveLayer.at(500).transform().transform(additiveCenter, null).distance(65, 5) < 1e-3,
-                "默认叠加模式仍组合静态局部变换与动画变换");
+        BufferedImage sumSw = SvgRenderer.render(explicitSum, 100, 20, 500, false, false);
+        pixel(sumSw, 65, 5, 0xff00ff00);
+        pixel(sumSw, 15, 5, 0);
+        SvgScene sumScene = SvgScene.compile(explicitSum, 100, 20);
+        SvgScene.Layer sumLayer = sumScene.layers().getFirst();
+        Point2D sumCenter = new Point2D.Double(sumLayer.width() / 2.0, sumLayer.height() / 2.0);
+        check(sumLayer.at(500).transform().transform(sumCenter, null).distance(65, 5) < 1e-3,
+                "显式 additive='sum' 组合静态局部变换与动画变换");
     }
 
     private static void clipRuleEvenOdd() {
@@ -1789,6 +1809,66 @@ public final class SvgCheck {
         BufferedImage fmImg = SvgRenderer.render(floodAndMask, 100, 100);
         pixel(fmImg, 25, 50, 0x8000ff00);
         pixel(fmImg, 75, 50, 0);
+    }
+
+    private static void textStrokes() {
+        // fill='none' 且带可见描边的文字应绘制红色字形轮廓，不能整段消失。
+        var strokeOnly = SvgParser.parse("""
+                <svg viewBox="0 0 100 80">
+                  <text x="5" y="60" font-size="40" fill="none" stroke="red" stroke-width="2">Hi</text>
+                </svg>""");
+        BufferedImage strokeOnlyImg = SvgRenderer.render(strokeOnly, 100, 80);
+        int redStrokePixels = 0;
+        for (int y = 0; y < 80; y++) {
+            for (int x = 0; x < 100; x++) {
+                int argb = strokeOnlyImg.getRGB(x, y);
+                if ((argb >>> 24) > 180 && ((argb >> 16) & 255) > 220 && ((argb >> 8) & 255) < 30 && (argb & 255) < 30) {
+                    redStrokePixels++;
+                }
+            }
+        }
+        check(redStrokePixels > 40, "fill='none' 描边文字应产生足够可见红色轮廓像素，实测 " + redStrokePixels);
+
+        // 同时带填充与描边的文字应同时出现蓝色填充与红色描边。
+        var fillAndStroke = SvgParser.parse("""
+                <svg viewBox="0 0 100 80">
+                  <text x="5" y="60" font-size="40" font-weight="bold" fill="blue" stroke="red" stroke-width="3">H</text>
+                </svg>""");
+        BufferedImage bothImg = SvgRenderer.render(fillAndStroke, 100, 80);
+        int blueFill = 0, redOutline = 0;
+        for (int y = 0; y < 80; y++) {
+            for (int x = 0; x < 100; x++) {
+                int argb = bothImg.getRGB(x, y);
+                if ((argb >>> 24) > 200) {
+                    int r = (argb >> 16) & 255, b = argb & 255;
+                    if (b > 200 && r < 40) blueFill++;
+                    if (r > 200 && b < 40) redOutline++;
+                }
+            }
+        }
+        check(blueFill > 10 && redOutline > 40, "填充加描边文字应同时保留填充与描边，实测 fill=" + blueFill + " stroke=" + redOutline);
+
+        // 半透明填充+描边文字先合并字形填充与描边再应用元素 opacity，最大不透明度保持约 128 而非叠高到 192。
+        var translucentBoth = SvgParser.parse("""
+                <svg viewBox="0 0 100 80">
+                  <text x="5" y="60" font-size="40" font-weight="bold" fill="blue" stroke="red" stroke-width="4" opacity=".5">H</text>
+                </svg>""");
+        int maxBothOp = maxAlpha(SvgRenderer.render(translucentBoth, 100, 80), 0, 0, 100, 80);
+        check(maxBothOp >= 120 && maxBothOp <= 132, "半透明填充加描边文字最大透明度约 128，实测 " + maxBothOp);
+
+        // stroke-opacity 与 stroke-width='0' 均独立生效。
+        var halfStroke = SvgParser.parse("""
+                <svg viewBox="0 0 100 80">
+                  <text x="5" y="60" font-size="40" fill="none" stroke="red" stroke-width="3" stroke-opacity=".5">H</text>
+                </svg>""");
+        int maxStrokeOp = maxAlpha(SvgRenderer.render(halfStroke, 100, 80), 0, 0, 100, 80);
+        check(maxStrokeOp >= 120 && maxStrokeOp <= 132, "文字 stroke-opacity='.5' 最大透明度约 128，实测 " + maxStrokeOp);
+
+        var zeroStroke = SvgParser.parse("""
+                <svg viewBox="0 0 100 80">
+                  <text x="5" y="60" font-size="40" fill="none" stroke="red" stroke-width="0">H</text>
+                </svg>""");
+        check(maxAlpha(SvgRenderer.render(zeroStroke, 100, 80), 0, 0, 100, 80) == 0, "fill='none' 且 stroke-width='0' 不绘制描边");
     }
 
     private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {

@@ -22,8 +22,10 @@ import java.awt.Graphics2D;
 import java.awt.Paint;
 import java.awt.RenderingHints;
 import java.awt.Shape;
+import java.awt.Stroke;
 import java.awt.TexturePaint;
 import java.awt.font.FontRenderContext;
+import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
@@ -602,11 +604,15 @@ public final class SvgRenderer {
                 && style.opacity("stroke-opacity", 1.0f) > 0.0f;
     }
 
-    /** 将单图形离屏透明度缓冲限制在描边外扩后的设备像素边界内。 */
+    /** 将单个几何图形（含描边外扩）的离屏透明度缓冲限制在设备像素边界内。 */
     private static Rectangle2D shapeArea(SvgNode node, SvgStyle style, Viewport viewport,
                                          AffineTransform transform, Rectangle2D canvas) {
         Shape geometry = shapeOf(node, viewport, style);
-        if (geometry == null) return canvas;
+        return geometry == null ? canvas : shapeBoundsArea(geometry, style, transform, canvas);
+    }
+
+    private static Rectangle2D shapeBoundsArea(Shape geometry, SvgStyle style,
+                                               AffineTransform transform, Rectangle2D canvas) {
         Rectangle2D bounds = geometry.getBounds2D();
         double pad = SvgScene.strokePad(style);
         Rectangle2D expanded = pad > 0
@@ -1151,27 +1157,110 @@ public final class SvgRenderer {
                 if (bounds == null) bounds = box;
                 else bounds.add(box);
             } else if (partStyle.visible()) {
-                // 文字不经过 paintShape，需在绘制字形时应用节点自身透明度与 fill-opacity 并恢复合成状态。
-                float alpha = Math.clamp(partStyle.opacity("fill-opacity", 1.0f) * part.opacity(), 0.0f, 1.0f);
-                Paint paint = alpha > 0.0f ? SvgPaint.of(document.root(), partStyle, partStyle.get("fill", "black"),
-                        box, viewport.width, viewport.height) : null;
-                if (paint != null) {
-                    Composite saved = g.getComposite();
-                    try {
-                        g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                        g.setFont(partFont);
-                        g.setPaint(paint);
-                        g.drawString(content, x, y);
-                    } finally {
-                        g.setComposite(saved);
-                    }
-                }
+                paintTextPart(g, document, partStyle, partFont, content, x, y, box, viewport, part.opacity());
             }
 
             cursorX = x + width;
             cursorY = y;
         }
         return bounds;
+    }
+
+    /** 独立解析并绘制文字的填充与描边轮廓；同时存在填充、描边且半透明时先在局部缓冲合并后再应用元素透明度。 */
+    private static void paintTextPart(Graphics2D g, SvgParser.Document document, SvgStyle style, Font font,
+                                      String content, float x, float y, Rectangle2D box,
+                                      Viewport viewport, float elementOpacity) {
+        float opacity = Math.clamp(elementOpacity, 0.0f, 1.0f);
+        if (opacity <= 0.0f) return;
+
+        String fillRaw = style.get("fill", "black");
+        float fillAlpha = Math.clamp(style.opacity("fill-opacity", 1.0f), 0.0f, 1.0f);
+        Paint fillPaint = !"none".equalsIgnoreCase(fillRaw.trim()) && fillAlpha > 0.0f
+                ? shapePaint(document.root(), style, fillRaw, box, viewport) : null;
+
+        String strokeRaw = style.get("stroke", "none");
+        float strokeAlpha = Math.clamp(style.opacity("stroke-opacity", 1.0f), 0.0f, 1.0f);
+        Paint strokePaint = !"none".equalsIgnoreCase(strokeRaw.trim())
+                && style.number("stroke-width", 1.0f) > 0.0f && strokeAlpha > 0.0f
+                ? shapePaint(document.root(), style, strokeRaw, box, viewport) : null;
+
+        if (fillPaint == null && strokePaint == null) return;
+
+        // 仅填充时沿用 drawString，与原有字形渲染完全一致且无需构造矢量轮廓。
+        if (strokePaint == null) {
+            Composite saved = g.getComposite();
+            try {
+                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, fillAlpha * opacity));
+                g.setFont(font);
+                g.setPaint(fillPaint);
+                g.drawString(content, x, y);
+            } finally {
+                g.setComposite(saved);
+            }
+            return;
+        }
+
+        AffineTransform savedTransform = g.getTransform();
+        double det = savedTransform.getDeterminant();
+        FontRenderContext frc = Double.isFinite(det) && det != 0.0 ? g.getFontRenderContext() : TEXT_MEASURE;
+        Shape outline = new TextLayout(content, font, frc).getOutline(AffineTransform.getTranslateInstance(x, y));
+        Stroke stroke = strokeOf(style, 1.0, outline);
+
+        if (fillPaint != null && opacity < 0.999f) {
+            int[] device = DEVICE.get();
+            Rectangle2D canvas = new Rectangle2D.Double(0, 0, device[0], device[1]);
+            Shape clipNow = g.getClip();
+            Rectangle2D limit = clipNow == null ? canvas
+                    : savedTransform.createTransformedShape(clipNow).getBounds2D().createIntersection(canvas);
+            Rectangle2D area = shapeBoundsArea(outline, style, savedTransform, limit);
+            if (area.getWidth() < 1.0 || area.getHeight() < 1.0) return;
+
+            BufferedImage isolated = new BufferedImage((int) Math.ceil(area.getWidth()),
+                    (int) Math.ceil(area.getHeight()), BufferedImage.TYPE_INT_ARGB);
+            Graphics2D ig = isolated.createGraphics();
+            try {
+                ig.setRenderingHints(g.getRenderingHints());
+                ig.translate(-area.getX(), -area.getY());
+                ig.transform(savedTransform);
+                paintTextOutline(ig, outline, fillPaint, fillAlpha, strokePaint, strokeAlpha, stroke);
+            } finally {
+                ig.dispose();
+            }
+            Composite savedComposite = g.getComposite();
+            try {
+                g.setTransform(new AffineTransform());
+                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, opacity));
+                g.drawImage(isolated, (int) Math.floor(area.getX()), (int) Math.floor(area.getY()), null);
+            } finally {
+                g.setTransform(savedTransform);
+                g.setComposite(savedComposite);
+            }
+            return;
+        }
+
+        paintTextOutline(g, outline, fillPaint, fillAlpha * opacity, strokePaint, strokeAlpha * opacity, stroke);
+    }
+
+    private static void paintTextOutline(Graphics2D g, Shape outline, Paint fillPaint, float fillAlpha,
+                                         Paint strokePaint, float strokeAlpha, Stroke stroke) {
+        Composite savedComposite = g.getComposite();
+        Stroke savedStroke = g.getStroke();
+        try {
+            if (fillPaint != null && fillAlpha > 0.0f) {
+                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, fillAlpha));
+                g.setPaint(fillPaint);
+                g.fill(outline);
+            }
+            if (strokePaint != null && strokeAlpha > 0.0f) {
+                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, strokeAlpha));
+                g.setPaint(strokePaint);
+                g.setStroke(stroke);
+                g.draw(outline);
+            }
+        } finally {
+            g.setComposite(savedComposite);
+            g.setStroke(savedStroke);
+        }
     }
 
     private static void drawImage(Graphics2D g, SvgNode node, SvgStyle style, Viewport viewport, float elementOpacity) {
