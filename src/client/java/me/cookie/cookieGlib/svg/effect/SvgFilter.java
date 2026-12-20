@@ -125,20 +125,26 @@ public final class SvgFilter {
     /** 在元素局部用户坐标系下按独立 X/Y 轴采样倍率执行 SVG 滤镜管线。 */
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
                                       Rectangle2D bufferRect, float scaleX, float scaleY) {
+        return apply(filterNode, source, objectBounds, objectBounds, bufferRect, scaleX, scaleY);
+    }
+
+    /** filterUnits 和 primitiveUnits 可独立选择对象包围盒或用户视口，二者都不能用离屏缓冲尺寸代替。 */
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                      Rectangle2D viewport, Rectangle2D bufferRect, float scaleX, float scaleY) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
 
         if (filterNode == null) {
             return copyOf(input);
         }
         try {
-            return render(filterNode, input, objectBounds, bufferRect, scaleX, scaleY);
+            return render(filterNode, input, objectBounds, viewport, bufferRect, scaleX, scaleY);
         } catch (RuntimeException ex) {
             return copyOf(input);
         }
     }
 
     private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
-                                        Rectangle2D bufferRect, float rawScaleX, float rawScaleY) {
+                                        Rectangle2D viewport, Rectangle2D bufferRect, float rawScaleX, float rawScaleY) {
         int width = source.getWidth();
         int height = source.getHeight();
         float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
@@ -152,8 +158,11 @@ public final class SvgFilter {
                 ? objectBounds : buf;
         List<SvgNode> children = filterNode.children();
         if (children == null || children.isEmpty()) return copyOf(source);
-        Rectangle2D region = region(filterNode, box);
+        if (viewport == null || viewport.isEmpty()) viewport = buf;
+        Rectangle2D region = region(filterNode, box, viewport);
         if (region.isEmpty() || !region.intersects(buf)) return new BufferedImage(width, height, IMAGE_TYPE);
+        boolean primitiveUserSpace = !"objectBoundingBox".equalsIgnoreCase(attr(filterNode, "primitiveUnits"));
+        Rectangle2D primitiveBounds = primitiveUserSpace ? viewport : box;
 
         // 渲染帧外直接调用时也使用独立预算，确保任何入口都不会被长滤镜链拖垮。
         Budget budget = FRAME_BUDGET.get();
@@ -186,8 +195,11 @@ public final class SvgFilter {
                 default -> null;
             };
             if (produced == null) continue;
-            // 每个原语的结果都受滤镜区域约束，后续偏移和合并只能读到裁剪后的像素。
-            clip(produced, region, buf);
+            // 先取图元子区域与滤镜区域的交集，再写入命名结果或交给下一图元。
+            Rectangle2D output = hasSubregion(child)
+                    ? region.createIntersection(resolveRegion(child, primitiveBounds, primitiveUserSpace, region))
+                    : region;
+            clip(produced, output, buf);
 
             String name = attr(child, "result");
             if (name != null && !name.isEmpty()) {
@@ -476,17 +488,51 @@ public final class SvgFilter {
             default -> source;
         };
     }
+
     public static Rectangle2D region(SvgNode filterNode, Rectangle2D bounds) {
-        boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(lower(attr(filterNode, "filterUnits"), "objectBoundingBox"));
-        double bx = bounds.getX(), by = bounds.getY(), bw = bounds.getWidth(), bh = bounds.getHeight();
-        double left = length(attr(filterNode, "x"), -10.0, bx, bw, userSpace, false);
-        double top = length(attr(filterNode, "y"), -10.0, by, bh, userSpace, false);
-        double right = left + length(attr(filterNode, "width"), 120.0, bx, bw, userSpace, true);
-        double bottom = top + length(attr(filterNode, "height"), 120.0, by, bh, userSpace, true);
-        return new Rectangle2D.Double(left, top, right - left, bottom - top);
+        return region(filterNode, bounds, bounds);
+    }
+
+    public static Rectangle2D region(SvgNode filterNode, Rectangle2D objectBounds, Rectangle2D viewport) {
+        boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(attr(filterNode, "filterUnits"));
+        return resolveRegion(filterNode, userSpace ? viewport : objectBounds, userSpace, null);
+    }
+
+    public static boolean hasSubregion(SvgNode node) {
+        return attr(node, "x") != null || attr(node, "y") != null
+                || attr(node, "width") != null || attr(node, "height") != null;
+    }
+
+    private static Rectangle2D resolveRegion(SvgNode node, Rectangle2D bounds, boolean userSpace, Rectangle2D defaults) {
+        double bx = userSpace ? 0 : bounds.getX(), by = userSpace ? 0 : bounds.getY();
+        double bw = bounds.getWidth(), bh = bounds.getHeight();
+        // 滤镜的默认区域四边各扩展 10%，图元只覆盖显式声明的分量。
+        double x = length(attr(node, "x"), defaults == null ? bx - bw * .1 : defaults.getX(), bx, bw, userSpace);
+        double y = length(attr(node, "y"), defaults == null ? by - bh * .1 : defaults.getY(), by, bh, userSpace);
+        double width = length(attr(node, "width"), defaults == null ? bw * 1.2 : defaults.getWidth(), 0, bw, userSpace);
+        double height = length(attr(node, "height"), defaults == null ? bh * 1.2 : defaults.getHeight(), 0, bh, userSpace);
+        return new Rectangle2D.Double(x, y, width, height);
+    }
+
+    private static double length(String raw, double fallback, double origin, double extent, boolean userSpace) {
+        // 先乘后除，避免 60 × (70 × .01) 略大于 42，向外取整时多保留一列像素。
+        boolean percent = raw != null && raw.endsWith("%");
+        double basis = userSpace ? extent : 1.0;
+        double value = SvgNumbers.length(raw, percent ? 100.0 : basis, Double.NaN);
+        if (!Double.isFinite(value)) return fallback;
+        if (percent) return origin + extent * value / 100.0;
+        return userSpace ? value : origin + extent * value;
     }
 
     private static void clip(BufferedImage image, Rectangle2D region, Rectangle2D bufferRect) {
+        if (region.contains(bufferRect)) return;
+        // 各原语都生成独立的连续整数缓冲，直接清空边缘，避免每一步都复制整张图。
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        if (!region.intersects(bufferRect)) {
+            Arrays.fill(pixels, 0);
+            return;
+        }
+
         double left = region.getMinX(), top = region.getMinY(), right = region.getMaxX(), bottom = region.getMaxY();
         int width = image.getWidth(), height = image.getHeight();
         double sx = width / bufferRect.getWidth();
@@ -497,9 +543,6 @@ public final class SvgFilter {
         int x1 = (int) Math.clamp(Math.ceil((right - bufferRect.getX()) * sx), 0.0, width);
         int y1 = (int) Math.clamp(Math.ceil((bottom - bufferRect.getY()) * sy), 0.0, height);
 
-        if (x0 == 0 && y0 == 0 && x1 == width && y1 == height) return;
-        // 各原语都生成独立的连续整数缓冲，直接清空边缘，避免每一步都复制整张图。
-        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
         Arrays.fill(pixels, 0, y0 * width, 0);
         Arrays.fill(pixels, y1 * width, pixels.length, 0);
         for (int y = y0; y < y1; y++) {
@@ -508,23 +551,7 @@ public final class SvgFilter {
             Arrays.fill(pixels, start + x1, start + width, 0);
         }
     }
-    private static double length(String raw, double defaultPercent, double origin, double extent, boolean userSpace, boolean measure) {
-        String text = raw == null ? "" : raw.trim();
-        boolean percent = text.isEmpty() || text.endsWith("%");
-        double value = percent ? number(text, defaultPercent) : number(text, Double.NaN);
-        if (!Double.isFinite(value)) {
-            percent = true;
-            value = defaultPercent;
-        }
 
-        if (percent) {
-            double computed = extent * value / 100.0;
-            return (measure || userSpace) ? computed : origin + computed;
-        }
-
-        if (measure) return userSpace ? value : extent * value;
-        return userSpace ? value : origin + extent * value;
-    }
     private static String lower(String raw, String fallback) {
         return raw == null || raw.isBlank() ? fallback : raw.trim().toLowerCase(Locale.ROOT);
     }

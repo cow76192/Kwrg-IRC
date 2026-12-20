@@ -43,9 +43,11 @@ public final class SvgCheck {
         rootCompositingEffects();
         textOpacity();
         mixedTextRuns();
+        animatedTextRuns();
         styleAndVariableGuards();
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
+        primitiveSubregions();
         smilAndCssAnimationDetails();
         replaceTransformCompilation();
         clipRuleEvenOdd();
@@ -1462,6 +1464,44 @@ public final class SvgCheck {
                 text.formatted("<tspan x='11'>ABCD</tspan>"), "嵌套片段之后继续排版，不重复定位");
     }
 
+    private static void animatedTextRuns() {
+        var fade = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <text x="5" y="35" font-size="30"><tspan>Hi<animate attributeName="opacity"
+                    from="1" to="0" dur="1s" fill="freeze"/></tspan></text>
+                </svg>""");
+        var playback = new SvgRenderer.Playback(fade, 100, 50);
+        check(maxAlpha(playback.frame(0), 0, 0, 100, 50) == 255, "tspan 动画首帧可见");
+        int half = maxAlpha(playback.frame(500), 0, 0, 100, 50);
+        check(half >= 126 && half <= 129, "tspan 动画中途半透明");
+        check(maxAlpha(playback.frame(1000), 0, 0, 100, 50) == 0, "tspan 动画结束后保持透明");
+        check(maxAlpha(SvgRenderer.render(fade, 100, 50, 1000, false, true), 0, 0, 100, 50) == 255,
+                "跳过动画时仍使用 tspan 静态样式");
+
+        // 图形包围盒和绘制必须使用同一时刻的位置，否则裁剪会遮住移动后的文字。
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <clipPath id="box" clipPathUnits="objectBoundingBox"><rect width="1" height="1"/></clipPath>
+                  <text y="35" font-size="24" clip-path="url(#box)"><tspan opacity=".5"><tspan>Hi<animate
+                    attributeName="x" from="0" to="80%" dur="1s"/></tspan></tspan></text>
+                </svg>""");
+        BufferedImage middle = SvgRenderer.render(moving, 100, 50, 500, false, false);
+        int moved = maxAlpha(middle, 40, 0, 80, 50);
+        check(maxAlpha(middle, 0, 0, 35, 50) == 0 && moved >= 126 && moved <= 129,
+                "嵌套 tspan 依据视口宽度插值并更新裁剪包围盒");
+
+        var css = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <style>.fade {animation: fade 1s linear infinite}
+                    @keyframes fade {from {opacity:1} to {opacity:0}}</style>
+                  <text x="5" y="35" font-size="24"><tspan class="fade">Hi</tspan><tspan x="55">Hi</tspan></text>
+                </svg>""");
+        BufferedImage faded = SvgRenderer.render(css, 100, 50, 750, false, false);
+        int quarter = maxAlpha(faded, 0, 0, 50, 50);
+        check(quarter >= 62 && quarter <= 66 && maxAlpha(faded, 50, 0, 100, 50) == 255,
+                "tspan CSS 动画不应影响相邻文字");
+    }
+
     private static void textOpacity() {
         // 文字节点自身的 opacity、fill-opacity 及二者叠加均应正确作用于字形，且不影响后续节点。
         var textOp = SvgParser.parse("""
@@ -1688,6 +1728,75 @@ public final class SvgCheck {
                   <rect width="20" height="10" fill="red" filter="url(#f)"/>
                 </svg>""");
         pixel(SvgRenderer.render(zeroFlood, 20, 10), 10, 5, 0);
+    }
+
+    private static void primitiveSubregions() {
+        String template = """
+                <svg viewBox="0 0 100 100">
+                  <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100" %s>
+                    <feFlood flood-color="red" %s result="left"/>%s
+                  </filter>
+                  <rect x="20" y="10" width="60" height="80" fill="blue" filter="url(#f)"/>
+                </svg>""";
+        String left = "x='0' y='0' width='50' height='100'";
+        String flood = template.formatted("", left, "");
+        BufferedImage half = SvgRenderer.render(SvgParser.parse(flood), 100, 100);
+        pixel(half, 25, 50, 0xffff0000);
+        pixel(half, 75, 50, 0);
+
+        // 命名结果与隐式的前一图元结果都必须已经裁剪。
+        for (String input : new String[]{"", "in='left'"}) {
+            String shifted = template.formatted("", left, "<feOffset " + input + " dx='-25'/>");
+            BufferedImage result = SvgRenderer.render(SvgParser.parse(shifted), 100, 100);
+            pixel(result, 24, 50, 0xffff0000);
+            pixel(result, 25, 50, 0);
+        }
+
+        // filterUnits 与 primitiveUnits 独立，子区域按目标图形的原点和尺寸解析。
+        String relative = template.formatted("primitiveUnits='objectBoundingBox'",
+                "x='.25' y='25%' width='50%' height='.5'", "");
+        BufferedImage box = SvgRenderer.render(SvgParser.parse(relative), 100, 100);
+        pixel(box, 34, 50, 0);
+        pixel(box, 35, 30, 0xffff0000);
+        pixel(box, 64, 69, 0xffff0000);
+        pixel(box, 65, 50, 0);
+        pixel(box, 50, 70, 0);
+        String exact = template.formatted("primitiveUnits='objectBoundingBox'", "x='0' width='70%'", "");
+        BufferedImage precise = SvgRenderer.render(SvgParser.parse(exact), 100, 100);
+        pixel(precise, 61, 50, 0xffff0000);
+        pixel(precise, 62, 50, 0);
+
+        // 默认图元单位下百分比以视口为基准，未指定的维度沿用滤镜区域。
+        String partial = """
+                <svg viewBox="0 0 20 10">
+                  <filter id="f" x="0" y="0" width="1" height="1">
+                    <feOffset width="50%"/>
+                  </filter>
+                  <rect x="4" y="2" width="12" height="6" fill="red" filter="url(#f)"/>
+                </svg>""";
+        pixel(render(partial), 13, 4, 0xffff0000);
+        pixel(render(partial), 14, 4, 0);
+        pixel(render(partial.replace("width=\"50%\"", "x='5.5' width='0'")), 5, 4, 0);
+
+        // 即使图元范围更大也不能超出外层滤镜。
+        String bounded = flood.replace("width=\"100\"", "width='30'");
+        pixel(SvgRenderer.render(SvgParser.parse(bounded), 100, 100), 35, 50, 0);
+
+        // 声明子区域的模糊合并不能走忽略图元裁剪的 GPU 光晕捷径。
+        var glow = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <filter id="f"><feGaussianBlur stdDeviation="2" result="b"/>
+                    <feMerge width="50%"><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <rect x="20" y="20" width="60" height="60" fill="red" filter="url(#f)">
+                    <animateTransform type="translate" from="0" to="10" dur="1s"/>
+                  </rect>
+                </svg>""");
+        SvgScene scene = SvgScene.compile(glow, 100, 100);
+        check(scene != null && scene.layers().getFirst().sigma() == 0, "编译场景保留合并图元的子区域");
+        BufferedImage sprite = scene.layers().getFirst().raster(0);
+        pixel(sprite, sprite.getWidth() / 2, sprite.getHeight() / 2, 0xffff0000);
+        pixel(sprite, sprite.getWidth() * 3 / 4, sprite.getHeight() / 2, 0);
     }
 
     private static void smilAndCssAnimationDetails() {

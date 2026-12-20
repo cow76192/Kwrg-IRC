@@ -115,6 +115,7 @@ public final class SvgScene {
         SvgNode blur = filter.children().getFirst(), merge = filter.children().getLast();
         if (!"fegaussianblur".equals(blur.tag()) || blur.attribute("in") != null
                 || !"femerge".equals(merge.tag()) || merge.children().size() != 2
+                || SvgFilter.hasSubregion(blur) || SvgFilter.hasSubregion(merge)
                 || blur.attribute("result") == null
                 || !blur.attribute("result").equals(merge.children().getFirst().attribute("in"))
                 || !"SourceGraphic".equals(merge.children().getLast().attribute("in"))) return 0;
@@ -483,7 +484,8 @@ public final class SvgScene {
             // 传入原始图形边界与瓦片对应的用户坐标矩形，避免对滤镜区域二次缩放或二次裁剪。
             Rectangle2D bufferRect = new Rectangle2D.Double(tile.x / tile.scale, tile.y / tile.scale,
                     tile.width / tile.scale, tile.height / tile.scale);
-            return SvgFilter.apply(special.filter(), image, special.shape().getBounds2D(), bufferRect, (float) tile.scale);
+            return SvgFilter.apply(special.filter(), image, special.shape().getBounds2D(), viewport.bounds(),
+                    bufferRect, (float) tile.scale, (float) tile.scale);
         }
 
         private float strokeValueAt(long time) {

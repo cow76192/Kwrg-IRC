@@ -348,6 +348,10 @@ public final class SvgRenderer {
     }
 
     record Viewport(double width, double height, float scale) {
+        Rectangle2D bounds() {
+            return new Rectangle2D.Double(0, 0, width, height);
+        }
+
         double lengthBasis(String key) {
             return switch (key) {
                 case "x", "x1", "x2", "cx", "dx", "rx", "width" -> width;
@@ -420,6 +424,11 @@ public final class SvgRenderer {
                                                   Map<String, String> overrides, long timeMs) {
         AffineTransform local = overrides.containsKey("transform")
                 ? SvgTransform.parse(overrides.get("transform")) : node.readTransform();
+        return applyCssAnimation(document, style, timeMs, local);
+    }
+
+    private static AffineTransform applyCssAnimation(SvgParser.Document document, SvgStyle style, long timeMs,
+                                                     AffineTransform local) {
         String shorthand = style.get("animation");
         if (!SKIP_ANIMATION.get() && shorthand != null) {
             var animation = document.animations().get(shorthand);
@@ -636,7 +645,7 @@ public final class SvgRenderer {
     }
 
     private record LocalFilterPlan(int width, int height, float scaleX, float scaleY,
-                                   Rectangle2D filterBounds, Rectangle2D bufferRect) {
+                                   Rectangle2D objectBounds, Rectangle2D bufferRect) {
         // 空滤镜区没有可见输出，需与无法建立局部坐标系时的降级路径区分。
         private static final LocalFilterPlan EMPTY = new LocalFilterPlan(0, 0, 0, 0, null, null);
     }
@@ -680,12 +689,8 @@ public final class SvgRenderer {
                     : obj;
         }
 
-        boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(filter.attribute("filterUnits"));
-        Rectangle2D filterBounds = userSpace
-                ? new Rectangle2D.Double(0.0, 0.0, viewport.width, viewport.height)
-                : (obj != null && !obj.isEmpty() ? obj : visibleLocal);
-
-        Rectangle2D region = SvgFilter.region(filter, filterBounds);
+        Rectangle2D objectBox = obj != null && !obj.isEmpty() ? obj : visibleLocal;
+        Rectangle2D region = SvgFilter.region(filter, objectBox, viewport.bounds());
         if (region.isEmpty() || !region.intersects(visibleLocal)) return LocalFilterPlan.EMPTY;
         if (!Double.isFinite(region.getX() + region.getY() + region.getWidth() + region.getHeight())) return null;
 
@@ -711,7 +716,7 @@ public final class SvgRenderer {
         int width = Math.clamp((int) (px1 - px0), 1, MAX_RASTER_SIDE);
         int height = Math.clamp((int) (py1 - py0), 1, MAX_RASTER_SIDE);
         Rectangle2D snapped = new Rectangle2D.Double(px0 / sx, py0 / sy, width / sx, height / sy);
-        return new LocalFilterPlan(width, height, (float) sx, (float) sy, filterBounds, snapped);
+        return new LocalFilterPlan(width, height, (float) sx, (float) sy, objectBox, snapped);
     }
 
     private static BufferedImage renderLayer(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
@@ -736,7 +741,7 @@ public final class SvgRenderer {
                 DEVICE.get()[1] = savedDevice[1];
             }
 
-            BufferedImage filtered = SvgFilter.apply(filter, local, localFilter.filterBounds,
+            BufferedImage filtered = SvgFilter.apply(filter, local, localFilter.objectBounds, viewport.bounds(),
                     localFilter.bufferRect, localFilter.scaleX, localFilter.scaleY);
 
             layer = new BufferedImage((int) Math.ceil(area.getWidth()), (int) Math.ceil(area.getHeight()),
@@ -776,14 +781,8 @@ public final class SvgRenderer {
                 if (!(scale > 0) || !Float.isFinite(scale)) scale = viewport.scale;
                 // 按 SVG 合成顺序先执行滤镜管线，再对滤镜输出应用蒙版，避免模糊或 flood 越过蒙版边界。
                 Rectangle2D bufferRect = userRectOf(ct, area, scale);
-                Rectangle2D filterBounds;
-                if ("userSpaceOnUse".equalsIgnoreCase(filter.attribute("filterUnits"))) {
-                    filterBounds = new Rectangle2D.Double(0, 0, viewport.width, viewport.height);
-                } else {
-                    Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
-                    filterBounds = obj != null && !obj.isEmpty() ? obj : bufferRect;
-                }
-                layer = SvgFilter.apply(filter, layer, filterBounds, bufferRect, scale, scale);
+                Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
+                layer = SvgFilter.apply(filter, layer, obj, viewport.bounds(), bufferRect, scale, scale);
             }
         }
 
@@ -942,7 +941,7 @@ public final class SvgRenderer {
         }
 
         if ("text".equals(tag)) {
-            layoutText(g, document, node, style, viewport, elementOpacity);
+            layoutText(g, document, node, style, viewport, timeMs, elementOpacity);
             return;
         }
 
@@ -1267,15 +1266,17 @@ public final class SvgRenderer {
             if (position != null || !text.isEmpty()) parts.add(new TextPart(position, style, font, opacity, text.toString()));
         }
 
-        void collect(SvgParser.Document document, SvgNode node, SvgStyle style, float opacity, int depth) {
+        void collect(SvgParser.Document document, SvgNode node, SvgStyle style, Viewport viewport, long timeMs,
+                     float opacity, int depth) {
             if (depth > 8 || !style.displayed()) return;
             Font font = textFont(style);
             if (font == null) return;
             append(node, style, font, opacity, node.text());
             for (SvgNode child : node.children()) {
                 if (child.isTextElement()) {
-                    SvgStyle nested = SvgStyle.of(style, child, document.rules(), Map.of());
-                    collect(document, child, nested, opacity * nested.opacity("opacity", 1.0f), depth + 1);
+                    SvgStyle nested = SvgStyle.of(style, child, document.rules(), sample(child, timeMs, viewport));
+                    applyCssAnimation(document, nested, timeMs, null);
+                    collect(document, child, nested, viewport, timeMs, opacity * nested.opacity("opacity", 1.0f), depth + 1);
                 }
                 if (child.tail() != null) append(null, style, font, opacity, child.tail());
             }
@@ -1310,9 +1311,9 @@ public final class SvgRenderer {
 
     // 测量裁剪目标时不绘制，复用文字锚点、分段定位和渐变使用的逻辑边界。
     private static Rectangle2D layoutText(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
-                                          Viewport viewport, float elementOpacity) {
+                                          Viewport viewport, long timeMs, float elementOpacity) {
         TextRuns runs = new TextRuns();
-        runs.collect(document, node, style, elementOpacity, 0);
+        runs.collect(document, node, style, viewport, timeMs, elementOpacity, 0);
         if (!runs.hasText) return null;
 
         Rectangle2D bounds = null;
@@ -1569,7 +1570,7 @@ public final class SvgRenderer {
 
         if (node.readPath() != null) return node.pathBounds();
 
-        if ("text".equals(node.tag())) return layoutText(null, document, node, style, viewport, 1.0f);
+        if ("text".equals(node.tag())) return layoutText(null, document, node, style, viewport, timeMs, 1.0f);
 
         Shape shape = shapeOf(node, viewport, style);
         if (shape != null) return shape.getBounds2D();
