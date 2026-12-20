@@ -79,13 +79,19 @@ public final class SvgFilter {
 
     /** 在分配离屏滤镜缓冲前检查当前帧剩余预算是否足够执行首个真实滤镜原语。 */
     public static boolean canStart(SvgNode filterNode, int width, int height, float rawScale) {
+        return canStart(filterNode, width, height, rawScale, rawScale);
+    }
+
+    /** 在分配离屏滤镜缓冲前按独立 X/Y 轴缩放倍率检查当前帧剩余滤镜预算。 */
+    public static boolean canStart(SvgNode filterNode, int width, int height, float rawScaleX, float rawScaleY) {
         Budget budget = FRAME_BUDGET.get();
         if (budget == null || filterNode == null || width <= 0 || height <= 0) return true;
 
         List<SvgNode> children = filterNode.children();
         if (children == null || children.isEmpty()) return false;
 
-        float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
+        float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
+        float scaleY = rawScaleY > 0.0f && Float.isFinite(rawScaleY) ? rawScaleY : 1.0f;
         long pixels = (long) width * height;
         int pendingPrimitives = 0;
         // 跳过前置 <title>/<desc> 等零像素成本子节点，检验首个真实滤镜原语是否满足剩余预算。
@@ -93,7 +99,7 @@ public final class SvgFilter {
             if (child == null) continue;
             String tag = lower(child.tag(), "");
             int count = primitiveCount(tag, child);
-            long cost = primitivePixelCost(tag, child, pixels, scale);
+            long cost = primitivePixelCost(tag, child, pixels, scaleX, scaleY);
             pendingPrimitives += count;
             if (!budget.canFit(pendingPrimitives, cost)) return false;
             if (cost > 0L) return true;
@@ -102,7 +108,7 @@ public final class SvgFilter {
     }
 
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D bounds, float scale) {
-        return apply(filterNode, source, bounds, bounds, scale);
+        return apply(filterNode, source, bounds, bounds, scale, scale);
     }
 
     /**
@@ -113,25 +119,33 @@ public final class SvgFilter {
      */
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
                                       Rectangle2D bufferRect, float scale) {
+        return apply(filterNode, source, objectBounds, bufferRect, scale, scale);
+    }
+
+    /** 在元素局部用户坐标系下按独立 X/Y 轴采样倍率执行 SVG 滤镜管线。 */
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                      Rectangle2D bufferRect, float scaleX, float scaleY) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
 
         if (filterNode == null) {
             return copyOf(input);
         }
         try {
-            return render(filterNode, input, objectBounds, bufferRect, scale);
+            return render(filterNode, input, objectBounds, bufferRect, scaleX, scaleY);
         } catch (RuntimeException ex) {
             return copyOf(input);
         }
     }
+
     private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
-                                        Rectangle2D bufferRect, float rawScale) {
+                                        Rectangle2D bufferRect, float rawScaleX, float rawScaleY) {
         int width = source.getWidth();
         int height = source.getHeight();
-        float scale = rawScale > 0.0f && Float.isFinite(rawScale) ? rawScale : 1.0f;
+        float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
+        float scaleY = rawScaleY > 0.0f && Float.isFinite(rawScaleY) ? rawScaleY : 1.0f;
         if (width <= 0 || height <= 0) return copyOf(source);
 
-        Rectangle2D defaultRect = new Rectangle2D.Double(0.0, 0.0, width / (double) scale, height / (double) scale);
+        Rectangle2D defaultRect = new Rectangle2D.Double(0.0, 0.0, width / (double) scaleX, height / (double) scaleY);
         Rectangle2D buf = bufferRect != null && bufferRect.getWidth() > 0.0 && bufferRect.getHeight() > 0.0
                 ? bufferRect : defaultRect;
         Rectangle2D box = objectBounds != null && objectBounds.getWidth() > 0.0 && objectBounds.getHeight() > 0.0
@@ -152,19 +166,19 @@ public final class SvgFilter {
             if (child == null) continue;
             String tag = lower(child.tag(), "");
 
-            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scale))) {
+            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scaleX, scaleY))) {
                 break;
             }
 
             BufferedImage first = resolveInput(child, "in", results, previous, source);
 
             BufferedImage produced = switch (tag) {
-                case "fegaussianblur" -> blur(first, child, scale, 0.0);
-                case "feoffset" -> shift(first, number(attr(child, "dx"), 0.0) * scale, number(attr(child, "dy"), 0.0) * scale);
+                case "fegaussianblur" -> blur(first, child, scaleX, scaleY, 0.0);
+                case "feoffset" -> shift(first, number(attr(child, "dx"), 0.0) * scaleX, number(attr(child, "dy"), 0.0) * scaleY);
                 case "feflood" -> flood(child, width, height);
                 case "fecomposite" -> composite(first, resolveInput(child, "in2", results, previous, source), child);
                 case "femerge" -> merge(child, first, results, source);
-                case "fedropshadow" -> dropShadow(first, child, scale);
+                case "fedropshadow" -> dropShadow(first, child, scaleX, scaleY);
                 case "fecolormatrix" -> colorMatrix(first, child);
                 case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
                 default -> first;
@@ -188,12 +202,12 @@ public final class SvgFilter {
         return 1;
     }
 
-    private static long primitivePixelCost(String tag, SvgNode child, long pixels, float scale) {
+    private static long primitivePixelCost(String tag, SvgNode child, long pixels, float scaleX, float scaleY) {
         return switch (tag) {
             case "fegaussianblur" -> {
                 double[] deviation = deviations(attr(child, "stdDeviation"), 0.0);
                 // 3 轮水平/垂直盒式模糊加预乘拷贝共约 7 遍全图像素遍历。
-                yield (deviation[0] * scale > 0.0 || deviation[1] * scale > 0.0) ? 7L * pixels : pixels;
+                yield (deviation[0] * scaleX > 0.0 || deviation[1] * scaleY > 0.0) ? 7L * pixels : pixels;
             }
             case "fedropshadow" -> {
                 // W3C Filter Effects 规范中 feDropShadow 的 stdDeviation 默认值为 2。
@@ -239,10 +253,10 @@ public final class SvgFilter {
         return null;
     }
 
-    private static BufferedImage blur(BufferedImage input, SvgNode node, float scale, double defaultDeviation) {
+    private static BufferedImage blur(BufferedImage input, SvgNode node, float scaleX, float scaleY, double defaultDeviation) {
         double[] deviation = deviations(attr(node, "stdDeviation"), defaultDeviation);
-        double sigmaX = deviation[0] * scale;
-        double sigmaY = deviation[1] * scale;
+        double sigmaX = deviation[0] * scaleX;
+        double sigmaY = deviation[1] * scaleY;
         if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
 
         int width = input.getWidth();
@@ -384,14 +398,14 @@ public final class SvgFilter {
         }
         return result;
     }
-    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, float scale) {
+    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, float scaleX, float scaleY) {
         // W3C Filter Effects 规范中 feDropShadow 的 dx、dy 与 stdDeviation 默认值均为 2。
         double[] deviation = deviations(attr(node, "stdDeviation"), 2.0);
         BufferedImage alpha = alphaOf(input);
-        BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, node, scale, 2.0) : alpha;
+        BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, node, scaleX, scaleY, 2.0) : alpha;
 
         shadow = tint(shadow, color(node, "flood-color", Color.BLACK), opacity(attr(node, "flood-opacity"), 1.0));
-        shadow = shift(shadow, number(attr(node, "dx"), 2.0) * scale, number(attr(node, "dy"), 2.0) * scale);
+        shadow = shift(shadow, number(attr(node, "dx"), 2.0) * scaleX, number(attr(node, "dy"), 2.0) * scaleY);
 
         int[] top = pixelsOf(input), bottom = pixelsOf(shadow);
         for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);

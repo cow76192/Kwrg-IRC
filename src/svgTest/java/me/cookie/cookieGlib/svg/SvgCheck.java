@@ -43,6 +43,7 @@ public final class SvgCheck {
         replaceTransformCompilation();
         clipRuleEvenOdd();
         shapeOpacityAndFilterMaskOrder();
+        filterClipAndTransformSpace();
         textStrokes();
         layers();
         gpuSubtrees();
@@ -1809,6 +1810,90 @@ public final class SvgCheck {
         BufferedImage fmImg = SvgRenderer.render(floodAndMask, 100, 100);
         pixel(fmImg, 25, 50, 0x8000ff00);
         pixel(fmImg, 75, 50, 0);
+    }
+
+    private static void filterClipAndTransformSpace() {
+        // 裁剪路径不能在滤镜执行前裁掉源图形：x=60 宽 20 的矩形经 feOffset dx='-30' 移入 x=0..50 裁剪区后应在 (35,30) 可见。
+        var clipAfterFilter = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <clipPath id="left50"><rect x="0" y="0" width="50" height="100"/></clipPath>
+                    <clipPath id="left40"><rect x="0" y="0" width="40" height="100"/></clipPath>
+                    <filter id="shift" x="-200%" y="-50%" width="400%" height="200%">
+                      <feOffset dx="-30" dy="0"/>
+                    </filter>
+                  </defs>
+                  <rect x="60" y="20" width="20" height="20" fill="red" filter="url(#shift)" clip-path="url(#left50)"/>
+                </svg>""");
+        BufferedImage clipImg = SvgRenderer.render(clipAfterFilter, 100, 100);
+        pixel(clipImg, 35, 30, 0xffff0000);
+        pixel(clipImg, 65, 30, 0);
+
+        // 更窄的裁剪区应只保留移入裁剪区内的部分，截断超出裁剪边界的偏移结果。
+        var tightClip = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <clipPath id="left40"><rect x="0" y="0" width="40" height="100"/></clipPath>
+                    <filter id="shift" x="-200%" y="-50%" width="400%" height="200%">
+                      <feOffset dx="-30" dy="0"/>
+                    </filter>
+                  </defs>
+                  <g clip-path="url(#left40)">
+                    <rect x="60" y="20" width="20" height="20" fill="red" filter="url(#shift)"/>
+                  </g>
+                </svg>""");
+        BufferedImage tightImg = SvgRenderer.render(tightClip, 100, 100);
+        pixel(tightImg, 35, 30, 0xffff0000);
+        pixel(tightImg, 45, 30, 0);
+
+        // 旋转 90 度下的 feOffset dx='10' 必须沿元素局部 X 轴（即旋转后的向下方向）偏移，而非设备右向。
+        var rotatedFilter = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="off" x="-50%" y="-50%" width="200%" height="200%">
+                      <feOffset dx="10" dy="0"/>
+                    </filter>
+                  </defs>
+                  <rect x="20" y="20" width="20" height="20" fill="red" transform="rotate(90 50 50)" filter="url(#off)"/>
+                </svg>""");
+        BufferedImage rotImg = SvgRenderer.render(rotatedFilter, 100, 100);
+        pixel(rotImg, 70, 45, 0xffff0000);
+        pixel(rotImg, 85, 25, 0);
+
+        // 非等比缩放 scale(2, 0.5) 下的 feOffset(10, 10) 应映射为设备偏移 (20, 5)。
+        var nonuniformFilter = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="off" x="-50%" y="-50%" width="300%" height="300%">
+                      <feOffset dx="10" dy="10"/>
+                    </filter>
+                  </defs>
+                  <rect x="10" y="10" width="10" height="10" fill="blue" transform="scale(2 0.5)" filter="url(#off)"/>
+                </svg>""");
+        BufferedImage nonUniImg = SvgRenderer.render(nonuniformFilter, 100, 100);
+        pixel(nonUniImg, 50, 12, 0xff0000ff);
+        pixel(nonUniImg, 30, 12, 0);
+        pixel(nonUniImg, 50, 18, 0);
+
+        // 旋转 + 滤镜 + 蒙版 + 裁剪 + 透明度同元素组合：先局部滤镜、再旋转、再蒙版、最后裁剪与透明度。
+        var combined = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="off" x="-50%" y="-50%" width="200%" height="200%">
+                      <feOffset dx="10" dy="0"/>
+                    </filter>
+                    <mask id="m"><rect x="30" y="20" width="10" height="20" fill="white"/></mask>
+                    <clipPath id="c"><rect x="30" y="20" width="20" height="15"/></clipPath>
+                  </defs>
+                  <rect x="20" y="20" width="20" height="20" fill="red" opacity=".5"
+                        transform="rotate(90 50 50)" filter="url(#off)" mask="url(#m)" clip-path="url(#c)"/>
+                </svg>""");
+        // 偏移后局部 [30..50, 20..40]，蒙版保留局部 [30..40, 20..40]，裁剪保留局部 [30..50, 20..35] -> 交集 [30..40, 20..35]
+        // 经 rotate(90 50 50): (u,v) -> (100-v, u) 落在设备 x=[65..80], y=[30..40]。
+        BufferedImage combImg = SvgRenderer.render(combined, 100, 100);
+        pixel(combImg, 72, 35, 0x80ff0000);
+        pixel(combImg, 62, 35, 0);
+        pixel(combImg, 72, 45, 0);
     }
 
     private static void textStrokes() {
