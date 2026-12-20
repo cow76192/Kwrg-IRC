@@ -42,6 +42,7 @@ public final class SvgCheck {
         smilAndCssAnimationDetails();
         replaceTransformCompilation();
         clipRuleEvenOdd();
+        shapeOpacityAndFilterMaskOrder();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -1719,6 +1720,75 @@ public final class SvgCheck {
         check(donutMask != null, "孔洞裁剪必须生成 svg_clip 蒙版而非实心矩形裁剪");
         pixel(donutMask, donutMask.getWidth() / 2, donutMask.getHeight() / 2, 0);
         pixel(donutMask, 3, donutMask.getHeight() / 2, 0xffffffff);
+    }
+
+    private static void shapeOpacityAndFilterMaskOrder() {
+        // 同时含填充与描边的半透明图形应先合并填充与描边再应用元素 opacity，与外包 <g opacity='.5'> 逐像素一致。
+        var directShape = SvgParser.parse("""
+                <svg viewBox="0 0 40 40">
+                  <rect x="10" y="10" width="20" height="20" fill="red" stroke="blue" stroke-width="6" opacity=".5"/>
+                </svg>""");
+        var groupedShape = SvgParser.parse("""
+                <svg viewBox="0 0 40 40">
+                  <g opacity=".5">
+                    <rect x="10" y="10" width="20" height="20" fill="red" stroke="blue" stroke-width="6"/>
+                  </g>
+                </svg>""");
+        BufferedImage directImg = SvgRenderer.render(directShape, 40, 40);
+        BufferedImage groupImg = SvgRenderer.render(groupedShape, 40, 40);
+        pixel(directImg, 20, 20, 0x80ff0000);
+        pixel(directImg, 10, 20, 0x800000ff);
+        check(Arrays.equals(directImg.getRGB(0, 0, 40, 40, null, 0, 40),
+                groupImg.getRGB(0, 0, 40, 40, null, 0, 40)), "填充描边重叠区与组透明度逐像素一致");
+
+        // pattern 图案内部的填充+描边半透明图形同样应先合并再应用元素 opacity。
+        var patternShape = SvgParser.parse("""
+                <svg viewBox="0 0 40 40">
+                  <defs>
+                    <pattern id="p" width="40" height="40" patternUnits="userSpaceOnUse">
+                      <rect x="10" y="10" width="20" height="20" fill="red" stroke="blue" stroke-width="6" opacity=".5"/>
+                    </pattern>
+                  </defs>
+                  <rect width="40" height="40" fill="url(#p)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(patternShape, 40, 40), 10, 20, 0x800000ff);
+
+        // 同时声明 filter 与 mask 时必须先执行滤镜再应用蒙版：模糊不能扩散回蒙版之外。
+        var blurAndMask = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="b"><feGaussianBlur stdDeviation="5"/></filter>
+                    <mask id="m"><rect width="50" height="100" fill="white"/></mask>
+                  </defs>
+                  <rect width="100" height="100" fill="red" filter="url(#b)" mask="url(#m)"/>
+                </svg>""");
+        var outerMaskBlur = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="b"><feGaussianBlur stdDeviation="5"/></filter>
+                    <mask id="m"><rect width="50" height="100" fill="white"/></mask>
+                  </defs>
+                  <g mask="url(#m)"><rect width="100" height="100" fill="red" filter="url(#b)"/></g>
+                </svg>""");
+        BufferedImage bmImg = SvgRenderer.render(blurAndMask, 100, 100);
+        BufferedImage omImg = SvgRenderer.render(outerMaskBlur, 100, 100);
+        pixel(bmImg, 25, 50, 0xffff0000);
+        pixel(bmImg, 52, 50, 0);
+        check(Arrays.equals(bmImg.getRGB(0, 0, 100, 100, null, 0, 100),
+                omImg.getRGB(0, 0, 100, 100, null, 0, 100)), "同元素 filter+mask 与外层 mask 包裹滤镜逐像素一致");
+
+        // feFlood + mask + opacity=".5"：flood 结果受蒙版裁剪后再整体应用元素透明度。
+        var floodAndMask = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="fl"><feFlood flood-color="lime"/></filter>
+                    <mask id="m"><rect width="50" height="100" fill="white"/></mask>
+                  </defs>
+                  <rect width="100" height="100" fill="red" filter="url(#fl)" mask="url(#m)" opacity=".5"/>
+                </svg>""");
+        BufferedImage fmImg = SvgRenderer.render(floodAndMask, 100, 100);
+        pixel(fmImg, 25, 50, 0x8000ff00);
+        pixel(fmImg, 75, 50, 0);
     }
 
     private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {

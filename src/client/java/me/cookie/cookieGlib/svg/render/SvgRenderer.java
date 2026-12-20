@@ -470,7 +470,10 @@ public final class SvgRenderer {
             String maskRef = style.get("mask");
             boolean hasFilter = filterRef != null && !"none".equalsIgnoreCase(filterRef.trim());
             boolean hasMask = maskRef != null && !"none".equalsIgnoreCase(maskRef.trim());
-            boolean needsLayer = hasFilter || hasMask || (containerOrUse && opacity < 0.999f);
+            // 同时存在填充与描边的半透明图形必须先合成为单层再应用元素 opacity，避免重叠区域透明度翻倍并混色。
+            boolean shapeOpacityLayer = !containerOrUse && opacity < 0.999f && hasFillAndStroke(tag, style);
+            boolean needsOpacityLayer = (containerOrUse && opacity < 0.999f) || shapeOpacityLayer;
+            boolean needsLayer = hasFilter || hasMask || needsOpacityLayer;
 
             if (!needsLayer) {
                 paintContent(g, document, node, tag, style, timeMs, depth, viewport, opacity, playback, rootNode);
@@ -486,6 +489,9 @@ public final class SvgRenderer {
             SvgNode filter = hasFilter ? resolve(document, filterRef) : null;
             if (filter != null && !hasMask && !"userSpaceOnUse".equals(filter.attribute("filterUnits"))) {
                 area = filterArea(document, node, style, filter, viewport, g.getTransform(), area);
+            } else if (filter == null && !hasMask && shapeOpacityLayer) {
+                // 仅用于合并单个图形填充与描边的离屏层收紧到图形自身设备边界，减少大画布下的临时缓冲开销。
+                area = shapeArea(node, style, viewport, g.getTransform(), area);
             }
 
             if (area.getWidth() < 1.0 || area.getHeight() < 1.0) {
@@ -498,9 +504,13 @@ public final class SvgRenderer {
                 // 滤镜预算耗尽后直接跳过离屏滤镜缓冲分配，避免大量滤镜节点重复开辟整屏图像。
                 if (!SvgFilter.canStart(filter, (int) Math.ceil(area.getWidth()), (int) Math.ceil(area.getHeight()), filterScale)) {
                     filter = null;
-                    if (!hasMask && !((CONTAINERS.contains(tag) || "use".equals(tag)) && opacity < 0.999f)) {
+                    if (!hasMask && !needsOpacityLayer) {
                         paintContent(g, document, node, tag, style, timeMs, depth, viewport, opacity, playback, rootNode);
                         return;
+                    }
+                    if (!hasMask && shapeOpacityLayer) {
+                        area = shapeArea(node, style, viewport, g.getTransform(), area);
+                        if (area.getWidth() < 1.0 || area.getHeight() < 1.0) return;
                     }
                 }
             }
@@ -554,24 +564,66 @@ public final class SvgRenderer {
             lg.dispose();
         }
 
+        if (filter != null) {
+            AffineTransform ct = g.getTransform();
+            float scale = (float) Math.sqrt(Math.abs(ct.getDeterminant()));
+            if (!(scale > 0) || !Float.isFinite(scale)) scale = viewport.scale;
+            // 按 SVG 合成顺序先执行滤镜管线，再对滤镜输出应用蒙版，避免模糊或 flood 越过蒙版边界。
+            Rectangle2D bufferRect = userRectOf(ct, area, scale);
+            Rectangle2D filterBounds;
+            if ("userSpaceOnUse".equalsIgnoreCase(filter.attribute("filterUnits"))) {
+                filterBounds = new Rectangle2D.Double(0, 0, viewport.width, viewport.height);
+            } else {
+                Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
+                filterBounds = obj != null && !obj.isEmpty() ? obj : bufferRect;
+            }
+            layer = SvgFilter.apply(filter, layer, filterBounds, bufferRect, scale);
+        }
+
         if (maskRef != null) {
             layer = applyMask(document, node, style, maskRef, layer, area, g.getTransform(), viewport, depth, timeMs);
         }
 
-        if (filter == null) return layer;
-        AffineTransform ct = g.getTransform();
-        float scale = (float) Math.sqrt(Math.abs(ct.getDeterminant()));
-        if (!(scale > 0) || !Float.isFinite(scale)) scale = viewport.scale;
-        // 计算离屏缓冲在用户坐标系下的真实矩形，以及滤镜所依赖的对象包围盒或视口基准，避免错位裁剪。
-        Rectangle2D bufferRect = userRectOf(ct, area, scale);
-        Rectangle2D filterBounds;
-        if ("userSpaceOnUse".equalsIgnoreCase(filter.attribute("filterUnits"))) {
-            filterBounds = new Rectangle2D.Double(0, 0, viewport.width, viewport.height);
-        } else {
-            Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
-            filterBounds = obj != null && !obj.isEmpty() ? obj : bufferRect;
+        return layer;
+    }
+
+    /** 判断图形节点是否同时存在可见填充与可见描边。 */
+    private static boolean hasFillAndStroke(String tag, SvgStyle style) {
+        if ("text".equals(tag) || "image".equals(tag) || CONTAINERS.contains(tag) || "use".equals(tag)) {
+            return false;
         }
-        return SvgFilter.apply(filter, layer, filterBounds, bufferRect, scale);
+        String fill = style.get("fill", "black");
+        if ("none".equalsIgnoreCase(fill.trim()) || style.opacity("fill-opacity", 1.0f) <= 0.0f) {
+            return false;
+        }
+        String stroke = style.get("stroke", "none");
+        return !"none".equalsIgnoreCase(stroke.trim())
+                && style.number("stroke-width", 1.0f) > 0.0f
+                && style.opacity("stroke-opacity", 1.0f) > 0.0f;
+    }
+
+    /** 将单图形离屏透明度缓冲限制在描边外扩后的设备像素边界内。 */
+    private static Rectangle2D shapeArea(SvgNode node, SvgStyle style, Viewport viewport,
+                                         AffineTransform transform, Rectangle2D canvas) {
+        Shape geometry = shapeOf(node, viewport, style);
+        if (geometry == null) return canvas;
+        Rectangle2D bounds = geometry.getBounds2D();
+        double pad = SvgScene.strokePad(style);
+        Rectangle2D expanded = pad > 0
+                ? new Rectangle2D.Double(bounds.getX() - pad, bounds.getY() - pad,
+                        bounds.getWidth() + pad * 2, bounds.getHeight() + pad * 2)
+                : bounds;
+        Rectangle2D pixels = transform.createTransformedShape(expanded).getBounds2D();
+        if (!Double.isFinite(pixels.getX() + pixels.getY() + pixels.getWidth() + pixels.getHeight())) {
+            return canvas;
+        }
+        // 外扩 1 像素保留抗锯齿边缘，并取整对齐到设备像素网格。
+        Rectangle2D padded = new Rectangle2D.Double(
+                Math.floor(pixels.getMinX()) - 1.0,
+                Math.floor(pixels.getMinY()) - 1.0,
+                Math.ceil(pixels.getMaxX()) - Math.floor(pixels.getMinX()) + 2.0,
+                Math.ceil(pixels.getMaxY()) - Math.floor(pixels.getMinY()) + 2.0);
+        return padded.createIntersection(canvas).getBounds();
     }
 
     private static Rectangle2D userRectOf(AffineTransform ct, Rectangle2D area, float scale) {
@@ -775,12 +827,29 @@ public final class SvgRenderer {
                 Shape shape = shapeOf(child, viewport, style);
                 if (shape == null) continue;
 
+                float childOpacity = style.opacity("opacity", 1);
+                if (childOpacity <= 0.0f) continue;
                 Graphics2D part = (Graphics2D) g.create();
                 try {
                     AffineTransform transform = child.transform();
                     if (transform != null) part.transform(transform);
                     // 禁止图案内继续解析资源引用，阻断图案之间的循环。
-                    paintShape(part, null, style, shape, style.opacity("opacity", 1), child.pathLengthScale(), viewport);
+                    if (childOpacity < 0.999f && hasFillAndStroke(child.tag(), style)) {
+                        BufferedImage isolated = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+                        Graphics2D ig = isolated.createGraphics();
+                        try {
+                            ig.setRenderingHints(part.getRenderingHints());
+                            ig.setTransform(part.getTransform());
+                            paintShape(ig, null, style, shape, 1.0f, child.pathLengthScale(), viewport);
+                        } finally {
+                            ig.dispose();
+                        }
+                        part.setTransform(new AffineTransform());
+                        part.setComposite(AlphaComposite.SrcOver.derive(childOpacity));
+                        part.drawImage(isolated, 0, 0, null);
+                    } else {
+                        paintShape(part, null, style, shape, childOpacity, child.pathLengthScale(), viewport);
+                    }
                 } finally {
                     part.dispose();
                 }
@@ -795,7 +864,7 @@ public final class SvgRenderer {
                            double pathLengthScale, Viewport viewport) {
         Rectangle2D bounds = shape.getBounds2D();
         String fillRaw = style.get("fill", "black");
-        if (!"none".equals(fillRaw)) {
+        if (!"none".equalsIgnoreCase(fillRaw.trim())) {
             Paint paint = shapePaint(root, style, fillRaw, bounds, viewport);
             if (paint != null) {
                 Composite saved = g.getComposite();
