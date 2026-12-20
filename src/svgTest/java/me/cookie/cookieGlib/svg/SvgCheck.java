@@ -32,8 +32,10 @@ public final class SvgCheck {
         gradientPercentages();
         objectBoxClips();
         maskAnimationAndColor();
+        objectBoxMasks();
         rootCompositingEffects();
         textOpacity();
+        mixedTextRuns();
         styleAndVariableGuards();
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
@@ -1011,6 +1013,43 @@ public final class SvgCheck {
                 "图层渐变以 SVG 视口而非纹理宽度为基准");
     }
 
+    private static void objectBoxMasks() {
+        String svg = """
+                <svg viewBox="0 0 20 10">
+                  <mask id="half" maskContentUnits="objectBoundingBox">
+                    <rect width=".5" height="1" fill="white"/>
+                  </mask>
+                  <rect x="2" y="2" width="12" height="6" transform="translate(2 0)"
+                        fill="red" mask="url(#half)"/>
+                </svg>""";
+        BufferedImage half = render(svg);
+        pixel(half, 4, 2, 0xffff0000);
+        pixel(half, 9, 7, 0xffff0000);
+        pixel(half, 10, 4, 0);
+        samePixels(svg, svg.replace("width=\".5\" height=\"1\"", "width='50%' height='100%'"),
+                "蒙版内部的百分比相对于单位包围盒");
+        samePixels(svg, svg.replace("objectBoundingBox", "userSpaceOnUse")
+                .replace("width=\".5\" height=\"1\"", "x='2' y='2' width='6' height='6'"),
+                "目标局部坐标和单位包围盒蒙版等价");
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <mask id="m" maskContentUnits="objectBoundingBox">
+                    <rect width=".5" height="1" fill="white"/>
+                  </mask>
+                  <g mask="url(#m)">
+                    <rect width="10" height="10" fill="blue">
+                      <animate attributeName="x" from="0" to="10" dur="1s"/>
+                    </rect>
+                  </g>
+                </svg>""");
+        var playback = new SvgRenderer.Playback(moving, 20, 10);
+        pixel(playback.frame(0), 2, 5, 0xff0000ff);
+        BufferedImage frame = playback.frame(500);
+        pixel(frame, 2, 5, 0);
+        pixel(frame, 9, 5, 0xff0000ff);
+        pixel(frame, 10, 5, 0);
+    }
+
     private static void maskAnimationAndColor() {
         var doc = SvgParser.parse("""
                 <svg viewBox="0 0 100 100">
@@ -1219,6 +1258,18 @@ public final class SvgCheck {
                   </rect>
                 </svg>""");
         check(SvgScene.compile(animRootOpacity, 40, 40) == null, "根 opacity 动画回退软件合成");
+    }
+
+    private static void mixedTextRuns() {
+        String text = "<svg viewBox='0 0 100 50'><text x='5' y='30' font-size='14' dx='2'>%s</text></svg>";
+        samePixels(text.formatted("A<tspan>B</tspan>C"), text.formatted("ABC"),
+                "直接文本保留在 tspan 两侧，dx 只应用一次");
+        samePixels(text.formatted("A <tspan fill='red'>B<tspan>C</tspan>D</tspan> E"),
+                text.formatted("A <tspan fill='red'>BCD</tspan> E"), "嵌套 tspan 按顺序继承样式");
+        samePixels(text.formatted("A <tspan>B</tspan> <tspan>C</tspan> D"),
+                text.formatted("A B C D"), "相邻文字片段间保留空格");
+        samePixels(text.formatted("<tspan x='11'>A<tspan>B</tspan><![CDATA[C]]></tspan>D"),
+                text.formatted("<tspan x='11'>ABCD</tspan>"), "嵌套片段之后继续排版，不重复定位");
     }
 
     private static void textOpacity() {
