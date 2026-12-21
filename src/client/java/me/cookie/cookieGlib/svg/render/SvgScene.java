@@ -491,7 +491,7 @@ public final class SvgScene {
             Rectangle2D bufferRect = new Rectangle2D.Double(tile.x / tile.scale, tile.y / tile.scale,
                     tile.width / tile.scale, tile.height / tile.scale);
             return SvgFilter.apply(special.filter(), image, special.shape().getBounds2D(), viewport.bounds(),
-                    bufferRect, (float) tile.scale, (float) tile.scale);
+                    bufferRect, (float) tile.scale, (float) tile.scale, document.rules());
         }
 
         private float strokeValueAt(long time) {

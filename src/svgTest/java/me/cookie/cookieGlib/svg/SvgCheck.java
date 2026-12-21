@@ -47,10 +47,12 @@ public final class SvgCheck {
         rootCompositingEffects();
         textOpacity();
         mixedTextRuns();
+        positionedTextAnchors();
         animatedTextRuns();
         styleAndVariableGuards();
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
+        filterPresentationStyles();
         primitiveSubregions();
         primitiveDistances();
         smilAndCssAnimationDetails();
@@ -1718,6 +1720,36 @@ public final class SvgCheck {
                 text.formatted("<tspan x='11'>ABCD</tspan>"), "嵌套片段之后继续排版，不重复定位");
     }
 
+    private static void positionedTextAnchors() {
+        String text = "<svg viewBox='0 0 100 50' font-size='16'>%s</svg>";
+        samePixels(text.formatted("<text><tspan x='90' y='30' text-anchor='end'>Hello</tspan></text>"),
+                text.formatted("<text x='90' y='30' text-anchor='end'>Hello</text>"),
+                "独立定位的 tspan 与同位置的 text 使用相同的末端锚点");
+
+        String mixed = "<text x='20' y='18' text-anchor='middle'>AB"
+                + "<tspan x='75%' dx='2'>C<tspan dx='4' font-size='12'>D</tspan></tspan>E"
+                + "<tspan x='90' y='42' style='text-anchor:end'>FG</tspan></text>";
+        String separate = "<text x='20' y='18' text-anchor='middle'>AB</text>"
+                + "<text x='77' y='18' text-anchor='middle'>C<tspan dx='4' font-size='12'>D</tspan>E</text>"
+                + "<text x='90' y='42' text-anchor='end'>FG</text>";
+        samePixels(text.formatted(mixed), text.formatted(separate),
+                "绝对定位独立分段，继承锚点、相对偏移、内嵌文字和尾文本参与同一段排版");
+
+        samePixels(text.formatted("<text x='30' y='16' text-anchor='end'>A<tspan y='40'>A</tspan></text>"),
+                text.formatted("<text x='30' y='16' text-anchor='end'>A</text><text x='30' y='40'>A</text>"),
+                "仅指定 y 也开启新段，上一段的对齐偏移不改变下一段的原始光标");
+
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <clipPath id="left" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+                  <text y="35" font-size="24" clip-path="url(#left)"><tspan text-anchor="middle">HH<animate
+                    attributeName="x" from="40%" to="80%" dur="1s"/></tspan></text>
+                </svg>""");
+        var frame = SvgRenderer.render(moving, 100, 50, 500, false, false);
+        check(maxAlpha(frame, 0, 0, 60, 50) > 0 && maxAlpha(frame, 60, 0, 100, 50) == 0,
+                "动画定位的 tspan 在测量和绘制时都以当前锚点居中，裁剪后仅保留左半边");
+    }
+
     private static void animatedTextRuns() {
         var fade = SvgParser.parse("""
                 <svg viewBox="0 0 100 50">
@@ -1918,6 +1950,38 @@ public final class SvgCheck {
                 </svg>""");
         BufferedImage focalImg = SvgRenderer.render(focal, 20, 20);
         check(((focalImg.getRGB(18, 10) >> 16) & 0xff) > 150, "越界焦点沿射线夹紧到圆周右侧");
+    }
+
+    private static void filterPresentationStyles() {
+        String flood = """
+                <svg viewBox="0 0 20 10">
+                  <style>.f {flood-color:red;flood-opacity:.5}</style>
+                  <filter id="f"><feFlood class="f" flood-color="blue"/></filter>
+                  <rect width="20" height="10" fill="lime" filter="url(#f)" %s>%s</rect>
+                </svg>""";
+        pixel(render(flood.formatted("", "")), 10, 5, 0x80ff0000);
+        pixel(render(flood.formatted("transform='scale(.8 1)'", "")), 10, 5, 0x80ff0000);
+
+        String shadow = """
+                <svg viewBox="0 0 20 10">
+                  <style>.shadow {flood-color:currentColor; flood-opacity:var(--alpha) !important}</style>
+                  <defs style="--alpha:50%;color:blue">
+                    <filter id="s" x="0" y="0" width="300%" height="100%">
+                      <feDropShadow class="shadow" dx="8" dy="0" stdDeviation="0" style="flood-opacity:1"/>
+                    </filter>
+                  </defs>
+                  <rect width="5" height="10" fill="red" style="--alpha:1;color:lime" filter="url(#s)"/>
+                </svg>""";
+        var image = render(shadow);
+        pixel(image, 2, 5, 0xffff0000);
+        pixel(image, 10, 5, 0x800000ff);
+
+        var animated = SvgParser.parse(flood.formatted("opacity='.5'",
+                "<animate attributeName='opacity' to='1' dur='1s'/>"));
+        var scene = SvgScene.compile(animated, 20, 10);
+        check(scene != null && scene.layers().size() == 1, "滤镜图层保留 GPU 透明度动画");
+        var texture = scene.layers().getFirst().texture(0);
+        pixel(texture, texture.getWidth() / 2, texture.getHeight() / 2, 0x80ff0000);
     }
 
     private static void filterRegionsAndPrimitives() {

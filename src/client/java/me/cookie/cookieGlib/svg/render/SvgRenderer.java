@@ -751,7 +751,7 @@ public final class SvgRenderer {
             }
 
             BufferedImage filtered = SvgFilter.apply(filter, local, localFilter.objectBounds, viewport.bounds(),
-                    localFilter.bufferRect, localFilter.scaleX, localFilter.scaleY);
+                    localFilter.bufferRect, localFilter.scaleX, localFilter.scaleY, document.rules());
 
             layer = new BufferedImage((int) Math.ceil(area.getWidth()), (int) Math.ceil(area.getHeight()),
                     BufferedImage.TYPE_INT_ARGB);
@@ -791,7 +791,7 @@ public final class SvgRenderer {
                 // 按 SVG 合成顺序先执行滤镜管线，再对滤镜输出应用蒙版，避免模糊或 flood 越过蒙版边界。
                 Rectangle2D bufferRect = userRectOf(ct, area, scale);
                 Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
-                layer = SvgFilter.apply(filter, layer, obj, viewport.bounds(), bufferRect, scale, scale);
+                layer = SvgFilter.apply(filter, layer, obj, viewport.bounds(), bufferRect, scale, scale, document.rules());
             }
         }
 
@@ -1250,47 +1250,98 @@ public final class SvgRenderer {
         }
     }
 
-    // position 仅在进入元素时非空，子元素后的文字从当前光标继续，不重复应用 x、dx 等。
-    private record TextPart(SvgNode position, SvgStyle style, Font font, float opacity, String text) {}
+    private record TextPart(SvgStyle style, Font font, float opacity, String text, float x, float y, float width) {}
 
     private static final class TextRuns {
-        final List<TextPart> parts = new ArrayList<>();
+        private final Graphics2D g;
+        private final SvgParser.Document document;
+        private final Viewport viewport;
+        private final long timeMs;
+        private final List<TextPart> parts = new ArrayList<>();
+        private Rectangle2D bounds;
+        private float cursorX, cursorY, left, right;
         private boolean hasText;
         private boolean pendingSpace;
 
-        void append(SvgNode position, SvgStyle style, Font font, float opacity, String raw) {
-            // 按整个 text 元素折叠空白，避免逐个 trim 丢失跨 tspan 的词间空格。
-            StringBuilder text = new StringBuilder();
-            if (raw != null) {
-                for (int i = 0; i < raw.length(); i++) {
-                    char c = raw.charAt(i);
-                    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-                        pendingSpace = hasText;
-                    } else {
-                        if (pendingSpace) text.append(' ');
-                        pendingSpace = false;
-                        text.append(c);
-                        hasText = true;
-                    }
-                }
-            }
-            if (position != null || !text.isEmpty()) parts.add(new TextPart(position, style, font, opacity, text.toString()));
+        TextRuns(Graphics2D g, SvgParser.Document document, Viewport viewport, long timeMs) {
+            this.g = g;
+            this.document = document;
+            this.viewport = viewport;
+            this.timeMs = timeMs;
         }
 
-        void collect(SvgParser.Document document, SvgNode node, SvgStyle style, Viewport viewport, long timeMs,
-                     float opacity, int depth) {
+        private void append(SvgStyle style, Font font, float opacity, String raw) {
+            if (raw == null || raw.isEmpty()) return;
+            // 按整个 text 元素折叠空白，避免逐个 trim 丢失跨 tspan 的词间空格。
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < raw.length(); i++) {
+                char c = raw.charAt(i);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    pendingSpace = hasText;
+                } else {
+                    if (pendingSpace) text.append(' ');
+                    pendingSpace = false;
+                    text.append(c);
+                    hasText = true;
+                }
+            }
+            if (text.isEmpty()) return;
+
+            String content = text.toString();
+            float width = textWidth(g, font, content);
+            left = parts.isEmpty() ? cursorX : Math.min(left, cursorX);
+            right = parts.isEmpty() ? cursorX + width : Math.max(right, cursorX + width);
+            parts.add(new TextPart(style, font, opacity, content, cursorX, cursorY, width));
+            cursorX += width;
+        }
+
+        void collect(SvgNode node, SvgStyle style, float opacity, int depth) {
             if (depth > 8 || !style.displayed()) return;
             Font font = textFont(style);
             if (font == null) return;
-            append(node, style, font, opacity, node.text());
+
+            // 绝对坐标开启新的文字段。相对位移和子元素后的尾文本延续当前段。
+            float x = viewport.length(node, style, "x", Double.NaN);
+            float y = viewport.length(node, style, "y", Double.NaN);
+            if (Float.isFinite(x) || Float.isFinite(y)) {
+                flush();
+                if (Float.isFinite(x)) cursorX = x;
+                if (Float.isFinite(y)) cursorY = y;
+            }
+            cursorX += viewport.length(node, style, "dx", 0);
+            cursorY += viewport.length(node, style, "dy", 0);
+            append(style, font, opacity, node.text());
             for (SvgNode child : node.children()) {
                 if (child.isTextElement()) {
                     SvgStyle nested = sample(document, style, child, timeMs, viewport);
                     applyCssAnimation(document, nested, timeMs, null);
-                    collect(document, child, nested, viewport, timeMs, opacity * nested.opacity("opacity", 1.0f), depth + 1);
+                    collect(child, nested, opacity * nested.opacity("opacity", 1.0f), depth + 1);
                 }
-                if (child.tail() != null) append(null, style, font, opacity, child.tail());
+                append(style, font, opacity, child.tail());
             }
+        }
+
+        void flush() {
+            if (parts.isEmpty()) return;
+            // 段首字符决定锚点。对齐只改变本段的绘制和测量位置，不改变后续定位使用的光标。
+            TextPart first = parts.getFirst();
+            float shift = first.x() - switch (first.style().get("text-anchor", "start")) {
+                case "middle" -> (left + right) / 2;
+                case "end" -> right;
+                default -> left;
+            };
+            for (TextPart part : parts) {
+                float x = part.x() + shift;
+                float size = part.style().number("font-size", 12);
+                Rectangle2D box = new Rectangle2D.Float(x, part.y() - size, part.width(), size);
+                if (g == null) {
+                    if (bounds == null) bounds = box;
+                    else bounds.add(box);
+                } else if (part.style().visible()) {
+                    paintTextPart(g, document, part.style(), part.font(), part.text(), x, part.y(), box, viewport, part.opacity());
+                }
+            }
+            parts.clear();
         }
     }
 
@@ -1323,56 +1374,10 @@ public final class SvgRenderer {
     // 测量裁剪目标时不绘制，复用文字锚点、分段定位和渐变使用的逻辑边界。
     private static Rectangle2D layoutText(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
                                           Viewport viewport, long timeMs, float elementOpacity) {
-        TextRuns runs = new TextRuns();
-        runs.collect(document, node, style, viewport, timeMs, elementOpacity, 0);
-        if (!runs.hasText) return null;
-
-        Rectangle2D bounds = null;
-        float cursorX = viewport.length(node, style, "x", 0.0f);
-        float cursorY = viewport.length(node, style, "y", 0.0f);
-        String anchor = style.get("text-anchor", "start");
-        if (!"start".equals(anchor)) {
-            float total = 0.0f;
-            for (TextPart part : runs.parts) {
-                total += textWidth(g, part.font(), part.text());
-            }
-
-            if ("middle".equals(anchor)) {
-                cursorX -= total / 2.0f;
-            } else if ("end".equals(anchor)) {
-                cursorX -= total;
-            }
-        }
-        for (TextPart part : runs.parts) {
-            SvgStyle partStyle = part.style();
-            Font partFont = part.font();
-            SvgNode position = part.position();
-            if (position != null) {
-                if (position != node) {
-                    cursorX = viewport.length(position, partStyle, "x", cursorX);
-                    cursorY = viewport.length(position, partStyle, "y", cursorY);
-                }
-                cursorX += viewport.length(position, partStyle, "dx", 0.0f);
-                cursorY += viewport.length(position, partStyle, "dy", 0.0f);
-            }
-            String content = part.text();
-            if (content.isEmpty()) continue;
-            float x = cursorX;
-            float y = cursorY;
-            float size = partStyle.number("font-size", 12.0f);
-            float width = textWidth(g, partFont, content);
-            Rectangle2D box = new Rectangle2D.Float(x, y - size, width, size);
-            if (g == null) {
-                if (bounds == null) bounds = box;
-                else bounds.add(box);
-            } else if (partStyle.visible()) {
-                paintTextPart(g, document, partStyle, partFont, content, x, y, box, viewport, part.opacity());
-            }
-
-            cursorX = x + width;
-            cursorY = y;
-        }
-        return bounds;
+        TextRuns runs = new TextRuns(g, document, viewport, timeMs);
+        runs.collect(node, style, elementOpacity, 0);
+        runs.flush();
+        return runs.bounds;
     }
 
     /** 独立解析并绘制文字的填充与描边轮廓；同时存在填充、描边且半透明时先在局部缓冲合并后再应用元素透明度。 */

@@ -131,20 +131,27 @@ public final class SvgFilter {
     /** filterUnits 和 primitiveUnits 可独立选择对象包围盒或用户视口，二者都不能用离屏缓冲尺寸代替。 */
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
                                       Rectangle2D viewport, Rectangle2D bufferRect, float scaleX, float scaleY) {
+        return apply(filterNode, source, objectBounds, viewport, bufferRect, scaleX, scaleY, List.of());
+    }
+
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                      Rectangle2D viewport, Rectangle2D bufferRect, float scaleX, float scaleY,
+                                      List<SvgStyle.Rule> rules) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
 
         if (filterNode == null) {
             return copyOf(input);
         }
         try {
-            return render(filterNode, input, objectBounds, viewport, bufferRect, scaleX, scaleY);
+            return render(filterNode, input, objectBounds, viewport, bufferRect, scaleX, scaleY, rules);
         } catch (RuntimeException ex) {
             return copyOf(input);
         }
     }
 
     private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
-                                        Rectangle2D viewport, Rectangle2D bufferRect, float rawScaleX, float rawScaleY) {
+                                        Rectangle2D viewport, Rectangle2D bufferRect, float rawScaleX, float rawScaleY,
+                                        List<SvgStyle.Rule> rules) {
         int width = source.getWidth();
         int height = source.getHeight();
         float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
@@ -177,6 +184,7 @@ public final class SvgFilter {
         results.put(SOURCE_GRAPHIC, source);
 
         BufferedImage previous = null;
+        SvgStyle filterStyle = null;
         for (SvgNode child : children) {
             if (child == null) continue;
             String tag = lower(child.tag(), "");
@@ -190,10 +198,17 @@ public final class SvgFilter {
             BufferedImage produced = switch (tag) {
                 case "fegaussianblur" -> blur(first, deviations(attr(child, "stdDeviation"), 0.0), scale);
                 case "feoffset" -> scale.offset(first, child, 0.0);
-                case "feflood" -> flood(child, width, height);
+                case "feflood", "fedropshadow" -> {
+                    // 只在需要着色时计算定义处的样式，同一滤镜的图元共享父级变量和颜色。
+                    if (filterStyle == null) filterStyle = SvgStyle.definition(filterNode, rules);
+                    SvgStyle style = SvgStyle.of(filterStyle, child, rules, Map.of());
+                    Color color = style.color("flood-color", Color.BLACK);
+                    float opacity = style.opacity("flood-opacity", 1);
+                    yield "feflood".equals(tag) ? flood(color, opacity, width, height)
+                            : dropShadow(first, child, scale, color, opacity);
+                }
                 case "fecomposite" -> composite(first, resolveInput(child, "in2", results, previous, source), child);
                 case "femerge" -> merge(child, first, results, source);
-                case "fedropshadow" -> dropShadow(first, child, scale);
                 case "fecolormatrix" -> colorMatrix(first, child);
                 case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
                 default -> null;
@@ -369,10 +384,8 @@ public final class SvgFilter {
         }
         return imageOf(out, width, height);
     }
-    private static BufferedImage flood(SvgNode node, int width, int height) {
-        Color color = color(node, "flood-color", Color.BLACK);
-        double alpha = Math.clamp(opacity(attr(node, "flood-opacity"), 1.0) * (color.getAlpha() / 255.0), 0.0, 1.0);
-        int a = (int) Math.round(alpha * 255.0);
+    private static BufferedImage flood(Color color, float opacity, int width, int height) {
+        int a = Math.round(color.getAlpha() * opacity);
         int[] pixels = new int[width * height];
         // 全透明像素 RGB 清零，避免下游 feColorMatrix（如 luminanceToAlpha）读到脏 RGB。
         Arrays.fill(pixels, a == 0 ? 0 : (a << 24) | (color.getRGB() & 0x00FFFFFF));
@@ -430,13 +443,14 @@ public final class SvgFilter {
         }
         return result;
     }
-    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, PrimitiveScale scale) {
+    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, PrimitiveScale scale,
+                                            Color color, float opacity) {
         // W3C Filter Effects 规范中 feDropShadow 的 dx、dy 与 stdDeviation 默认值均为 2。
         double[] deviation = deviations(attr(node, "stdDeviation"), 2.0);
         BufferedImage alpha = alphaOf(input);
         BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, deviation, scale) : alpha;
 
-        shadow = tint(shadow, color(node, "flood-color", Color.BLACK), opacity(attr(node, "flood-opacity"), 1.0));
+        shadow = tint(shadow, color, opacity);
         shadow = scale.offset(shadow, node, 2.0);
 
         int[] top = pixelsOf(input), bottom = pixelsOf(shadow);
@@ -602,22 +616,6 @@ public final class SvgFilter {
         double sigmaX = Math.max(0.0, values[0]);
         double sigmaY = values.length > 1 ? Math.max(0.0, values[1]) : sigmaX;
         return new double[] {sigmaX, sigmaY};
-    }
-    private static double opacity(String raw, double fallback) {
-        if (raw == null || raw.isBlank()) return fallback;
-        String text = raw.trim();
-        return Math.clamp(text.endsWith("%") ? number(text, fallback * 100.0) / 100.0 : number(text, fallback), 0.0, 1.0);
-    }
-    private static Color color(SvgNode node, String key, Color fallback) {
-        String raw = attr(node, key);
-        if (raw == null || raw.isEmpty()) return fallback;
-
-        try {
-            Color parsed = SvgStyle.parseColor(raw);
-            return parsed == null ? fallback : parsed;
-        } catch (RuntimeException ex) {
-            return fallback;
-        }
     }
     private static BufferedImage tint(BufferedImage input, Color color, double opacity) {
         int[] pixels = pixelsOf(input);
