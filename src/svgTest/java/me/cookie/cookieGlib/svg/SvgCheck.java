@@ -529,6 +529,28 @@ public final class SvgCheck {
         pixel(SvgRenderer.render(beat, 20, 10), 13, 2, 0);
         pixel(SvgRenderer.render(beat, 20, 10, 350, false, false), 13, 2, 0xff000000);
         pixel(SvgRenderer.render(beat, 20, 10, 1400, false, false), 13, 2, 0);
+
+        checkPausedOpacity("paused", 0);
+        checkPausedOpacity("-0.5s paused", .5f);
+        checkPausedOpacity("0.5s paused", 1);
+        checkPausedOpacity("0.5s backwards paused", 0);
+        checkPausedOpacity("-1.25s 2 alternate paused", .75f);
+        checkPausedOpacity("-2s reverse forwards paused", 0);
+    }
+
+    private static void checkPausedOpacity(String timing, float expected) {
+        var doc = SvgParser.parse("""
+                <svg viewBox="0 0 10 10">
+                  <style>@keyframes fade {from {opacity:0} to {opacity:1}}</style>
+                  <rect width="10" height="10" style="animation:fade 1s linear %s"/>
+                </svg>""".formatted(timing));
+        var scene = SvgScene.compile(doc, 10, 10);
+        check(scene != null, "暂停的透明度动画应支持 GPU 合成");
+        for (int time : new int[]{0, 750, 2500}) {
+            int alpha = SvgRenderer.render(doc, 10, 10, time, false, false).getRGB(5, 5) >>> 24;
+            check(alpha == Math.round(expected * 255), timing + " 在 " + time + "ms 的 Alpha 为 " + alpha);
+            check(scene.layers().getFirst().at(time).opacity() == expected, "GPU 图层暂停位置错误 " + timing);
+        }
     }
 
     private static void strokeAndGlow() {

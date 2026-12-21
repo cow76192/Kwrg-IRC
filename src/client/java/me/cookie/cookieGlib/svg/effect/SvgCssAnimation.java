@@ -140,8 +140,9 @@ public final class SvgCssAnimation {
      * 计算考虑 direction、fill-mode 与 play-state 后的归一化进度；返回负数表示当前不在生效区间。
      */
     private double progressAt(long timeMs) {
-        if (paused) return fillBackwards ? (reverse ? 1.0 : 0.0) : -1.0;
-        double cycle = (timeMs - delay) / duration;
+        // 初始暂停时固定经过时间，仍按延迟、循环方向和填充模式计算所在帧。
+        double elapsed = paused ? 0.0 : timeMs;
+        double cycle = (elapsed - delay) / duration;
         if (cycle < 0.0) {
             return fillBackwards ? (reverse ? 1.0 : 0.0) : -1.0;
         }
