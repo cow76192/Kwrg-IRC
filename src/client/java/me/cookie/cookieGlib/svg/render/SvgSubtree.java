@@ -304,7 +304,7 @@ final class SvgSubtree {
         return flush(run, style, transform, clip, depth, null, null);
     }
 
-    private LeafAnim parseAnimations(SvgNode node, boolean container, SvgCssAnimation css) {
+    private LeafAnim parseAnimations(SvgNode node, SvgStyle style, boolean container, SvgCssAnimation css) {
         SvgAnimation.Track transformTrack = null;
         SvgAnimation.Track opacityTrack = null;
 
@@ -318,20 +318,20 @@ final class SvgSubtree {
 
             if ("animatetransform".equals(child.tag())) {
                 if (transformTrack != null || (css != null && css.changesTransform())) return null;
-                transformTrack = SvgAnimation.Track.compile(node, child, Double.NaN);
+                transformTrack = SvgAnimation.Track.compile(node, child, Double.NaN, style);
                 if (transformTrack == null) return null;
             } else {
                 String key = child.attribute("attributeName");
                 if (key == null) return null;
                 if ("opacity".equals(key)) {
                     if (container || opacityTrack != null || (css != null && css.changesOpacity())) return null;
-                    opacityTrack = SvgAnimation.Track.compile(node, child, Double.NaN);
+                    opacityTrack = SvgAnimation.Track.compile(node, child, viewport.lengthBasis(key), style);
                     if (opacityTrack == null) return null;
                 } else {
                     if (container || !supportsGeometryAttr(node.tag(), key)) return null;
                     if (geoTracks == null) geoTracks = new LinkedHashMap<>();
                     if (geoTracks.containsKey(key)) return null;
-                    SvgAnimation.Track track = SvgAnimation.Track.compile(node, child, viewport.lengthBasis(key));
+                    SvgAnimation.Track track = SvgAnimation.Track.compile(node, child, viewport.lengthBasis(key), style);
                     if (track == null) return null;
                     geoTracks.put(key, track);
                 }
@@ -348,7 +348,7 @@ final class SvgSubtree {
         SvgCssAnimation css = cssAnimation(style);
         if (container && css != null && css.changesPaint()) return false;
 
-        LeafAnim anim = parseAnimations(node, container, css);
+        LeafAnim anim = parseAnimations(node, style, container, css);
         if (anim == null) return false;
 
         if (!container) {
@@ -366,7 +366,7 @@ final class SvgSubtree {
             boolean needsGlow = hasRef(style.get("filter"))
                     && SvgScene.glowSigma(SvgRenderer.resolve(document, style.get("filter"))) > 0;
             boolean needsSpecial = cssPaint
-                    || ((anim.transform() != null || cssTransform) && node.readTransform() != null)
+                    || ((anim.transform() != null || cssTransform) && style.readTransform(node) != null)
                     || ((anim.opacity() != null || cssOpacity) && style.opacity("opacity", 1) != 1);
             if (needsSpecial || needsGlow) {
                 Batch special = makeSpecialBatch(node, style, ancestor, clip, anim.transform(), anim.opacity(), css, null);
@@ -391,7 +391,7 @@ final class SvgSubtree {
         }
 
         boolean cssTransform = css != null && css.changesTransform();
-        Transform transform = makeTransform(ancestor, node.readTransform(), anim.transform(), cssTransform ? css : null);
+        Transform transform = makeTransform(ancestor, style.readTransform(node), anim.transform(), cssTransform ? css : null);
         if (!(transform.maxScale > 0) || !Double.isFinite(transform.maxScale)) return false;
 
         if (hasRef(style.get("clip-path"))) {
@@ -429,7 +429,7 @@ final class SvgSubtree {
             if (!childStyle.visible()) continue;
 
             SvgCssAnimation css = cssAnimation(childStyle);
-            LeafAnim anim = parseAnimations(child, false, css);
+            LeafAnim anim = parseAnimations(child, childStyle, false, css);
             if (anim == null || anim.hasNonAnimChild() || anim.geometry() != null) return false;
 
             Batch batch = makeSpecialBatch(child, childStyle, groupTransform, null,
@@ -456,17 +456,18 @@ final class SvgSubtree {
             return null;
         }
 
-        AffineTransform localTransform = node.readTransform();
+        AffineTransform localTransform = style.readTransform(node);
         float baseOpacity = style.opacity("opacity", 1);
         if ("use".equals(node.tag())) {
             SvgNode target = SvgRenderer.resolve(document, node.href());
-            if (target == null || target.readTransform() != null || SvgAnimation.animated(target)
+            if (target == null || SvgAnimation.animated(target)
                     || viewport.length(node, style, "x", 0) != 0 || viewport.length(node, style, "y", 0) != 0) {
                 return null;
             }
 
             style = SvgStyle.of(style, target, document.rules(), Map.of());
-            if (hasRef(style.get("filter")) || hasRef(style.get("mask")) || hasRef(style.get("clip-path"))
+            if (style.readTransform(target) != null || hasRef(style.get("filter"))
+                    || hasRef(style.get("mask")) || hasRef(style.get("clip-path"))
                     || style.get("animation") != null || style.opacity("opacity", 1) != 1 || !style.visible()) {
                 return null;
             }
@@ -531,7 +532,7 @@ final class SvgSubtree {
                     box.getWidth() + pad * 2, box.getHeight() + pad * 2);
         }
 
-        AffineTransform local = node.readTransform();
+        AffineTransform local = style.readTransform(node);
         if (local != null) {
             box = local.createTransformedShape(box).getBounds2D();
         }
@@ -721,10 +722,10 @@ final class SvgSubtree {
             }
             case "use" -> {
                 SvgNode target = SvgRenderer.resolve(document, node.href());
-                if (target == null || moving.contains(target) || target.readTransform() != null
-                        || hasRef(style.get("filter"))) return null;
+                if (target == null || moving.contains(target) || hasRef(style.get("filter"))) return null;
                 SvgStyle targetStyle = SvgStyle.of(style, target, document.rules(), Map.of());
                 if (!targetStyle.visible()) return new Rectangle2D.Double();
+                if (targetStyle.readTransform(target) != null) return null;
                 result = shapeBounds(target, targetStyle);
                 if (result == null) return null;
                 result.setRect(result.getX() + viewport.length(node, style, "x", 0),
@@ -735,7 +736,7 @@ final class SvgSubtree {
                 result = shapeBounds(node, style);
             }
         }
-        AffineTransform local = node.readTransform();
+        AffineTransform local = style.readTransform(node);
         return local == null || result == null ? result : local.createTransformedShape(result).getBounds2D();
     }
 

@@ -395,6 +395,20 @@ public final class SvgCssAnimation {
     private record Operation(String name, double[] args) {
     }
 
+    /** 静态 CSS 变换和关键帧共用函数名、长度与角度单位的解析规则。 */
+    public static AffineTransform parseTransform(String raw) {
+        List<Operation> ops = transforms(raw);
+        if (ops.isEmpty()) return null;
+        AffineTransform result = new AffineTransform();
+        for (Operation op : ops) applyOperation(result, op.name, op.args);
+        double[] matrix = new double[6];
+        result.getMatrix(matrix);
+        for (double value : matrix) {
+            if (!Double.isFinite(value)) return null;
+        }
+        return result;
+    }
+
     private static List<Operation> transforms(String raw) {
         if ("none".equalsIgnoreCase(raw.trim())) return IDENTITY_OPS;
         List<Operation> ops = new ArrayList<>();

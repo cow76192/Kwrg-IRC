@@ -222,14 +222,8 @@ public final class SvgPaint {
         private SvgStyle sample(SvgNode child, SvgStyle parent, List<SvgStyle.Rule> rules) {
             // 延迟开始的动画和同帧缓存命中也要计入当前图层的动态依赖。
             uses++;
-            return samples.computeIfAbsent(child, stop -> {
-                SvgStyle base = SvgStyle.of(parent, stop, rules, Map.of());
-                var overrides = SvgAnimation.overrides(stop, timeMs, key -> switch (key) {
-                    case "offset", "stop-opacity" -> 1.0;
-                    default -> Double.NaN;
-                }, base);
-                return overrides.isEmpty() ? base : SvgStyle.of(parent, stop, rules, overrides);
-            });
+            return samples.computeIfAbsent(child, stop -> SvgStyle.sampled(parent, stop, rules, timeMs,
+                    key -> "offset".equals(key) || "stop-opacity".equals(key) ? 1.0 : Double.NaN));
         }
     }
 

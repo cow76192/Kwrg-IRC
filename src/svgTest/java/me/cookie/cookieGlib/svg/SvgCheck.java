@@ -21,6 +21,8 @@ public final class SvgCheck {
         viewports();
         referencesAndStyles();
         customProperties();
+        computedTransforms();
+        computedAnimationBases();
         animation();
         animatedGeometry();
         cssAnimation();
@@ -209,6 +211,105 @@ public final class SvgCheck {
         check(SvgNumbers.length("calc(9px + 3px * .9)", 100, -1) == 11.7, "描边乘法优先");
         check(SvgNumbers.length("calc((50% - 2px) / 2)", 20, -1) == 4, "百分比和括号");
         check(SvgNumbers.length("calc(1px / 0)", 100, -1) == -1, "除零回退");
+    }
+
+    private static void computedTransforms() {
+        var matrix = render("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="6" height="10" fill="red" style="transform:matrix(1,0,0,1,10,0)"/>
+                </svg>""");
+        pixel(matrix, 2, 5, 0);
+        pixel(matrix, 12, 5, 0xffff0000);
+
+        var cascade = SvgParser.parse("""
+                <svg viewBox="0 0 100 20" style="transform:translateX(2px)">
+                  <style>.shift { transform: translate(var(--dx), 0) } #box {transform:translateX(30px)}</style>
+                  <g class="shift" transform="translate(60)" style="--dx:3px">
+                    <rect id="box" width="10" height="10" fill="red" transform="translate(70)"
+                          style="transform:translateX(10px)">
+                      <animateTransform type="translate" from="0" to="20" dur="1s" additive="sum"/>
+                    </rect>
+                  </g>
+                </svg>""");
+        var scene = SvgScene.compile(cascade, 100, 20);
+        check(scene != null && scene.layers().size() == 1, "级联变换与叠加动画应保留 GPU 合成");
+        var layer = scene.layers().getFirst();
+        var center = new Point2D.Double(layer.width() / 2.0, layer.height() / 2.0);
+        for (int time : new int[]{0, 500, 1500}) {
+            int x = time == 500 ? 30 : 20;
+            pixel(SvgRenderer.render(cascade, 100, 20, time, false, false), x, 5, 0xffff0000);
+            check(layer.at(time).transform().transform(center, null).distance(x, 5) < .001,
+                    "GPU 合成应与根节点、组和叶节点的级联变换一致");
+        }
+        pixel(SvgRenderer.render(cascade, 100, 20, 500, false, true), 20, 5, 0xffff0000);
+
+        var clipped = render("""
+                <svg viewBox="0 0 20 10">
+                  <defs><rect id="source" width="4" height="10" style="transform:translateX(8px)"/></defs>
+                  <clipPath id="c"><use href="#source"/></clipPath>
+                  <rect width="20" height="10" fill="red" transform="translate(15)" style="transform:none"
+                        clip-path="url(#c)"/>
+                </svg>""");
+        pixel(clipped, 1, 5, 0);
+        pixel(clipped, 9, 5, 0xffff0000);
+        var bounds = SvgRenderer.measure(SvgParser.parse("""
+                <svg><style>g {transform:translateX(12px)}</style><g><rect width="5" height="8"/></g></svg>"""));
+        check(bounds.getX() == 12 && bounds.getWidth() == 5, "缺省视口的包围盒应包含 CSS 变换");
+    }
+
+    private static void computedAnimationBases() {
+        var fade = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="20" height="10" fill="red" style="opacity:.2">
+                    <animate attributeName="opacity" to="1" dur="1s"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(fade, 20, 10, 500, false, false), 10, 5, 0x99ff0000);
+        var scene = SvgScene.compile(fade, 20, 10);
+        check(scene != null, "透明度动画使用 GPU 合成");
+        var layer = scene.layers().getFirst();
+        check(Math.abs(layer.at(500).opacity() - .6) < .001 && Math.abs(layer.at(1500).opacity() - .2) < .001,
+                "GPU 透明度轨道使用内联样式作为起点并在动画结束后恢复");
+
+        var inherited = SvgParser.parse("""
+                <svg viewBox="0 0 20 10" style="opacity:20%">
+                  <animate attributeName="opacity" by=".8" dur="1s"/>
+                  <style>g {fill:red} rect {x:20%}</style>
+                  <g><rect width="4" height="10" x="0">
+                    <animate attributeName="fill" to="blue" dur="1s"/>
+                    <animate attributeName="x" by="40%" dur="1s"/>
+                  </rect></g>
+                </svg>""");
+        var middle = SvgRenderer.render(inherited, 20, 10, 500, false, false);
+        pixel(middle, 5, 5, 0);
+        pixel(middle, 9, 5, 0x99800080);
+
+        var text = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <text y="36" font-size="28" style="fill-opacity:.2"><tspan><tspan>Hi
+                    <animate attributeName="fill-opacity" to="1" dur="1s"/>
+                  </tspan></tspan></text>
+                </svg>""");
+        int alpha = maxAlpha(SvgRenderer.render(text, 100, 50, 500, false, false), 0, 0, 100, 50);
+        check(Math.abs(alpha - 153) <= 1, "嵌套文字动画从继承的填充透明度开始");
+
+        // 动画轨道用错起点时，局部纹理会在到达终点前裁掉图形。
+        var translated = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <style>.moving {x:20%; transform:translateX(10px)}</style>
+                  <rect width="100" height="50" fill="black"/>
+                  <rect class="moving" x="0" y="10" width="10" height="10" fill="red">
+                    <animate attributeName="x" by="40%" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        var tiles = SvgScene.compile(translated, 100, 50);
+        check(tiles != null && tiles.layers().size() == 2 && tiles.needsUpdate(0, 500),
+                "从样式位置开始的几何动画应触发局部重绘");
+        var moving = tiles.layers().getLast();
+        var center = new Point2D.Double(moving.width() / 2.0, moving.height() / 2.0);
+        check(moving.at(1000).transform().transform(center, null).distance(55, 15) < .001,
+                "局部纹理边界应覆盖 CSS 变换后的完整运动范围");
+        pixel(moving.texture(1000), moving.width() / 2 + 20, moving.height() / 2, 0xffff0000);
     }
 
     private static void animation() {

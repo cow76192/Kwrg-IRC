@@ -62,16 +62,16 @@ public final class SvgScene {
 
         if (box.width() <= 0 || box.height() <= 0) return null;
 
+        SvgStyle style = SvgStyle.of(SvgStyle.root(), root, document.rules(), Map.of());
+        if (!style.displayed()) return null;
         AffineTransform base = box.transform(width, height);
-        if (root.readTransform() != null) base.preConcatenate(root.readTransform());
+        AffineTransform transform = style.readTransform(root);
+        if (transform != null) base.preConcatenate(transform);
 
         float scale = (float) Math.sqrt(Math.abs(base.getDeterminant()));
         if (!(scale > 0) || !Float.isFinite(scale)) return null;
 
         var scene = new SvgScene(document, new SvgRenderer.Viewport(box.width(), box.height(), scale));
-        SvgStyle style = SvgStyle.of(SvgStyle.root(), root, document.rules(), Map.of());
-        if (!style.displayed()) return null;
-
         var plan = SvgSubtree.compile(document, scene.viewport, base, style, width, height);
         if (plan == null) return null;
         scene.transformCount = plan.transformCount();

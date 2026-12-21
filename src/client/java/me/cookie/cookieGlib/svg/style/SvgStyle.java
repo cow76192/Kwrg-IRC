@@ -2,9 +2,10 @@ package me.cookie.cookieGlib.svg.style;
 
 import me.cookie.cookieGlib.svg.SvgNode;
 import me.cookie.cookieGlib.svg.SvgNumbers;
+import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgCssAnimation;
 import java.awt.Color;
-import java.util.function.BiConsumer;
+import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.ToDoubleFunction;
 
 public final class SvgStyle {
     public static final int MAX_RULES = 512;
@@ -282,7 +285,7 @@ public final class SvgStyle {
             "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
-            "opacity", "display", "clip-path", "mask", "mask-type", "filter", "stop-color", "stop-opacity", "letter-spacing"
+            "opacity", "display", "transform", "clip-path", "mask", "mask-type", "filter", "stop-color", "stop-opacity", "letter-spacing"
     );
 
     private static final Map<String, Color> NAMED = namedColors();
@@ -469,6 +472,25 @@ public final class SvgStyle {
         return style;
     }
 
+    /** 先计算级联和继承，再采样 SMIL。长度基准为 null 时仅计算静态样式。 */
+    public static SvgStyle sampled(SvgStyle parent, SvgNode node, List<Rule> rules, long timeMs,
+                                   ToDoubleFunction<String> lengthBasis) {
+        if (parent == null) parent = node.parent() == null ? root() : definition(node.parent(), rules);
+        SvgStyle base = of(parent, node, rules, Map.of());
+        if (lengthBasis == null) return base;
+
+        var overrides = SvgAnimation.overrides(node, timeMs, lengthBasis, base);
+        // 普通采样值可直接写入本次新建的样式，仅变量和显式继承需要重新展开。
+        for (var entry : overrides.entrySet()) {
+            if (entry.getKey().startsWith("--") || SvgVariables.containsVar(entry.getValue())
+                    || "inherit".equalsIgnoreCase(entry.getValue().trim())) {
+                return of(parent, node, rules, overrides);
+            }
+        }
+        base.props.putAll(overrides);
+        return base;
+    }
+
     // 渐变、遮罩等引用资源从定义处继承变量，不能使用引用图形的局部变量。
     public static SvgStyle definition(SvgNode node, List<Rule> rules) {
         return definition(node, rules, Map.of());
@@ -490,6 +512,14 @@ public final class SvgStyle {
     public String get(String key, String fallback) {
         String value = props.get(key);
         return value == null ? fallback : value;
+    }
+
+    /** 返回只读的局部变换。级联结果与原始属性相同时复用解析阶段缓存的矩阵。 */
+    public AffineTransform readTransform(SvgNode node) {
+        String raw = get("transform");
+        if (raw == null || "none".equalsIgnoreCase(raw)) return null;
+        AffineTransform transform = raw.equals(node.attribute("transform")) ? node.readTransform() : SvgTransform.parse(raw);
+        return transform != null ? transform : SvgCssAnimation.parseTransform(raw);
     }
 
     public float number(String key, float fallback) {

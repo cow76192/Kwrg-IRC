@@ -239,14 +239,13 @@ public final class SvgRenderer {
             }
 
             Viewport viewport = new Viewport(box.width(), box.height(), (float) Math.min(base.getScaleX(), base.getScaleY()));
-            boolean rootAnimated = !root.children().isEmpty() && !SKIP_ANIMATION.get() && SvgAnimation.animated(root);
-            Map<String, String> overrides = rootAnimated
-                    ? SvgAnimation.overrides(root, timeMs, viewport::lengthBasis) : Map.of();
-            SvgStyle style = SvgStyle.of(SvgStyle.root(), root, document.rules(), overrides);
+            boolean rootAnimated = hasSmilAnimation(root);
+            SvgStyle style = SvgStyle.sampled(SvgStyle.root(), root, document.rules(), timeMs,
+                    rootAnimated ? viewport::lengthBasis : null);
             if (!style.displayed()) return image;
 
             g.clipRect(0, 0, safeWidth, safeHeight);
-            AffineTransform transform = localTransform(document, root, style, overrides, timeMs);
+            AffineTransform transform = localTransform(document, root, style, timeMs);
             if (transform != null) g.transform(transform);
 
             g.transform(base);
@@ -358,6 +357,7 @@ public final class SvgRenderer {
                 case "x", "x1", "x2", "cx", "dx", "rx", "width" -> width;
                 case "y", "y1", "y2", "cy", "dy", "ry", "height" -> height;
                 case "r" -> Math.hypot(width, height) / Math.sqrt(2);
+                case "opacity", "fill-opacity", "stroke-opacity" -> 1;
                 default -> Double.NaN;
             };
         }
@@ -377,13 +377,15 @@ public final class SvgRenderer {
         AffineTransform identity = new AffineTransform();
         SvgViewBox box = document.root().viewBox();
         Viewport viewport = box == null ? new Viewport(128, 128, 1) : new Viewport(box.width(), box.height(), 1);
+        SvgStyle rootStyle = SvgStyle.of(SvgStyle.root(), document.root(), document.rules(), Map.of());
         for (SvgNode child : document.root().children()) {
-            measureNode(child, identity, accumulator, 0, viewport);
+            measureNode(child, rootStyle, identity, accumulator, 0, viewport);
         }
         return accumulator[0];
     }
 
-    private static void measureNode(SvgNode node, AffineTransform parent, Rectangle2D[] accumulator, int depth, Viewport viewport) {
+    private static void measureNode(SvgNode node, SvgStyle parentStyle, AffineTransform parent,
+                                    Rectangle2D[] accumulator, int depth, Viewport viewport) {
         if (node == null || depth > MAX_NESTING) {
             return;
         }
@@ -393,14 +395,16 @@ public final class SvgRenderer {
             return;
         }
 
+        SvgStyle style = SvgStyle.of(parentStyle, node, parentStyle.rules(), Map.of());
+        if (!style.displayed()) return;
         AffineTransform current = parent;
-        AffineTransform local = node.transform();
+        AffineTransform local = style.readTransform(node);
         if (local != null) {
             current = new AffineTransform(parent);
             current.concatenate(local);
         }
 
-        Shape shape = shapeOf(node, viewport, null);
+        Shape shape = shapeOf(node, viewport, style);
         if (shape != null) {
             Rectangle2D bounds = current.createTransformedShape(shape).getBounds2D();
             if (accumulator[0] == null) {
@@ -412,20 +416,21 @@ public final class SvgRenderer {
         }
 
         for (SvgNode child : node.children()) {
-            measureNode(child, current, accumulator, depth + 1, viewport);
+            measureNode(child, style, current, accumulator, depth + 1, viewport);
         }
     }
 
-    private static Map<String, String> sample(SvgNode node, long timeMs, Viewport viewport) {
-        return !SKIP_ANIMATION.get() && SvgAnimation.animated(node)
-                ? SvgAnimation.overrides(node, timeMs, viewport::lengthBasis) : Map.of();
+    private static boolean hasSmilAnimation(SvgNode node) {
+        return !node.children().isEmpty() && !SKIP_ANIMATION.get() && SvgAnimation.animated(node);
     }
 
-    private static AffineTransform localTransform(SvgParser.Document document, SvgNode node, SvgStyle style,
-                                                  Map<String, String> overrides, long timeMs) {
-        AffineTransform local = overrides.containsKey("transform")
-                ? SvgTransform.parse(overrides.get("transform")) : node.readTransform();
-        return applyCssAnimation(document, style, timeMs, local);
+    private static SvgStyle sample(SvgParser.Document document, SvgStyle parent, SvgNode node,
+                                   long timeMs, Viewport viewport) {
+        return SvgStyle.sampled(parent, node, document.rules(), timeMs, hasSmilAnimation(node) ? viewport::lengthBasis : null);
+    }
+
+    private static AffineTransform localTransform(SvgParser.Document document, SvgNode node, SvgStyle style, long timeMs) {
+        return applyCssAnimation(document, style, timeMs, style.readTransform(node));
     }
 
     private static AffineTransform applyCssAnimation(SvgParser.Document document, SvgStyle style, long timeMs,
@@ -455,12 +460,11 @@ public final class SvgRenderer {
                                     long timeMs, int depth, Viewport viewport, Playback playback, SvgNode use,
                                     float groupOpacity) {
         // 即使延迟开始的动画在当前帧没有覆盖值，其整个子树也可能在下一帧改变。
-        boolean animated = !node.children().isEmpty() && !SKIP_ANIMATION.get() && SvgAnimation.animated(node);
+        boolean animated = hasSmilAnimation(node);
         if (animated) playback = null;
 
-        Map<String, String> overrides = animated
-                ? SvgAnimation.overrides(node, timeMs, viewport::lengthBasis) : Map.of();
-        SvgStyle style = SvgStyle.of(parentStyle, node, document.rules(), overrides);
+        SvgStyle style = SvgStyle.sampled(parentStyle, node, document.rules(), timeMs,
+                animated ? viewport::lengthBasis : null);
 
         if (!style.displayed()) {
             return;
@@ -468,7 +472,7 @@ public final class SvgRenderer {
 
         AffineTransform savedTransform = g.getTransform();
         Composite savedComposite = g.getComposite();
-        AffineTransform local = localTransform(document, node, style, overrides, timeMs);
+        AffineTransform local = localTransform(document, node, style, timeMs);
 
         if (local != null) {
             g.transform(local);
@@ -865,8 +869,9 @@ public final class SvgRenderer {
         if ("use".equals(node.tag())) {
             transform.translate(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0));
             node = resolve(document, node.href());
-            if (node == null || node.transform() != null || SvgAnimation.animated(node)) return canvas;
+            if (node == null || SvgAnimation.animated(node)) return canvas;
             style = SvgStyle.of(style, node, document.rules(), Map.of());
+            if (style.readTransform(node) != null) return canvas;
         }
 
         Shape geometry = shapeOf(node, viewport, style);
@@ -1039,7 +1044,7 @@ public final class SvgRenderer {
                 if (childOpacity <= 0.0f) continue;
                 Graphics2D part = (Graphics2D) g.create();
                 try {
-                    AffineTransform transform = child.transform();
+                    AffineTransform transform = style.readTransform(child);
                     if (transform != null) part.transform(transform);
                     // 禁止图案内继续解析资源引用，阻断图案之间的循环。
                     if (childOpacity < 0.999f && hasFillAndStroke(child.tag(), style)) {
@@ -1280,7 +1285,7 @@ public final class SvgRenderer {
             append(node, style, font, opacity, node.text());
             for (SvgNode child : node.children()) {
                 if (child.isTextElement()) {
-                    SvgStyle nested = SvgStyle.of(style, child, document.rules(), sample(child, timeMs, viewport));
+                    SvgStyle nested = sample(document, style, child, timeMs, viewport);
                     applyCssAnimation(document, nested, timeMs, null);
                     collect(document, child, nested, viewport, timeMs, opacity * nested.opacity("opacity", 1.0f), depth + 1);
                 }
@@ -1586,12 +1591,11 @@ public final class SvgRenderer {
             if (SKIP.contains(child.tag()) && !(use && "symbol".equals(child.tag()))) continue;
             if (SvgAnimation.isAnimation(child.tag())) continue;
 
-            Map<String, String> overrides = sample(child, timeMs, viewport);
-            SvgStyle childStyle = SvgStyle.of(style, child, document.rules(), overrides);
+            SvgStyle childStyle = sample(document, style, child, timeMs, viewport);
             if (!childStyle.displayed() || (!childStyle.visible() && !CONTAINERS.contains(child.tag())
                     && !"use".equals(child.tag()))) continue;
 
-            AffineTransform local = localTransform(document, child, childStyle, overrides, timeMs);
+            AffineTransform local = localTransform(document, child, childStyle, timeMs);
             InstanceViewport instance = null;
             if (establishesViewport(child)) {
                 instance = instanceViewport(child, childStyle, use ? node : null, style, viewport);
@@ -1655,13 +1659,11 @@ public final class SvgRenderer {
             if (depth > MAX_NESTING || remaining <= 0) return;
             remaining--;
 
-            Map<String, String> overrides = sample(node, timeMs, viewport);
-            SvgStyle style = parentStyle == null ? SvgStyle.definition(node, document.rules(), overrides)
-                    : SvgStyle.of(parentStyle, node, document.rules(), overrides);
+            SvgStyle style = sample(document, parentStyle, node, timeMs, viewport);
             if (!style.displayed()) return;
 
             AffineTransform current = parent;
-            AffineTransform local = localTransform(document, node, style, overrides, timeMs);
+            AffineTransform local = localTransform(document, node, style, timeMs);
             if (local != null) {
                 current = new AffineTransform(parent);
                 current.concatenate(local);
@@ -1726,7 +1728,7 @@ public final class SvgRenderer {
                 ? objectBounds(document, target, targetStyle, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES}) : null;
 
         Viewport basis = regionInBox ? new Viewport(1, 1, viewport.scale) : viewport;
-        SvgStyle style = SvgStyle.definition(maskNode, document.rules(), sample(maskNode, timeMs, basis));
+        SvgStyle style = sample(document, null, maskNode, timeMs, basis);
         double x = basis.length(maskNode, style, "x", -0.1 * basis.width);
         double y = basis.length(maskNode, style, "y", -0.1 * basis.height);
         double width = basis.length(maskNode, style, "width", 1.2 * basis.width);

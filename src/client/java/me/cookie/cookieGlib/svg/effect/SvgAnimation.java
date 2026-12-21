@@ -81,8 +81,9 @@ public final class SvgAnimation {
         if (transform) {
             // 按 SMIL / SVG 规范，animateTransform 默认 additive="replace"，仅显式 additive="sum" 时叠加静态或前序变换。
             if ("sum".equalsIgnoreCase(attr(element, "additive"))) {
-                String base = result.containsKey(name) ? result.get(name) : attr(node, "transform");
-                result.put(name, base == null ? value : base + " " + value);
+                String base = result.get(name);
+                if (base == null) base = baseStyle == null ? attr(node, name) : baseStyle.get(name);
+                result.put(name, base == null || "none".equalsIgnoreCase(base) ? value : base + " " + value);
             } else {
                 result.put(name, value);
             }
@@ -103,19 +104,14 @@ public final class SvgAnimation {
             return interpolate(values.get(index), values.get(index + 1), fraction, false, basis);
         }
         String from = attr(element, "from");
-        // 未指定起点时，样式表和内联样式计算出的值优先于原始属性。
-        if (from == null && baseStyle != null) {
-            from = baseStyle.get(target);
-            if ("currentcolor".equalsIgnoreCase(from)) from = baseStyle.get("color");
-        }
         String to = attr(element, "to");
         if (to != null) {
-            String base = from == null ? defaultBase(node, target, basis) : from;
+            String base = from == null ? defaultBase(node, target, basis, baseStyle) : from;
             return base == null ? to : interpolate(base, to, phase, discrete, basis);
         }
         String by = attr(element, "by");
         if (by != null) {
-            String baseRaw = from == null ? defaultBase(node, target, basis) : from;
+            String baseRaw = from == null ? defaultBase(node, target, basis, baseStyle) : from;
             double fraction = discrete ? (phase < MIDDLE ? 0.0 : 1.0) : Math.clamp(phase, 0.0, 1.0);
             if (Double.isFinite(basis)) {
                 double base = SvgNumbers.length(baseRaw, basis, 0);
@@ -132,7 +128,13 @@ public final class SvgAnimation {
         return from;
     }
 
-    private static String defaultBase(SvgNode node, String target, double basis) {
+    // 软件采样与编译轨道共用动画起点。几何属性可能仅存在于原始节点上。
+    private static String defaultBase(SvgNode node, String target, double basis, SvgStyle baseStyle) {
+        if (baseStyle != null) {
+            String computed = baseStyle.get(target);
+            if ("currentcolor".equalsIgnoreCase(computed)) computed = baseStyle.get("color");
+            if (computed != null) return computed;
+        }
         String existing = attr(node, target);
         if (existing != null) return existing;
         if ("opacity".equals(target) || "fill-opacity".equals(target)
@@ -375,6 +377,10 @@ public final class SvgAnimation {
 
         /** 预编译 SMIL 动画轨道；传入长度基准后支持百分比、单位与 to/by 形式的几何动画。 */
         public static Track compile(SvgNode target, SvgNode element, double lengthBasis) {
+            return compile(target, element, lengthBasis, null);
+        }
+
+        public static Track compile(SvgNode target, SvgNode element, double lengthBasis, SvgStyle baseStyle) {
             Window window = windowOf(element);
             if (window == null) return null;
             String tag = element.tag();
@@ -422,7 +428,7 @@ public final class SvgAnimation {
             String key = attr(element, "attributeName");
             String from = attr(element, "from"), to = attr(element, "to"), by = attr(element, "by");
             if (to != null) {
-                String baseRaw = from == null ? defaultBase(target, key, lengthBasis) : from;
+                String baseRaw = from == null ? defaultBase(target, key, lengthBasis, baseStyle) : from;
                 double endVal = parseScalar(to, lengthBasis);
                 if (!Double.isFinite(endVal)) return null;
                 if (baseRaw == null) {
@@ -433,7 +439,7 @@ public final class SvgAnimation {
                 return new Track(element, window, "number", new double[][]{{startVal}, {endVal}}, false);
             }
             if (by != null) {
-                String baseRaw = from == null ? defaultBase(target, key, lengthBasis) : from;
+                String baseRaw = from == null ? defaultBase(target, key, lengthBasis, baseStyle) : from;
                 double startVal = Double.isFinite(lengthBasis)
                         ? SvgNumbers.length(baseRaw, lengthBasis, 0) : parseScalar(baseRaw, Double.NaN);
                 double delta = parseScalar(by, lengthBasis);
