@@ -23,6 +23,8 @@ public final class SvgCheck {
         customProperties();
         computedTransforms();
         computedAnimationBases();
+        implicitSmilTransforms();
+        implicitCssTransforms();
         animation();
         animatedGeometry();
         cssAnimation();
@@ -312,6 +314,118 @@ public final class SvgCheck {
         check(moving.at(1000).transform().transform(center, null).distance(55, 15) < .001,
                 "局部纹理边界应覆盖 CSS 变换后的完整运动范围");
         pixel(moving.texture(1000), moving.width() / 2 + 20, moving.height() / 2, 0xffff0000);
+    }
+
+    private static void implicitSmilTransforms() {
+        String move = """
+                <svg viewBox="0 0 100 20">
+                  <rect width="10" height="10" fill="red" %s>
+                    <animateTransform type="translate" to="40 0" dur="1s" fill="freeze" %s/>
+                  </rect>
+                </svg>""";
+        checkTranslation(move.formatted("", ""), 0, 20, 40);
+        checkTranslation(move.formatted("style='transform:translateX(10px)'", ""), 10, 25, 40);
+        checkTranslation(move.formatted("transform='translate(10)'", "calcMode='discrete'"), 10, 40, 40);
+        checkTranslation(move.formatted("transform='translate(10)'", "additive='sum'"), 10, 25, 40);
+        checkTranslation(move.formatted("transform='matrix(1 0 0 1 10 0)'", ""), 10, 25, 40);
+
+        var scale = SvgParser.parse("""
+                <svg viewBox="0 0 100 20"><rect x="10" width="10" height="6" fill="red">
+                  <animateTransform type="scale" to="3" dur="1s" fill="freeze"/>
+                </rect></svg>""");
+        pixel(SvgRenderer.render(scale, 100, 20, 500, false, false), 35, 5, 0xffff0000);
+        var scene = SvgScene.compile(scale, 100, 20);
+        check(scene != null, "省略起点的缩放保留 GPU 合成");
+        var layer = scene.layers().getFirst();
+        var center = new Point2D.Double(layer.width() / 2.0, layer.height() / 2.0);
+        check(layer.at(500).transform().transform(center, null).distance(30, 6) < .001,
+                "缺少静态缩放时从单位倍率开始插值");
+
+        var rotate = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect x="65" y="45" width="10" height="10" fill="red">
+                    <animateTransform type="rotate" to="180 50 50" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(rotate, 100, 100, 500, false, false), 50, 70, 0xffff0000);
+        var rotation = SvgScene.compile(rotate, 100, 100);
+        check(rotation != null, "指定旋转中心的 to 动画保留 GPU 合成");
+        var rotating = rotation.layers().getFirst();
+        var pivot = new Point2D.Double(rotating.width() / 2.0, rotating.height() / 2.0);
+        check(rotating.at(500).transform().transform(pivot, null).distance(50, 70) < .001,
+                "旋转动画在中点绕指定中心转过九十度");
+    }
+
+    private static void implicitCssTransforms() {
+        String move = """
+                <svg viewBox="0 0 100 20">
+                  <style>@keyframes move { %s }</style>
+                  <rect width="10" height="10" fill="red" transform="translate(20 0)"
+                        style="animation:move 1s linear forwards"/>
+                </svg>""";
+        checkTranslation(move.formatted("to {transform:translateX(60px)}"), 20, 40, 60);
+        checkTranslation(move.formatted("from {transform:translateX(60px)}"), 60, 40, 20);
+        checkTranslation(move.formatted("50% {transform:translateX(60px)}"), 20, 60, 20);
+        checkTranslation(move.formatted("from {transform:none} to {transform:translateX(60px)}"), 0, 30, 60);
+        checkTranslation(move.replace("translate(20 0)", "matrix(1 0 0 1 20 0)")
+                .formatted("to {transform:translateX(60px)}"), 20, 40, 60);
+
+        var turn = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <style>@keyframes turn {to {transform:translate(50px,50px)}}</style>
+                  <rect x="15" y="-5" width="10" height="10" fill="red" transform="matrix(-1 0 0 -1 50 50)"
+                        style="animation:turn 1s linear forwards"/>
+                </svg>""");
+        pixel(SvgRenderer.render(turn, 100, 100, 500, false, false), 50, 70, 0xffff0000);
+        var turnScene = SvgScene.compile(turn, 100, 100);
+        check(turnScene != null, "矩阵与函数之间的补间保留 GPU 合成");
+        var turnLayer = turnScene.layers().getFirst();
+        var point = new Point2D.Double(turnLayer.width() / 2.0, turnLayer.height() / 2.0);
+        check(turnLayer.at(500).transform().transform(point, null).distance(50, 70) < .001,
+                "从半圈旋转矩阵补间至平移时保持中点图形大小和方向");
+
+        var shared = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <style>.move {animation:move 1s linear forwards}
+                    @keyframes move {to {transform:translateX(60px)}}</style>
+                  <g transform="translate(5)">
+                    <rect class="move" width="10" height="10" transform="translate(10)" fill="red"/>
+                    <rect class="move" y="10" width="10" height="10" style="transform:translateX(30px)" fill="blue"/>
+                  </g>
+                </svg>""");
+        var image = SvgRenderer.render(shared, 100, 20, 500, false, false);
+        pixel(image, 45, 5, 0xffff0000);
+        pixel(image, 55, 15, 0xff0000ff);
+        var scene = SvgScene.compile(shared, 100, 20);
+        check(scene != null && scene.layers().size() == 2, "共享关键帧的不同元素保留各自的底层变换");
+        for (int i = 0; i < 2; i++) {
+            var layer = scene.layers().get(i);
+            var center = new Point2D.Double(layer.width() / 2.0, layer.height() / 2.0);
+            check(layer.at(500).transform().transform(center, null).distance(45 + 10 * i, 5 + 10 * i) < .001,
+                    "图层从各自的局部位置插值，祖先变换只应用一次");
+        }
+    }
+
+    private static void checkTranslation(String xml, int start, int middle, int end) {
+        var doc = SvgParser.parse(xml);
+        int[] positions = {start, middle, end};
+        for (int i = 0; i < positions.length; i++) {
+            var image = SvgRenderer.render(doc, 100, 20, i * 500L, false, false);
+            int x = positions[i];
+            pixel(image, x, 5, 0xffff0000);
+            pixel(image, x + 10, 5, 0);
+        }
+        var scene = SvgScene.compile(doc, 100, 20);
+        check(scene != null && scene.layers().size() == 1, "省略变换端点的动画应保留 GPU 合成");
+        var layer = scene.layers().getFirst();
+        var center = new Point2D.Double(layer.width() / 2.0, layer.height() / 2.0);
+        var frame = scene.newFrame();
+        for (int i = 0; i < positions.length; i++) {
+            frame.begin(i * 500L);
+            frame.evaluate(layer);
+            check(frame.transform().transform(center, null).distance(positions[i] + 5, 5) < .001,
+                    "编译图层与软件渲染的变换位置一致");
+        }
     }
 
     private static void animation() {

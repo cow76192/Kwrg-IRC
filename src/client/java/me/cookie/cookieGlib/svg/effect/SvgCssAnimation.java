@@ -31,10 +31,11 @@ public final class SvgCssAnimation {
     private final boolean fillForwards;
     private final boolean fillBackwards;
     private final boolean paused;
+    private final List<Operation> baseTransform;
 
     private SvgCssAnimation(Keyframes frames, double duration, double delay, double iterations, Curve easing,
                             boolean reverse, boolean alternate, boolean fillForwards, boolean fillBackwards,
-                            boolean paused) {
+                            boolean paused, List<Operation> baseTransform) {
         this.frames = frames;
         this.duration = duration;
         this.delay = delay;
@@ -45,6 +46,7 @@ public final class SvgCssAnimation {
         this.fillForwards = fillForwards;
         this.fillBackwards = fillBackwards;
         this.paused = paused;
+        this.baseTransform = baseTransform;
     }
 
     public static SvgCssAnimation parse(String shorthand, Map<String, Keyframes> definitions) {
@@ -95,7 +97,17 @@ public final class SvgCssAnimation {
         }
         if (frames == null || !(duration > 0)) return null;
         return new SvgCssAnimation(frames, duration, delay, iterations, curve,
-                reverse, alternate, fillForwards, fillBackwards, paused);
+                reverse, alternate, fillForwards, fillBackwards, paused, null);
+    }
+
+    /** 仅在缺少变换端点时为当前图层预解析底层变换，避免改写其他元素共用的关键帧。 */
+    public SvgCssAnimation withBaseTransform(String raw) {
+        var track = frames.tracks.get("transform");
+        if (raw == null || track == null || (track.firstKey() == 0 && track.lastKey() == 1)) return this;
+        var ops = transforms(raw);
+        if (ops.isEmpty()) return this;
+        return new SvgCssAnimation(frames, duration, delay, iterations, easing,
+                reverse, alternate, fillForwards, fillBackwards, paused, ops);
     }
 
     public boolean changesTransform() {
@@ -171,32 +183,36 @@ public final class SvgCssAnimation {
      * 直接将当前时刻的 CSS 变换右乘到目标矩阵，避免在每帧构造临时样式和矩阵对象。
      */
     public void applyTransform(AffineTransform target, long timeMs, AffineTransform base) {
-        double progress = progressAt(timeMs);
-        if (progress < 0.0) {
-            if (base != null) target.concatenate(base);
-            return;
-        }
+        if (!sampleTransform(target, progressAt(timeMs), base, null) && base != null) target.concatenate(base);
+    }
+
+    private boolean sampleTransform(AffineTransform target, double progress, AffineTransform base, String raw) {
+        if (progress < 0.0) return false;
         var track = frames.tracks.get("transform");
-        if (track == null) {
-            if (base != null) target.concatenate(base);
-            return;
-        }
+        if (track == null) return false;
         var from = track.floorEntry(progress);
         var to = track.ceilingEntry(progress);
-        if (from == null && to == null) {
-            if (base != null) target.concatenate(base);
-            return;
-        }
+        if (from == null && to == null) return false;
         double t0 = from == null ? 0.0 : from.getKey();
         double t1 = to == null ? 1.0 : to.getKey();
-        List<Operation> a = from == null ? IDENTITY_OPS : from.getValue();
-        List<Operation> b = to == null ? IDENTITY_OPS : to.getValue();
         double span = t1 - t0;
         double fraction = span == 0 ? 0 : (progress - t0) / span;
         if (easing != null) fraction = easing.map(fraction);
-        if (!concatenateInterpolated(target, a, b, fraction) && base != null) {
-            target.concatenate(base);
+        if (from != null && to != null) {
+            return concatenateInterpolated(target, from.getValue(), to.getValue(), fraction);
         }
+
+        // 只补齐缺失的端点。显式 none 仍然表示单位变换。
+        List<Operation> underlying = baseTransform;
+        if (underlying == null && raw != null) underlying = transforms(raw);
+        List<Operation> key = from == null ? to.getValue() : from.getValue();
+        double t = from == null ? fraction : 1.0 - fraction;
+        if (underlying != null && !underlying.isEmpty()) {
+            if (concatenateInterpolated(target, underlying, key, t)) return true;
+        } else if (base == null || base.isIdentity()) {
+            return concatenateInterpolated(target, IDENTITY_OPS, key, t);
+        }
+        return interpolateBaseMatrix(target, base, key, t);
     }
 
     /**
@@ -258,18 +274,8 @@ public final class SvgCssAnimation {
             String key = entry.getKey();
             var track = entry.getValue();
             if ("transform".equals(key)) {
-                var from = track.floorEntry(progress);
-                var to = track.ceilingEntry(progress);
-                if (from == null && to == null) continue;
-                double t0 = from == null ? 0.0 : from.getKey();
-                double t1 = to == null ? 1.0 : to.getKey();
-                List<Operation> a = from == null ? IDENTITY_OPS : from.getValue();
-                List<Operation> b = to == null ? IDENTITY_OPS : to.getValue();
-                double span = t1 - t0;
-                double fraction = span == 0 ? 0 : (progress - t0) / span;
-                if (easing != null) fraction = easing.map(fraction);
-                AffineTransform value = interpolate(a, b, fraction);
-                if (value != null) base = value;
+                var value = new AffineTransform();
+                if (sampleTransform(value, progress, base, style.get("transform"))) base = value;
             } else {
                 double fallback = defaultProperty(style, key);
                 style.props().put(key, Double.toString(sampleScalar(track, progress, fallback)));
@@ -301,9 +307,49 @@ public final class SvgCssAnimation {
         };
     }
 
-    private static AffineTransform interpolate(List<Operation> a, List<Operation> b, double t) {
-        AffineTransform result = new AffineTransform();
-        return concatenateInterpolated(result, a, b, t) ? result : null;
+    // SMIL 的 to 动画优先读取同类型的底层变换，保留角度和旋转中心。
+    static double[] transformStart(String raw, String type, double[] end) {
+        if (raw == null || "none".equalsIgnoreCase(raw)) return identityArgs(new Operation(type, end));
+        List<Operation> ops = transforms(raw);
+        if (!ops.isEmpty() && ops.getFirst().name.equals(type)) return ops.getFirst().args;
+        // 矩阵形式的静态属性也可作为起点。不同类型的函数不能直接混用参数。
+        AffineTransform matrix = ops.isEmpty() ? SvgTransform.parse(raw)
+                : "matrix".equals(ops.getFirst().name) ? compose(ops) : null;
+        if (matrix == null) return identityArgs(new Operation(type, end));
+        return switch (type) {
+            case "translate" -> new double[]{matrix.getTranslateX(), matrix.getTranslateY()};
+            case "scale" -> new double[]{matrix.getScaleX(), matrix.getScaleY()};
+            case "rotate" -> new double[]{Math.toDegrees(Math.atan2(matrix.getShearY(), matrix.getScaleX()))};
+            case "skewX" -> new double[]{Math.toDegrees(Math.atan(matrix.getShearX()))};
+            case "skewY" -> new double[]{Math.toDegrees(Math.atan(matrix.getShearY()))};
+            default -> identityArgs(new Operation(type, end));
+        };
+    }
+
+    // 变换函数不匹配或调用方只提供矩阵时，仍须从当前元素的局部变换过渡到指定关键帧。
+    private static boolean interpolateBaseMatrix(AffineTransform target, AffineTransform base,
+                                                 List<Operation> key, double t) {
+        if (base == null) return false;
+        AffineTransform end = compose(key);
+        if (end == null) return false;
+        if (t == 0 || t == 1 || base.getDeterminant() == 0 || end.getDeterminant() == 0) {
+            target.concatenate(t < .5 ? base : end);
+            return true;
+        }
+        // 先分离相对旋转，再插值剩余线性分量，避免半圈旋转在中点缩成一个点。
+        double angle = Math.atan2(end.getShearY(), end.getScaleX()) - Math.atan2(base.getShearY(), base.getScaleX());
+        angle = Math.IEEEremainder(angle, Math.TAU);
+        target.translate(base.getTranslateX() + (end.getTranslateX() - base.getTranslateX()) * t,
+                base.getTranslateY() + (end.getTranslateY() - base.getTranslateY()) * t);
+        target.rotate(angle * t);
+        AffineTransform aligned = AffineTransform.getRotateInstance(-angle);
+        aligned.concatenate(end);
+        aligned.setTransform(base.getScaleX() + (aligned.getScaleX() - base.getScaleX()) * t,
+                base.getShearY() + (aligned.getShearY() - base.getShearY()) * t,
+                base.getShearX() + (aligned.getShearX() - base.getShearX()) * t,
+                base.getScaleY() + (aligned.getScaleY() - base.getScaleY()) * t, 0, 0);
+        target.concatenate(aligned);
+        return true;
     }
 
     private static boolean concatenateInterpolated(AffineTransform target, List<Operation> a, List<Operation> b, double t) {
@@ -398,7 +444,10 @@ public final class SvgCssAnimation {
     /** 静态 CSS 变换和关键帧共用函数名、长度与角度单位的解析规则。 */
     public static AffineTransform parseTransform(String raw) {
         List<Operation> ops = transforms(raw);
-        if (ops.isEmpty()) return null;
+        return ops.isEmpty() ? null : compose(ops);
+    }
+
+    private static AffineTransform compose(List<Operation> ops) {
         AffineTransform result = new AffineTransform();
         for (Operation op : ops) applyOperation(result, op.name, op.args);
         double[] matrix = new double[6];

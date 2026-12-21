@@ -73,23 +73,22 @@ public final class SvgAnimation {
         if (kind.equals("set")) {
             value = attr(element, "to");
         } else if (transform) {
-            value = transformValue(attr(element, "type"), transformAt(element, phase, discrete));
+            String base = result.get(name);
+            if (base == null) base = baseStyle == null ? attr(node, name) : baseStyle.get(name);
+            value = transformValue(attr(element, "type"), transformAt(element, phase, discrete, base));
+            if (value != null && additiveTransform(element) && base != null && !"none".equalsIgnoreCase(base)) {
+                value = base + " " + value;
+            }
         } else {
             value = animateAt(node, element, name, phase, discrete, lengthBasis.applyAsDouble(name), baseStyle);
         }
-        if (value == null) return;
-        if (transform) {
-            // 按 SMIL / SVG 规范，animateTransform 默认 additive="replace"，仅显式 additive="sum" 时叠加静态或前序变换。
-            if ("sum".equalsIgnoreCase(attr(element, "additive"))) {
-                String base = result.get(name);
-                if (base == null) base = baseStyle == null ? attr(node, name) : baseStyle.get(name);
-                result.put(name, base == null || "none".equalsIgnoreCase(base) ? value : base + " " + value);
-            } else {
-                result.put(name, value);
-            }
-        } else {
-            result.put(name, value);
-        }
+        if (value != null) result.put(name, value);
+    }
+
+    private static boolean additiveTransform(SvgNode element) {
+        // 只有 to 时，起点已经包含底层变换，不能再把它叠加一次。
+        return "sum".equalsIgnoreCase(attr(element, "additive"))
+                && (attr(element, "from") != null || attr(element, "values") != null || attr(element, "to") == null);
     }
 
     private static String animateAt(SvgNode node, SvgNode element, String target, double phase, boolean discrete,
@@ -146,7 +145,7 @@ public final class SvgAnimation {
         return null;
     }
 
-    private static double[] transformAt(SvgNode element, double phase, boolean discrete) {
+    private static double[] transformAt(SvgNode element, double phase, boolean discrete, String base) {
         String type = attr(element, "type");
         if (type == null) type = "translate";
         List<String> values = segments(attr(element, "values"));
@@ -163,21 +162,29 @@ public final class SvgAnimation {
         }
         String from = attr(element, "from");
         String to = attr(element, "to");
-        if (from != null && to != null) {
-            double[] start = normalizeTransformArgs(type, components(from));
-            double[] end = normalizeTransformArgs(type, components(to));
-            if (start == null || end == null || start.length != end.length) return phase < MIDDLE ? start : end;
-            return blend(start, end, discrete ? (phase < MIDDLE ? 0.0 : 1.0) : Math.clamp(phase, 0.0, 1.0));
+        if (to == null) return normalizeTransformArgs(type, components(from));
+        double[] end = normalizeTransformArgs(type, components(to));
+        double[] start = transformStart(type, from, base, end);
+        if (start == null || end == null || start.length != end.length) return phase < MIDDLE ? start : end;
+        if (discrete) {
+            double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
+            return phase + EPSILON < change ? start : end;
         }
-        return normalizeTransformArgs(type, components(from != null ? from : to));
+        return blend(start, end, phase);
     }
 
-    // 统一 translate(tx) / scale(s) 为二维参数，避免 1 参和 2 参关键帧混用时无法平滑插值。
+    private static double[] transformStart(String type, String from, String base, double[] end) {
+        double[] start = from == null && end != null ? SvgCssAnimation.transformStart(base, type, end) : components(from);
+        return normalizeTransformArgs(type, start);
+    }
+
+    // 补齐平移、缩放和旋转中心的缺省参数，保证不同写法的端点可以逐项插值。
     private static double[] normalizeTransformArgs(String type, double[] values) {
         if (values == null || values.length != 1) return values;
         return switch (type) {
             case "translate" -> new double[]{values[0], 0.0};
             case "scale" -> new double[]{values[0], values[0]};
+            case "rotate" -> new double[]{values[0], 0.0, 0.0};
             default -> values;
         };
     }
@@ -338,8 +345,7 @@ public final class SvgAnimation {
             this.type = type;
             this.points = points;
             discrete = forceDiscrete || isDiscrete(element);
-            // 按 SMIL / SVG 规范，animateTransform 默认 additive="replace"，仅显式 additive="sum" 才叠加静态局部变换。
-            replace = !"sum".equalsIgnoreCase(attr(element, "additive"));
+            replace = !additiveTransform(element);
             List<Double> parsedTimes = keyTimes(attr(element, "keyTimes"), points.length, discrete);
             times = new double[parsedTimes.size()];
             boolean ordered = true;
@@ -386,23 +392,28 @@ public final class SvgAnimation {
             String tag = element.tag();
             if ("animatetransform".equals(tag)) {
                 String type = attr(element, "type");
-                if (type == null) return null;
+                if (type == null) type = "translate";
                 List<String> values = segments(attr(element, "values"));
+                double[][] points;
                 if (values.isEmpty()) {
                     String from = attr(element, "from"), to = attr(element, "to");
-                    if (from == null || to == null) return null;
-                    values = List.of(from, to);
+                    if (to == null) return null;
+                    String base = baseStyle == null ? attr(target, "transform") : baseStyle.get("transform");
+                    double[] end = normalizeTransformArgs(type, components(to));
+                    points = new double[][]{transformStart(type, from, base, end), end};
+                } else {
+                    points = new double[values.size()][];
+                    for (int i = 0; i < points.length; i++) {
+                        points[i] = normalizeTransformArgs(type, components(values.get(i)));
+                    }
                 }
-                double[][] points = new double[values.size()][];
-                for (int i = 0; i < points.length; i++) {
-                    double[] parsed = SvgNumbers.list(values.get(i));
-                    if (parsed.length == 0) return null;
-                    points[i] = normalizeTransformArgs(type, parsed);
-                    int n = points[i].length;
+                for (double[] point : points) {
+                    if (point == null) return null;
+                    int n = point.length;
                     if (n != points[0].length || !switch (type) {
                         case "translate", "scale" -> n == 2;
                         case "rotate" -> n == 1 || n == 3;
-                        case "skewX", "skewY" -> n == 1 && Double.isFinite(Math.tan(Math.toRadians(points[i][0])));
+                        case "skewX", "skewY" -> n == 1 && Double.isFinite(Math.tan(Math.toRadians(point[0])));
                         default -> false;
                     }) return null;
                 }

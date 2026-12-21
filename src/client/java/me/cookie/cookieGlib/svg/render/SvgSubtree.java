@@ -258,6 +258,11 @@ final class SvgSubtree {
         return shorthand == null ? null : document.animations().get(shorthand);
     }
 
+    private SvgCssAnimation layerAnimation(SvgStyle style) {
+        SvgCssAnimation animation = cssAnimation(style);
+        return animation == null ? null : animation.withBaseTransform(style.get("transform"));
+    }
+
     private static boolean hasRef(String value) {
         return value != null && !value.isBlank() && !"none".equalsIgnoreCase(value.trim());
     }
@@ -345,7 +350,7 @@ final class SvgSubtree {
         boolean container = "g".equals(node.tag()) || "a".equals(node.tag());
         if (!style.displayed() || (!container && !style.visible())) return true;
 
-        SvgCssAnimation css = cssAnimation(style);
+        SvgCssAnimation css = layerAnimation(style);
         if (container && css != null && css.changesPaint()) return false;
 
         LeafAnim anim = parseAnimations(node, style, container, css);
@@ -428,7 +433,7 @@ final class SvgSubtree {
             SvgStyle childStyle = styleOf(groupStyle, child);
             if (!childStyle.visible()) continue;
 
-            SvgCssAnimation css = cssAnimation(childStyle);
+            SvgCssAnimation css = layerAnimation(childStyle);
             LeafAnim anim = parseAnimations(child, childStyle, false, css);
             if (anim == null || anim.hasNonAnimChild() || anim.geometry() != null) return false;
 
