@@ -79,12 +79,17 @@ public final class SvgTransform {
     }
 
     public static float[] lengthList(String body) {
+        return lengthList(body, 100.0);
+    }
+
+    /** 按指定百分比基准解析长度列表（如 stroke-dasharray 相对当前视口归一化对角线）。 */
+    public static float[] lengthList(String body, double basis) {
         if (body == null || body.isBlank()) return new float[0];
 
         String[] parts = body.trim().split("[\\s,]+");
         float[] result = new float[parts.length];
         for (int i = 0; i < parts.length; i++) {
-            result[i] = SvgStyle.parseNumber(parts[i], Float.NaN);
+            result[i] = (float) SvgNumbers.length(parts[i], basis, Double.NaN);
             if (!Float.isFinite(result[i])) return new float[0];
         }
         return result;

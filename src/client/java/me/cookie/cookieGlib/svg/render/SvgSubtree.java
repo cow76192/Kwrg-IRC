@@ -211,7 +211,10 @@ final class SvgSubtree {
         plan.mark(root, rootStyle);
         // 隐藏组中的定义仍可被外部图层引用，分层时跳过该组会把动画固化在首帧。
         for (SvgNode node : plan.moving) {
-            if ("stop".equals(node.tag()) || "clippath".equals(node.tag())) return null;
+            if ("stop".equals(node.tag()) || "clippath".equals(node.tag())
+                    || "mask".equals(node.tag()) || "pattern".equals(node.tag())) {
+                return null;
+            }
         }
         Transform rootTransform = plan.makeTransform(null, base, null, null);
         if (!(rootTransform.maxScale > 0) || !Double.isFinite(rootTransform.maxScale)) {
@@ -494,7 +497,8 @@ final class SvgSubtree {
             box = SvgFilter.region(filter, raw);
         }
 
-        double pad = SvgScene.strokePad(style, css != null ? css.maxStrokeWidth() : 0);
+        double diagonal = viewport.diagonal();
+        double pad = SvgScene.strokePad(style, diagonal, css != null ? css.maxStrokeWidth(diagonal) : 0);
         if (pad > 0) {
             box = new Rectangle2D.Double(box.getX() - pad, box.getY() - pad,
                     box.getWidth() + pad * 2, box.getHeight() + pad * 2);
@@ -531,7 +535,7 @@ final class SvgSubtree {
         Rectangle2D box = animatedShapeBounds(node, style, tracks);
         if (box == null) return false;
 
-        double pad = SvgScene.strokePad(style);
+        double pad = SvgScene.strokePad(style, viewport.diagonal());
         if (pad > 0) {
             box = new Rectangle2D.Double(box.getX() - pad, box.getY() - pad,
                     box.getWidth() + pad * 2, box.getHeight() + pad * 2);
@@ -757,7 +761,7 @@ final class SvgSubtree {
         if (rawBox == null) return null;
 
         Rectangle2D box = rawBox;
-        double pad = SvgScene.strokePad(style);
+        double pad = SvgScene.strokePad(style, viewport.diagonal());
         if (pad > 0) {
             box = new Rectangle2D.Double(rawBox.getX() - pad, rawBox.getY() - pad,
                     rawBox.getWidth() + pad * 2, rawBox.getHeight() + pad * 2);

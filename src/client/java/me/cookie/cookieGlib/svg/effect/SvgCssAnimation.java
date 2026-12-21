@@ -220,27 +220,40 @@ public final class SvgCssAnimation {
      * 直接采样当前时刻的单个 CSS 数值属性，未处于活动区间时返回静态基础值。
      */
     public double numberAt(String property, long timeMs, double fallback) {
+        return numberAt(property, timeMs, fallback, 100.0);
+    }
+
+    /**
+     * 按当前视口归一化对角线采样单个 CSS 数值属性，支持百分比描边宽度与虚线偏移。
+     */
+    public double numberAt(String property, long timeMs, double fallback, double viewportDiagonal) {
         double progress = progressAt(timeMs);
         if (progress < 0.0) return fallback;
 
         var track = frames.tracks.get(property);
         if (track == null) return fallback;
 
-        return sampleScalar(track, progress, fallback);
+        return sampleScalar(track, progress, fallback, viewportDiagonal);
     }
 
-    private double sampleScalar(NavigableMap<Double, List<Operation>> track, double progress, double fallback) {
+    private double sampleScalar(NavigableMap<Double, List<Operation>> track, double progress,
+                                double fallback, double viewportDiagonal) {
         var from = track.floorEntry(progress);
         var to = track.ceilingEntry(progress);
         if (from == null && to == null) return fallback;
         double t0 = from == null ? 0.0 : from.getKey();
         double t1 = to == null ? 1.0 : to.getKey();
-        double a = from == null ? fallback : from.getValue().getFirst().args[0];
-        double b = to == null ? fallback : to.getValue().getFirst().args[0];
+        double a = from == null ? fallback : scalarValue(from.getValue().getFirst(), viewportDiagonal);
+        double b = to == null ? fallback : scalarValue(to.getValue().getFirst(), viewportDiagonal);
+        if (!Double.isFinite(a) || !Double.isFinite(b)) return fallback;
         double span = t1 - t0;
         double fraction = span == 0 ? 0 : (progress - t0) / span;
         if (easing != null) fraction = easing.map(fraction);
         return a + (b - a) * fraction;
+    }
+
+    private static double scalarValue(Operation op, double viewportDiagonal) {
+        return op.raw != null ? SvgNumbers.length(op.raw, viewportDiagonal, Double.NaN) : op.args[0];
     }
 
     /**
@@ -260,14 +273,31 @@ public final class SvgCssAnimation {
     }
 
     public double maxStrokeWidth() {
+        return maxStrokeWidth(100.0);
+    }
+
+    public double maxStrokeWidth(double viewportDiagonal) {
         var widths = frames.tracks.get("stroke-width");
-        return widths == null ? 0 : widths.values().stream().mapToDouble(ops -> ops.getFirst().args[0]).max().orElse(0);
+        if (widths == null) return 0;
+        double max = 0;
+        for (List<Operation> ops : widths.values()) {
+            double value = scalarValue(ops.getFirst(), viewportDiagonal);
+            if (Double.isFinite(value) && value > max) max = value;
+        }
+        return max;
     }
 
     /**
      * 各属性独立采样，避免仅设置透明度的关键帧打断位移动画。
      */
     public AffineTransform apply(SvgStyle style, long timeMs, AffineTransform base) {
+        return apply(style, timeMs, base, 100.0);
+    }
+
+    /**
+     * 按当前视口归一化对角线采样 CSS 动画，确保百分比描边属性随视口变化。
+     */
+    public AffineTransform apply(SvgStyle style, long timeMs, AffineTransform base, double viewportDiagonal) {
         double progress = progressAt(timeMs);
         if (progress < 0.0) return base;
 
@@ -278,22 +308,23 @@ public final class SvgCssAnimation {
                 var value = new AffineTransform();
                 if (sampleTransform(value, progress, base, style.get("transform"))) base = value;
             } else {
-                double fallback = defaultProperty(style, key);
-                style.props().put(key, Double.toString(sampleScalar(track, progress, fallback)));
+                double fallback = defaultProperty(style, key, viewportDiagonal);
+                style.props().put(key, Double.toString(sampleScalar(track, progress, fallback, viewportDiagonal)));
             }
         }
         return base;
     }
 
-    private static double defaultProperty(SvgStyle style, String key) {
+    private static double defaultProperty(SvgStyle style, String key, double viewportDiagonal) {
         return switch (key) {
             case "opacity", "fill-opacity", "stroke-opacity" -> style.opacity(key, 1.0f);
-            case "stroke-width" -> style.number(key, 1.0f);
+            case "stroke-width" -> SvgNumbers.length(style.get(key), viewportDiagonal, 1.0);
+            case "stroke-dashoffset" -> SvgNumbers.length(style.get(key), viewportDiagonal, 0.0);
             default -> style.number(key, 0.0f);
         };
     }
 
-    private static final List<Operation> IDENTITY_OPS = List.of(new Operation("none", new double[0]));
+    private static final List<Operation> IDENTITY_OPS = List.of(new Operation("none", new double[0], null));
 
     private static boolean isNone(List<Operation> ops) {
         return ops.size() == 1 && "none".equals(ops.getFirst().name);
@@ -310,20 +341,20 @@ public final class SvgCssAnimation {
 
     // SMIL 的 to 动画优先读取同类型的底层变换，保留角度和旋转中心。
     static double[] transformStart(String raw, String type, double[] end) {
-        if (raw == null || "none".equalsIgnoreCase(raw)) return identityArgs(new Operation(type, end));
+        if (raw == null || "none".equalsIgnoreCase(raw)) return identityArgs(new Operation(type, end, null));
         List<Operation> ops = transforms(raw);
         if (!ops.isEmpty() && ops.getFirst().name.equals(type)) return ops.getFirst().args;
         // 矩阵形式的静态属性也可作为起点。不同类型的函数不能直接混用参数。
         AffineTransform matrix = ops.isEmpty() ? SvgTransform.parse(raw)
                 : "matrix".equals(ops.getFirst().name) ? compose(ops) : null;
-        if (matrix == null) return identityArgs(new Operation(type, end));
+        if (matrix == null) return identityArgs(new Operation(type, end, null));
         return switch (type) {
             case "translate" -> new double[]{matrix.getTranslateX(), matrix.getTranslateY()};
             case "scale" -> new double[]{matrix.getScaleX(), matrix.getScaleY()};
             case "rotate" -> new double[]{Math.toDegrees(Math.atan2(matrix.getShearY(), matrix.getScaleX()))};
             case "skewX" -> new double[]{Math.toDegrees(Math.atan(matrix.getShearX()))};
             case "skewY" -> new double[]{Math.toDegrees(Math.atan(matrix.getShearY()))};
-            default -> identityArgs(new Operation(type, end));
+            default -> identityArgs(new Operation(type, end, null));
         };
     }
 
@@ -411,9 +442,20 @@ public final class SvgCssAnimation {
                         List<Operation> ops = transforms(raw);
                         if (!ops.isEmpty()) values.put(key, ops);
                     }
-                    case "opacity", "fill-opacity", "stroke-opacity", "stroke-width", "stroke-dashoffset" -> {
+                    case "opacity", "fill-opacity", "stroke-opacity" -> {
                         double value = SvgNumbers.length(raw, 1, Double.NaN);
-                        if (Double.isFinite(value)) values.put(key, List.of(new Operation(key, new double[]{value})));
+                        if (Double.isFinite(value)) values.put(key, List.of(new Operation(key, new double[]{value}, null)));
+                    }
+                    case "stroke-width", "stroke-dashoffset" -> {
+                        if (raw.indexOf('%') >= 0) {
+                            // 百分比描边长度依赖渲染时视口归一化对角线，先校验语法合法性再延后求值。
+                            if (Double.isFinite(SvgNumbers.length(raw, 100.0, Double.NaN))) {
+                                values.put(key, List.of(new Operation(key, null, raw)));
+                            }
+                        } else {
+                            double value = SvgNumbers.length(raw, Double.NaN, Double.NaN);
+                            if (Double.isFinite(value)) values.put(key, List.of(new Operation(key, new double[]{value}, null)));
+                        }
                     }
                 }
             });
@@ -439,7 +481,7 @@ public final class SvgCssAnimation {
         return cursor.end() ? value : Double.NaN;
     }
 
-    private record Operation(String name, double[] args) {
+    private record Operation(String name, double[] args, String raw) {
     }
 
     /** 静态 CSS 变换和关键帧共用函数名、长度与角度单位的解析规则。 */
@@ -487,7 +529,7 @@ public final class SvgCssAnimation {
             }
 
             if (SvgTransform.build(name, args) == null) return List.of();
-            ops.add(new Operation(name, args));
+            ops.add(new Operation(name, args, null));
         }
         return raw.substring(end).isBlank() ? List.copyOf(ops) : List.of();
     }

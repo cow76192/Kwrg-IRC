@@ -623,7 +623,9 @@ public final class SvgFilter {
         int rgb = color.getRGB() & 0x00FFFFFF;
 
         for (int i = 0; i < pixels.length; i++) {
-            pixels[i] = ((int) Math.round((pixels[i] >>> 24) * factor) << 24) | rgb;
+            int a = (int) Math.round((pixels[i] >>> 24) * factor);
+            // 全透明阴影像素 RGB 清零，避免下游 feColorMatrix（如 luminanceToAlpha）读到脏颜色。
+            pixels[i] = a == 0 ? 0 : (a << 24) | rgb;
         }
         return imageOf(pixels, input.getWidth(), input.getHeight());
     }

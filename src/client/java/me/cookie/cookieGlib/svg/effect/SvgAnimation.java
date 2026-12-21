@@ -86,9 +86,17 @@ public final class SvgAnimation {
     }
 
     private static boolean additiveTransform(SvgNode element) {
+        String from = attr(element, "from");
+        String values = attr(element, "values");
+        String to = attr(element, "to");
+        String by = attr(element, "by");
+        // 仅指定 by（无 from/to/values）按 SMIL 规范隐式叠加在底层变换之上。
+        if (from == null && values == null && to == null && by != null) {
+            return true;
+        }
         // 只有 to 时，起点已经包含底层变换，不能再把它叠加一次。
         return "sum".equalsIgnoreCase(attr(element, "additive"))
-                && (attr(element, "from") != null || attr(element, "values") != null || attr(element, "to") == null);
+                && (from != null || values != null || to == null);
     }
 
     private static String animateAt(SvgNode node, SvgNode element, String target, double phase, boolean discrete,
@@ -106,12 +114,23 @@ public final class SvgAnimation {
         String to = attr(element, "to");
         if (to != null) {
             String base = from == null ? defaultBase(node, target, basis, baseStyle) : from;
-            return base == null ? to : interpolate(base, to, phase, discrete, basis);
+            if (base == null) return to;
+            if (discrete) {
+                double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
+                return phase + EPSILON < change ? base : to;
+            }
+            return interpolate(base, to, phase, false, basis);
         }
         String by = attr(element, "by");
         if (by != null) {
             String baseRaw = from == null ? defaultBase(node, target, basis, baseStyle) : from;
-            double fraction = discrete ? (phase < MIDDLE ? 0.0 : 1.0) : Math.clamp(phase, 0.0, 1.0);
+            double fraction;
+            if (discrete) {
+                double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
+                fraction = phase + EPSILON < change ? 0.0 : 1.0;
+            } else {
+                fraction = Math.clamp(phase, 0.0, 1.0);
+            }
             if (Double.isFinite(basis)) {
                 double base = SvgNumbers.length(baseRaw, basis, 0);
                 double delta = SvgNumbers.length(by, basis, 0);
@@ -122,7 +141,8 @@ public final class SvgAnimation {
             if (start != null && delta != null) {
                 return format(start + delta * fraction);
             }
-            return interpolate(baseRaw, additive(baseRaw, by), fraction, discrete, basis);
+            return discrete ? (fraction == 0.0 ? baseRaw : additive(baseRaw, by))
+                    : interpolate(baseRaw, additive(baseRaw, by), fraction, false, basis);
         }
         return from;
     }
@@ -160,17 +180,46 @@ public final class SvgAnimation {
             double fraction = span <= EPSILON ? 1.0 : Math.clamp((phase - times.get(index)) / span, 0.0, 1.0);
             return blend(current, next, fraction);
         }
-        String from = attr(element, "from");
-        String to = attr(element, "to");
-        if (to == null) return normalizeTransformArgs(type, components(from));
-        double[] end = normalizeTransformArgs(type, components(to));
-        double[] start = transformStart(type, from, base, end);
+        double[][] endpoints = transformEndpoints(element, type, base);
+        if (endpoints == null) return normalizeTransformArgs(type, components(attr(element, "from")));
+        double[] start = endpoints[0], end = endpoints[1];
         if (start == null || end == null || start.length != end.length) return phase < MIDDLE ? start : end;
         if (discrete) {
             double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
             return phase + EPSILON < change ? start : end;
         }
         return blend(start, end, phase);
+    }
+
+    /** 统一解析 animateTransform 的 from/to/by 起止参数，供软件采样与 GPU 预编译轨道共用。 */
+    private static double[][] transformEndpoints(SvgNode element, String type, String base) {
+        String from = attr(element, "from");
+        String to = attr(element, "to");
+        if (to != null) {
+            double[] end = normalizeTransformArgs(type, components(to));
+            return new double[][]{transformStart(type, from, base, end), end};
+        }
+        String by = attr(element, "by");
+        if (by == null) return null;
+        double[] delta = normalizeTransformArgs(type, components(by));
+        if (delta == null) return null;
+        if (from != null) {
+            double[] start = normalizeTransformArgs(type, components(from));
+            if (start == null || start.length != delta.length) return null;
+            double[] end = new double[start.length];
+            for (int i = 0; i < start.length; i++) end[i] = start[i] + delta[i];
+            return new double[][]{start, end};
+        }
+        // 独立 by 动画从对应变换的单位值出发，由 additiveTransform 叠加到底层变换之上。
+        return switch (type) {
+            case "scale" -> delta.length == 2
+                    ? new double[][]{{1.0, 1.0}, {1.0 + delta[0], 1.0 + delta[1]}} : null;
+            case "rotate" -> delta.length == 3
+                    ? new double[][]{{0.0, delta[1], delta[2]}, delta}
+                    : delta.length == 1 ? new double[][]{{0.0}, delta} : null;
+            case "translate", "skewX", "skewY" -> new double[][]{new double[delta.length], delta};
+            default -> null;
+        };
     }
 
     private static double[] transformStart(String type, String from, String base, double[] end) {
@@ -396,11 +445,9 @@ public final class SvgAnimation {
                 List<String> values = segments(attr(element, "values"));
                 double[][] points;
                 if (values.isEmpty()) {
-                    String from = attr(element, "from"), to = attr(element, "to");
-                    if (to == null) return null;
                     String base = baseStyle == null ? attr(target, "transform") : baseStyle.get("transform");
-                    double[] end = normalizeTransformArgs(type, components(to));
-                    points = new double[][]{transformStart(type, from, base, end), end};
+                    points = transformEndpoints(element, type, base);
+                    if (points == null) return null;
                 } else {
                     points = new double[values.size()][];
                     for (int i = 0; i < points.length; i++) {

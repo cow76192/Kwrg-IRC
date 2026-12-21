@@ -63,6 +63,8 @@ public final class SvgCheck {
         shapeOpacityAndFilterMaskOrder();
         filterClipAndTransformSpace();
         textStrokes();
+        percentageStrokeAndAnimatedPatterns();
+        filterShadowAndSmilEdges();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -2779,6 +2781,205 @@ public final class SvgCheck {
                   <text x="5" y="60" font-size="40" fill="none" stroke="red" stroke-width="0">H</text>
                 </svg>""");
         check(maxAlpha(SvgRenderer.render(zeroStroke, 100, 80), 0, 0, 100, 80) == 0, "fill='none' 且 stroke-width='0' 不绘制描边");
+    }
+
+    private static void percentageStrokeAndAnimatedPatterns() {
+        // 百分比 stroke-width 应按当前视口归一化对角线计算：200×200 视口下 10% 等价于 20。
+        var swPct = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="10%"/>
+                </svg>""");
+        var swAbs = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="20"/>
+                </svg>""");
+        BufferedImage swPctImg = SvgRenderer.render(swPct, 200, 200);
+        BufferedImage swAbsImg = SvgRenderer.render(swAbs, 200, 200);
+        pixel(swPctImg, 100, 92, 0xffff0000);
+        pixel(swPctImg, 100, 108, 0xffff0000);
+        pixel(swPctImg, 100, 88, 0);
+        check(swPctImg.getRGB(100, 92) == swAbsImg.getRGB(100, 92), "百分比描边宽度应与等价用户单位描边一致");
+
+        // 百分比 stroke-dasharray 与 stroke-dashoffset 同样按当前视口归一化对角线解析。
+        var dashPct = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <line x1="0" y1="100" x2="200" y2="100" stroke="red" stroke-width="10" stroke-dasharray="10% 10%"/>
+                </svg>""");
+        BufferedImage dashPctImg = SvgRenderer.render(dashPct, 200, 200);
+        pixel(dashPctImg, 15, 100, 0xffff0000);
+        pixel(dashPctImg, 25, 100, 0);
+
+        var offPct = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <line x1="0" y1="100" x2="200" y2="100" stroke="red" stroke-width="10" stroke-dasharray="20 20" stroke-dashoffset="10%"/>
+                </svg>""");
+        BufferedImage offPctImg = SvgRenderer.render(offPct, 200, 200);
+        pixel(offPctImg, 5, 100, 0);
+        pixel(offPctImg, 25, 100, 0xffff0000);
+
+        // GPU 编译图层边界须使用与软件一致的百分比描边外扩量，不能截断描边。
+        var gpuSwPct = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <g>
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="0 10" dur="1s"/>
+                    <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="10%" stroke-linecap="butt"/>
+                  </g>
+                </svg>""");
+        var gpuSwAbs = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <g>
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="0 10" dur="1s"/>
+                    <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="20" stroke-linecap="butt"/>
+                  </g>
+                </svg>""");
+        SvgScene sPct = SvgScene.compile(gpuSwPct, 200, 200);
+        SvgScene sAbs = SvgScene.compile(gpuSwAbs, 200, 200);
+        check(sPct != null && sAbs != null && sPct.layers().getFirst().height() == sAbs.layers().getFirst().height(),
+                "GPU 编译层百分比描边瓦片高度应与绝对宽度等价");
+
+        // SMIL 与 CSS 百分比 stroke-width 动画均按当前视口对角线平滑插值。
+        var smilSw = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="5%">
+                    <animate attributeName="stroke-width" from="5%" to="15%" dur="1s" fill="freeze"/>
+                  </line>
+                </svg>""");
+        pixel(SvgRenderer.render(smilSw, 200, 200, 400, false, false), 100, 92, 0xffff0000);
+
+        var cssSw = SvgParser.parse("""
+                <svg viewBox="0 0 200 200">
+                  <style>
+                    @keyframes w { from { stroke-width: 10%; } to { stroke-width: 10%; } }
+                    line { animation: w 1s linear forwards; }
+                  </style>
+                  <line x1="20" y1="100" x2="180" y2="100" stroke="red" stroke-width="2"/>
+                </svg>""");
+        pixel(SvgRenderer.render(cssSw, 200, 200, 500, false, false), 100, 92, 0xffff0000);
+
+        // 用户空间图案中的动画子节点（SMIL 与 CSS）必须按当前播放时间采样，且支持百分比宽高。
+        var animPat = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <pattern id="p" patternUnits="userSpaceOnUse" width="20%" height="20%">
+                      <g>
+                        <rect width="20" height="20" fill="red">
+                          <animate attributeName="fill" from="red" to="blue" dur="1s" fill="freeze"/>
+                        </rect>
+                      </g>
+                    </pattern>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#p)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(animPat, 100, 100, 0, false, false), 50, 50, 0xffff0000);
+        pixel(SvgRenderer.render(animPat, 100, 100, 1000, false, false), 50, 50, 0xff0000ff);
+
+        // Playback 缓存含动态图案的半透明组时不得冻结首帧。
+        var pbPat = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <pattern id="p" patternUnits="userSpaceOnUse" width="20" height="20">
+                      <rect width="20" height="20" fill="red">
+                        <animate attributeName="fill" from="red" to="blue" dur="1s" fill="freeze"/>
+                      </rect>
+                    </pattern>
+                  </defs>
+                  <g opacity="0.8">
+                    <rect width="100" height="100" fill="url(#p)"/>
+                  </g>
+                </svg>""");
+        var playback = new SvgRenderer.Playback(pbPat, 100, 100);
+        int f0 = playback.frame(0).getRGB(50, 50);
+        int f1 = playback.frame(1000).getRGB(50, 50);
+        check(((f0 >> 16) & 255) > 200 && (f0 & 255) < 20, "动态图案首帧应为红色");
+        check((f1 & 255) > 200 && ((f1 >> 16) & 255) < 20, "Playback 不得缓存并冻结含动态图案的半透明组");
+
+        // 隐藏组内定义的动画 pattern 或 mask 不能被 SvgScene 编译固化到静态瓦片。
+        var hiddenPat = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g display="none">
+                    <pattern id="p" patternUnits="userSpaceOnUse" width="20" height="20">
+                      <rect width="20" height="20" fill="red">
+                        <animate attributeName="fill" from="red" to="blue" dur="1s" fill="freeze"/>
+                      </rect>
+                    </pattern>
+                  </g>
+                  <rect width="100" height="100" fill="url(#p)"/>
+                </svg>""");
+        check(SvgScene.compile(hiddenPat, 100, 100) == null, "隐藏组内的动画 pattern 应安全回退软件渲染");
+
+        var hiddenMask = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g display="none">
+                    <mask id="m">
+                      <rect width="100" height="100" fill="white">
+                        <animate attributeName="fill" from="white" to="black" dur="1s" fill="freeze"/>
+                      </rect>
+                    </mask>
+                  </g>
+                  <rect width="100" height="100" fill="red" mask="url(#m)"/>
+                </svg>""");
+        check(SvgScene.compile(hiddenMask, 100, 100) == null, "隐藏组内的动画 mask 应安全回退软件渲染");
+    }
+
+    private static void filterShadowAndSmilEdges() {
+        // feDropShadow 全透明像素不得残留白色 RGB，避免下游 luminanceToAlpha 将背景变为不透明。
+        var dropLum = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+                      <feDropShadow dx="0" dy="0" stdDeviation="0" flood-color="white" flood-opacity="1"/>
+                      <feColorMatrix type="luminanceToAlpha"/>
+                    </filter>
+                  </defs>
+                  <rect x="40" y="40" width="20" height="20" fill="black" filter="url(#f)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(dropLum, 100, 100), 5, 5, 0);
+
+        // animateTransform 必须同时支持 from+by 与隐式叠加的独立 by（软件与 GPU 轨道一致）。
+        var fromBy = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect x="0" y="40" width="20" height="20" fill="red">
+                    <animateTransform attributeName="transform" type="translate" from="10 0" by="40 0" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(fromBy, 100, 100, 0, false, false), 20, 50, 0xffff0000);
+        pixel(SvgRenderer.render(fromBy, 100, 100, 1000, false, false), 60, 50, 0xffff0000);
+        SvgScene fromByScene = SvgScene.compile(fromBy, 100, 100);
+        check(fromByScene != null, "animateTransform from+by 应支持 GPU 编译");
+        Point2D pEnd = fromByScene.layers().getFirst().at(1000).transform().transform(new Point2D.Double(2, 2), null);
+        check(Math.abs(pEnd.getX() - 50.0) < 1.0, "GPU 轨道 from+by 终值平移应为 50，实测 " + pEnd.getX());
+
+        var byOnly = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect x="0" y="40" width="20" height="20" fill="red" transform="translate(10 0)">
+                    <animateTransform attributeName="transform" type="translate" by="40 0" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(byOnly, 100, 100, 0, false, false), 20, 50, 0xffff0000);
+        pixel(SvgRenderer.render(byOnly, 100, 100, 1000, false, false), 60, 50, 0xffff0000);
+        SvgScene byOnlyScene = SvgScene.compile(byOnly, 100, 100);
+        check(byOnlyScene != null, "animateTransform 独立 by 应支持 GPU 编译");
+        Point2D pByEnd = byOnlyScene.layers().getFirst().at(1000).transform().transform(new Point2D.Double(2, 2), null);
+        check(Math.abs(pByEnd.getX() - 50.0) < 1.0, "GPU 轨道独立 by 叠加基底终值应为 50，实测 " + pByEnd.getX());
+
+        // SMIL calcMode='discrete' 使用 from/to 与 by 时必须遵守显式 keyTimes。
+        var discFromTo = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect width="100" height="100" fill="red">
+                    <animate attributeName="fill" from="red" to="blue" dur="1s" calcMode="discrete" keyTimes="0;0.2" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(discFromTo, 100, 100, 150, false, false), 50, 50, 0xffff0000);
+        pixel(SvgRenderer.render(discFromTo, 100, 100, 300, false, false), 50, 50, 0xff0000ff);
+
+        var discBy = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect x="0" y="40" width="20" height="20" fill="red">
+                    <animate attributeName="x" from="0" by="50" dur="1s" calcMode="discrete" keyTimes="0;0.2" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(discBy, 100, 100, 150, false, false), 10, 50, 0xffff0000);
+        pixel(SvgRenderer.render(discBy, 100, 100, 300, false, false), 60, 50, 0xffff0000);
     }
 
     private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {

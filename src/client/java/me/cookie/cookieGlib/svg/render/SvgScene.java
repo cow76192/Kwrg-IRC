@@ -87,14 +87,14 @@ public final class SvgScene {
     }
 
     /** 按线帽与拐角类型计算描边外扩量，圆角和斜切不再乘以 miterlimit 造成纹理膨胀。 */
-    static double strokePad(SvgStyle style) {
-        return strokePad(style, 0);
+    static double strokePad(SvgStyle style, double viewportDiagonal) {
+        return strokePad(style, viewportDiagonal, 0);
     }
 
-    static double strokePad(SvgStyle style, double extraWidth) {
+    static double strokePad(SvgStyle style, double viewportDiagonal, double extraWidth) {
         if ("none".equalsIgnoreCase(style.get("stroke", "none").trim())) return 0;
 
-        double width = Math.max(style.number("stroke-width", 1), extraWidth);
+        double width = Math.max(SvgNumbers.length(style.get("stroke-width"), viewportDiagonal, 1), extraWidth);
         if (!(width > 0)) return 0;
         String join = style.get("stroke-linejoin", "miter");
         String cap = style.get("stroke-linecap", "butt");
@@ -389,12 +389,13 @@ public final class SvgScene {
 
             var paint = special.style();
             var css = special.css();
-            baseStrokeWidth = paint.number("stroke-width", 1);
-            baseDashOffset = paint.number("stroke-dashoffset", 0);
+            double diagonal = viewport.diagonal();
+            baseStrokeWidth = viewport.strokeWidth(paint);
+            baseDashOffset = (float) viewport.strokeDashOffset(paint);
             boolean animatedPaint = css != null && css.changesPaint();
             boolean strokeOnly = animatedPaint && mask == null && "none".equals(paint.get("fill"))
                     && !"none".equals(paint.get("stroke", "none"));
-            maxWidth = strokeOnly ? Math.max(baseStrokeWidth, css.maxStrokeWidth()) : 0;
+            maxWidth = strokeOnly ? Math.max(baseStrokeWidth, css.maxStrokeWidth(diagonal)) : 0;
             // 细的纯色描边使用四档覆盖率采样。较宽的描边、半透明描边和复杂着色仍由软件绘制。
             strokeColor = strokeOnly && special.filter() == null && css.onlyPaintChange("stroke-width")
                     && maxWidth > 0 && maxWidth * tile.scale <= 4
@@ -403,7 +404,8 @@ public final class SvgScene {
                     && c.getAlpha() == 255
                     ? c : null;
             dash = strokeOnly && sigma > 0 && css.onlyPaintChange("stroke-dashoffset")
-                    ? SvgDashPath.compile(special.shape(), SvgRenderer.strokeOf(paint, special.pathScale(), special.shape()),
+                    ? SvgDashPath.compile(special.shape(),
+                            SvgRenderer.strokeOf(paint, special.pathScale(), special.shape(), viewport),
                             special.pathScale(), tile.toPixels()) : null;
             repaint = animatedPaint && strokeColor == null && dash == null;
         }
@@ -464,8 +466,8 @@ public final class SvgScene {
             SvgStyle sample = special.style().copy();
             for (int i = 0; i < 4; i++) {
                 sample.props().put("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
-                var image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sample,
-                        special.shape(), 1, special.pathScale(), viewport));
+                var image = tile.draw(g -> SvgRenderer.paintShape(g, document, sample,
+                        special.shape(), 1, special.pathScale(), viewport, 0L));
                 int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
                 int shift = ((2 - i) & 3) * 8;
                 for (int j = 0; j < pixels.length; j++) data[j] |= (pixels[j] >>> 24) << shift;
@@ -482,10 +484,10 @@ public final class SvgScene {
 
             boolean animated = special.css() != null && special.css().changesPaint();
             SvgStyle sampled = animated ? special.style().copy() : special.style();
-            if (animated) special.css().apply(sampled, time, null);
+            if (animated) special.css().apply(sampled, time, null, viewport.diagonal());
 
-            BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document.root(), sampled,
-                    special.shape(), 1, special.pathScale(), viewport));
+            BufferedImage image = tile.draw(g -> SvgRenderer.paintShape(g, document, sampled,
+                    special.shape(), 1, special.pathScale(), viewport, time));
             if (special.filter() == null || sigma > 0) return image;
             // 传入原始图形边界与瓦片对应的用户坐标矩形，避免对滤镜区域二次缩放或二次裁剪。
             Rectangle2D bufferRect = new Rectangle2D.Double(tile.x / tile.scale, tile.y / tile.scale,
@@ -499,11 +501,11 @@ public final class SvgScene {
             if (special == null || special.css() == null) return 0;
 
             if (dash != null) {
-                return (float) special.css().numberAt("stroke-dashoffset", time, baseDashOffset);
+                return (float) special.css().numberAt("stroke-dashoffset", time, baseDashOffset, viewport.diagonal());
             }
 
             if (strokeColor != null) {
-                double width = special.css().numberAt("stroke-width", time, baseStrokeWidth);
+                double width = special.css().numberAt("stroke-width", time, baseStrokeWidth, viewport.diagonal());
                 return (float) (4.0 * Math.max(0.0, width) / maxWidth);
             }
             return 0;
