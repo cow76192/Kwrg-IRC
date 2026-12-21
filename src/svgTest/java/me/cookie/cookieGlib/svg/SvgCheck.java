@@ -23,10 +23,12 @@ public final class SvgCheck {
         customProperties();
         computedTransforms();
         computedAnimationBases();
+        additiveNumericAnimations();
         implicitSmilTransforms();
         implicitCssTransforms();
         animation();
         animatedGeometry();
+        rectangleRadii();
         cssAnimation();
         strokeAndGlow();
         dashBudget();
@@ -318,6 +320,56 @@ public final class SvgCheck {
         pixel(moving.texture(1000), moving.width() / 2 + 20, moving.height() / 2, 0xffff0000);
     }
 
+    private static void additiveNumericAnimations() {
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <rect width="100" height="50" fill="black"/>
+                  <rect x="20" y="10" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="0" to="40" additive="sum" dur="1s" fill="freeze"/>
+                    <animate attributeName="width" values="0px;10%" additive="sum" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        var middle = SvgRenderer.render(moving, 100, 50, 500, false, false);
+        pixel(middle, 25, 15, 0xff000000);
+        pixel(middle, 40, 15, 0xffff0000);
+        pixel(middle, 54, 15, 0xffff0000);
+        pixel(middle, 55, 15, 0xff000000);
+        var scene = SvgScene.compile(moving, 100, 50);
+        check(scene != null && scene.layers().size() == 2, "叠加几何动画应支持局部重绘");
+        var tile = scene.layers().getLast();
+        var center = new Point2D.Double(tile.width() / 2.0, tile.height() / 2.0);
+        check(tile.at(1000).transform().transform(center, null).distance(50, 15) < .001,
+                "局部纹理应覆盖叠加后的完整范围 [20, 80]");
+        pixel(tile.texture(1000), tile.width() / 2 + 29, tile.height() / 2, 0xffff0000);
+
+        var fade = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="20" height="10" fill="red" style="opacity:20%">
+                    <animate attributeName="opacity" from=".1" by=".4" additive="sum" dur="1s"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(fade, 20, 10, 500, false, false), 10, 5, 0x80ff0000);
+        var opacity = SvgScene.compile(fade, 20, 10);
+        check(opacity != null && Math.abs(opacity.layers().getFirst().at(500).opacity() - .5) < .001,
+                "透明度轨道应将 from/by 的贡献叠加到计算样式上");
+
+        var stacked = SvgParser.parse("""
+                <svg viewBox="0 0 100 10">
+                  <rect x="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="10" to="30" dur="1s"/>
+                    <animate attributeName="x" values="5;15" additive="sum" dur="1s"/>
+                    <animate attributeName="x" by="20" additive="sum" dur="1s"/>
+                    <animate attributeName="width" to="20" additive="sum" dur="1s"/>
+                  </rect>
+                </svg>""");
+        var frame = SvgRenderer.render(stacked, 100, 10, 500, false, false);
+        // x = 20 + 10 + 10。仅有 by 或 to 时，起点已包含底层值。
+        pixel(frame, 39, 5, 0);
+        pixel(frame, 40, 5, 0xffff0000);
+        pixel(frame, 54, 5, 0xffff0000);
+        pixel(frame, 55, 5, 0);
+    }
+
     private static void implicitSmilTransforms() {
         String move = """
                 <svg viewBox="0 0 100 20">
@@ -442,6 +494,28 @@ public final class SvgCheck {
         pixel(frame, 2, 5, 0);
         pixel(frame, 10, 5, 0xff800080);
         pixel(SvgRenderer.render(doc, 20, 10, 1500, false, true), 2, 5, 0xff000000);
+    }
+
+    private static void rectangleRadii() {
+        String rect = """
+                <svg viewBox="0 0 100 100">
+                  <rect width="100" height="100" fill="red" %s/>
+                </svg>""";
+        for (String radii : new String[]{"rx='0' ry='20'", "rx='20' ry='0'", ""}) {
+            pixel(SvgRenderer.render(SvgParser.parse(rect.formatted(radii)), 100, 100), 3, 3, 0xffff0000);
+        }
+        for (String radius : new String[]{"rx='20'", "ry='20'"}) {
+            pixel(SvgRenderer.render(SvgParser.parse(rect.formatted(radius)), 100, 100), 3, 3, 0);
+        }
+        var animated = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect width="100" height="100" fill="red" ry="20">
+                    <animate attributeName="rx" from="20" to="0" dur="1s" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(animated, 100, 100, 0, false, false), 3, 3, 0);
+        pixel(SvgRenderer.render(animated, 100, 100, 1000, false, false), 3, 3, 0xffff0000);
+        pixel(SvgRenderer.render(animated, 100, 100, 1000, false, true), 3, 3, 0);
     }
 
     private static void animatedGeometry() {

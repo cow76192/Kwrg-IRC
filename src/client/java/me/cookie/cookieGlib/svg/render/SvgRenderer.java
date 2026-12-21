@@ -1281,14 +1281,16 @@ public final class SvgRenderer {
                     return null;
                 }
 
-                float rx = viewport.length(node, style, "rx", 0.0f);
+                // 仅缺省的半径继承另一轴，动画采样得到的 0 也应保留。
+                float rx = viewport.length(node, style, "rx", Double.NaN);
                 float ry = viewport.length(node, style, "ry", rx);
-                if (rx <= 0.0f && ry <= 0.0f) {
+                if (Float.isNaN(rx)) rx = ry;
+                if (!(rx > 0.0f && ry > 0.0f)) {
                     return new Rectangle2D.Float(x, y, w, h);
                 }
 
-                rx = Math.min(rx <= 0.0f ? ry : rx, w / 2.0f);
-                ry = Math.min(ry <= 0.0f ? rx : ry, h / 2.0f);
+                rx = Math.min(rx, w / 2.0f);
+                ry = Math.min(ry, h / 2.0f);
                 return new java.awt.geom.RoundRectangle2D.Float(x, y, w, h, rx * 2.0f, ry * 2.0f);
             }
             case "circle": {

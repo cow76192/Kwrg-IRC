@@ -80,7 +80,15 @@ public final class SvgAnimation {
                 value = base + " " + value;
             }
         } else {
-            value = animateAt(node, element, name, phase, discrete, lengthBasis.applyAsDouble(name), baseStyle);
+            double basis = lengthBasis.applyAsDouble(name);
+            String base = result.get(name);
+            if (base == null) base = defaultBase(node, name, basis, baseStyle);
+            value = animateAt(element, phase, discrete, basis, base);
+            double offset = additiveOffset(element, base, basis);
+            if (offset != 0.0 && Double.isFinite(offset)) {
+                double sum = offset + parseScalar(value, basis);
+                if (Double.isFinite(sum)) value = Double.toString(sum);
+            }
         }
         if (value != null) result.put(name, value);
     }
@@ -99,8 +107,21 @@ public final class SvgAnimation {
                 && (from != null || values != null || to == null);
     }
 
-    private static String animateAt(SvgNode node, SvgNode element, String target, double phase, boolean discrete,
-                                    double basis, SvgStyle baseStyle) {
+    // 仅有 to 或 by 时采样起点已包含底层值，只有显式的 from 或 values 需要额外叠加。
+    private static double additiveOffset(SvgNode element, String base, double basis) {
+        if (base == null || !"sum".equalsIgnoreCase(attr(element, "additive"))
+                || (attr(element, "from") == null && attr(element, "values") == null)) return 0.0;
+        return parseScalar(base, basis);
+    }
+
+    private static double parseScalar(String raw, double lengthBasis) {
+        if (raw == null) return Double.NaN;
+        if (Double.isFinite(lengthBasis)) return SvgNumbers.length(raw, lengthBasis, Double.NaN);
+        Double val = parseNumber(raw);
+        return val == null ? Double.NaN : val;
+    }
+
+    private static String animateAt(SvgNode element, double phase, boolean discrete, double basis, String underlying) {
         List<String> values = segments(attr(element, "values"));
         if (!values.isEmpty()) {
             List<Double> times = keyTimes(attr(element, "keyTimes"), values.size(), discrete);
@@ -113,7 +134,7 @@ public final class SvgAnimation {
         String from = attr(element, "from");
         String to = attr(element, "to");
         if (to != null) {
-            String base = from == null ? defaultBase(node, target, basis, baseStyle) : from;
+            String base = from == null ? underlying : from;
             if (base == null) return to;
             if (discrete) {
                 double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
@@ -123,7 +144,7 @@ public final class SvgAnimation {
         }
         String by = attr(element, "by");
         if (by != null) {
-            String baseRaw = from == null ? defaultBase(node, target, basis, baseStyle) : from;
+            String baseRaw = from == null ? underlying : from;
             double fraction;
             if (discrete) {
                 double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
@@ -473,45 +494,41 @@ public final class SvgAnimation {
                 return new Track(element, window, "number", new double[][]{{val}}, true);
             }
             if (!"animate".equals(tag)) return null;
+            String key = attr(element, "attributeName");
+            String underlying = key == null ? null : defaultBase(target, key, lengthBasis, baseStyle);
+            // 在构建关键帧时应用偏移，让局部纹理边界和实际采样使用同一范围。
+            double offset = additiveOffset(element, underlying, lengthBasis);
             List<String> values = segments(attr(element, "values"));
             if (!values.isEmpty()) {
                 double[][] points = new double[values.size()][1];
                 for (int i = 0; i < points.length; i++) {
-                    double val = parseScalar(values.get(i), lengthBasis);
+                    double val = parseScalar(values.get(i), lengthBasis) + offset;
                     if (!Double.isFinite(val)) return null;
                     points[i][0] = val;
                 }
                 return new Track(element, window, "number", points, false);
             }
-            String key = attr(element, "attributeName");
             String from = attr(element, "from"), to = attr(element, "to"), by = attr(element, "by");
+            String baseRaw = from == null ? underlying : from;
             if (to != null) {
-                String baseRaw = from == null ? defaultBase(target, key, lengthBasis, baseStyle) : from;
-                double endVal = parseScalar(to, lengthBasis);
+                double endVal = parseScalar(to, lengthBasis) + offset;
                 if (!Double.isFinite(endVal)) return null;
                 if (baseRaw == null) {
                     return new Track(element, window, "number", new double[][]{{endVal}}, false);
                 }
-                double startVal = parseScalar(baseRaw, lengthBasis);
+                double startVal = parseScalar(baseRaw, lengthBasis) + offset;
                 if (!Double.isFinite(startVal)) return null;
                 return new Track(element, window, "number", new double[][]{{startVal}, {endVal}}, false);
             }
             if (by != null) {
-                String baseRaw = from == null ? defaultBase(target, key, lengthBasis, baseStyle) : from;
                 double startVal = Double.isFinite(lengthBasis)
                         ? SvgNumbers.length(baseRaw, lengthBasis, 0) : parseScalar(baseRaw, Double.NaN);
+                startVal += offset;
                 double delta = parseScalar(by, lengthBasis);
                 if (!Double.isFinite(startVal) || !Double.isFinite(delta)) return null;
                 return new Track(element, window, "number", new double[][]{{startVal}, {startVal + delta}}, false);
             }
             return null;
-        }
-
-        private static double parseScalar(String raw, double lengthBasis) {
-            if (raw == null) return Double.NaN;
-            if (Double.isFinite(lengthBasis)) return SvgNumbers.length(raw, lengthBasis, Double.NaN);
-            Double val = parseNumber(raw);
-            return val == null ? Double.NaN : val;
         }
 
         private int pickSegment(double phase) {
