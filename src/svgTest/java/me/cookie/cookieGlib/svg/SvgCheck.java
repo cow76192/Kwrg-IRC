@@ -48,6 +48,7 @@ public final class SvgCheck {
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
         primitiveSubregions();
+        primitiveDistances();
         smilAndCssAnimationDetails();
         replaceTransformCompilation();
         clipRuleEvenOdd();
@@ -1797,6 +1798,58 @@ public final class SvgCheck {
         BufferedImage sprite = scene.layers().getFirst().raster(0);
         pixel(sprite, sprite.getWidth() / 2, sprite.getHeight() / 2, 0xffff0000);
         pixel(sprite, sprite.getWidth() * 3 / 4, sprite.getHeight() / 2, 0);
+    }
+
+    private static void primitiveDistances() {
+        String template = """
+                <svg viewBox="0 0 100 50">
+                  <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="50" %s>
+                    %s
+                  </filter>
+                  <rect x="12" y="12" width="40" height="20" fill="red" filter="url(#f)"/>
+                </svg>""";
+        String relative = "primitiveUnits='objectBoundingBox'";
+        String offset = template.formatted(relative, "<feOffset dx='.5' dy='-.25'/>");
+        BufferedImage shifted = SvgRenderer.render(SvgParser.parse(offset), 100, 50);
+        pixel(shifted, 31, 7, 0);
+        pixel(shifted, 32, 7, 0xffff0000);
+        pixel(shifted, 71, 26, 0xffff0000);
+        pixel(shifted, 72, 26, 0);
+        pixel(shifted, 32, 27, 0);
+        samePixels(offset, template.formatted("", "<feOffset dx='20' dy='-5'/>"),
+                "图元距离按对象宽高换算，不包含包围盒原点");
+        samePixels(offset, template.formatted(relative, "<feOffset dx='50%' dy='-25%'/>"),
+                "包围盒偏移的百分比与小数等价");
+
+        // 先将单值标准差展开到两个轴，再分别乘对象宽高和实际栅格倍率。
+        String scaled = template.replace("<rect ", "<rect transform='scale(.75 1.5)' ");
+        samePixels(scaled.formatted(relative, "<feGaussianBlur stdDeviation='.1'/>"),
+                scaled.formatted("", "<feGaussianBlur stdDeviation='4 2'/>"), "非方形对象的单值模糊");
+        samePixels(scaled.formatted(relative, "<feDropShadow dx='.25' dy='.2' stdDeviation='.05 .15'/>"),
+                scaled.formatted("", "<feDropShadow dx='10' dy='4' stdDeviation='2 3'/>"), "投影偏移和双轴模糊");
+        String small = template.replace("width=\"40\" height=\"20\"", "width='6' height='3'");
+        samePixels(small.formatted(relative, "<feDropShadow/>"),
+                small.formatted("", "<feDropShadow dx='12' dy='6' stdDeviation='12 6'/>"), "投影默认值沿用图元单位");
+
+        // 光晕着色器只支持两个方向相同的像素标准差。
+        String glow = """
+                <svg viewBox="0 0 100 50">
+                  <filter id="f" primitiveUnits="objectBoundingBox" x="-1" y="-1" width="3" height="3">
+                    <feGaussianBlur stdDeviation=".5" result="b"/>
+                    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <rect x="20" y="10" width="8" height="%d" filter="url(#f)">
+                    <animateTransform type="translate" from="0" to="10" dur="1s"/>
+                  </rect>
+                </svg>""";
+        var square = SvgScene.compile(SvgParser.parse(glow.formatted(8)), 200, 100);
+        check(square != null && square.layers().getFirst().sigma() == 8, "正方形对象的 GPU 光晕使用实际像素标准差");
+        var rectangle = SvgScene.compile(SvgParser.parse(glow.formatted(4)), 100, 50);
+        check(rectangle != null && rectangle.layers().getFirst().sigma() == 0
+                && !rectangle.layers().getFirst().repaint(), "双轴光晕预绘入静态纹理，保留 GPU 变换");
+        BufferedImage texture = rectangle.layers().getFirst().raster(0);
+        check((texture.getRGB(texture.getWidth() / 2 - 9, texture.getHeight() / 2) >>> 24) > 0,
+                "双轴模糊的预绘纹理在矩形左侧保留光晕");
     }
 
     private static void smilAndCssAnimationDetails() {

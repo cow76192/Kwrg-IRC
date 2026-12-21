@@ -142,7 +142,13 @@ public final class SvgScene {
                     if (mask == null) return false;
                 }
 
-                double blur = glowSigma(special.filter()) * tile.scale;
+                double blur = glowSigma(special.filter());
+                if (blur > 0 && SvgFilter.usesObjectBoxForPrimitives(special.filter())) {
+                    // 着色器共用一个模糊核。两轴标准差不同时由图层光栅化处理，变换仍在 GPU 合成。
+                    Rectangle2D bounds = special.shape().getBounds2D();
+                    blur = bounds.getWidth() == bounds.getHeight() ? blur * bounds.getWidth() : 0;
+                }
+                blur *= tile.scale;
                 if (blur >= 0.5 && blur <= 12.0) sigma = blur;
             }
 

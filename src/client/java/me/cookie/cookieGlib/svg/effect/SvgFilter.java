@@ -161,8 +161,12 @@ public final class SvgFilter {
         if (viewport == null || viewport.isEmpty()) viewport = buf;
         Rectangle2D region = region(filterNode, box, viewport);
         if (region.isEmpty() || !region.intersects(buf)) return new BufferedImage(width, height, IMAGE_TYPE);
-        boolean primitiveUserSpace = !"objectBoundingBox".equalsIgnoreCase(attr(filterNode, "primitiveUnits"));
+        boolean primitiveUserSpace = !usesObjectBoxForPrimitives(filterNode);
         Rectangle2D primitiveBounds = primitiveUserSpace ? viewport : box;
+        // 图元距离只受各轴长度影响，不加包围盒原点。图元子区域仍在局部坐标系中单独裁剪。
+        PrimitiveScale scale = primitiveUserSpace
+                ? new PrimitiveScale(scaleX, scaleY, viewport.getWidth(), viewport.getHeight())
+                : new PrimitiveScale(box.getWidth() * scaleX, box.getHeight() * scaleY, 1, 1);
 
         // 渲染帧外直接调用时也使用独立预算，确保任何入口都不会被长滤镜链拖垮。
         Budget budget = FRAME_BUDGET.get();
@@ -184,12 +188,12 @@ public final class SvgFilter {
             BufferedImage first = resolveInput(child, "in", results, previous, source);
 
             BufferedImage produced = switch (tag) {
-                case "fegaussianblur" -> blur(first, child, scaleX, scaleY, 0.0);
-                case "feoffset" -> shift(first, number(attr(child, "dx"), 0.0) * scaleX, number(attr(child, "dy"), 0.0) * scaleY);
+                case "fegaussianblur" -> blur(first, deviations(attr(child, "stdDeviation"), 0.0), scale);
+                case "feoffset" -> scale.offset(first, child, 0.0);
                 case "feflood" -> flood(child, width, height);
                 case "fecomposite" -> composite(first, resolveInput(child, "in2", results, previous, source), child);
                 case "femerge" -> merge(child, first, results, source);
-                case "fedropshadow" -> dropShadow(first, child, scaleX, scaleY);
+                case "fedropshadow" -> dropShadow(first, child, scale);
                 case "fecolormatrix" -> colorMatrix(first, child);
                 case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
                 default -> null;
@@ -270,10 +274,21 @@ public final class SvgFilter {
         return null;
     }
 
-    private static BufferedImage blur(BufferedImage input, SvgNode node, float scaleX, float scaleY, double defaultDeviation) {
-        double[] deviation = deviations(attr(node, "stdDeviation"), defaultDeviation);
-        double sigmaX = deviation[0] * scaleX;
-        double sigmaY = deviation[1] * scaleY;
+    public static boolean usesObjectBoxForPrimitives(SvgNode filter) {
+        return "objectBoundingBox".equalsIgnoreCase(attr(filter, "primitiveUnits"));
+    }
+
+    private record PrimitiveScale(double x, double y, double percentBasisX, double percentBasisY) {
+        BufferedImage offset(BufferedImage input, SvgNode node, double fallback) {
+            double dx = SvgNumbers.length(attr(node, "dx"), percentBasisX, fallback);
+            double dy = SvgNumbers.length(attr(node, "dy"), percentBasisY, fallback);
+            return shift(input, dx * x, dy * y);
+        }
+    }
+
+    private static BufferedImage blur(BufferedImage input, double[] deviation, PrimitiveScale scale) {
+        double sigmaX = deviation[0] * scale.x;
+        double sigmaY = deviation[1] * scale.y;
         if (sigmaX <= 0.0 && sigmaY <= 0.0) return copyOf(input);
 
         int width = input.getWidth();
@@ -415,14 +430,14 @@ public final class SvgFilter {
         }
         return result;
     }
-    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, float scaleX, float scaleY) {
+    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, PrimitiveScale scale) {
         // W3C Filter Effects 规范中 feDropShadow 的 dx、dy 与 stdDeviation 默认值均为 2。
         double[] deviation = deviations(attr(node, "stdDeviation"), 2.0);
         BufferedImage alpha = alphaOf(input);
-        BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, node, scaleX, scaleY, 2.0) : alpha;
+        BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, deviation, scale) : alpha;
 
         shadow = tint(shadow, color(node, "flood-color", Color.BLACK), opacity(attr(node, "flood-opacity"), 1.0));
-        shadow = shift(shadow, number(attr(node, "dx"), 2.0) * scaleX, number(attr(node, "dy"), 2.0) * scaleY);
+        shadow = scale.offset(shadow, node, 2.0);
 
         int[] top = pixelsOf(input), bottom = pixelsOf(shadow);
         for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);
