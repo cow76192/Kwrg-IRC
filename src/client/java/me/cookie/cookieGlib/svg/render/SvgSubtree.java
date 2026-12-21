@@ -209,6 +209,10 @@ final class SvgSubtree {
         }
 
         plan.mark(root, rootStyle);
+        // 隐藏组中的定义仍可被外部图层引用，分层时跳过该组会把动画固化在首帧。
+        for (SvgNode node : plan.moving) {
+            if ("stop".equals(node.tag()) || "clippath".equals(node.tag())) return null;
+        }
         Transform rootTransform = plan.makeTransform(null, base, null, null);
         if (!(rootTransform.maxScale > 0) || !Double.isFinite(rootTransform.maxScale)) {
             return null;

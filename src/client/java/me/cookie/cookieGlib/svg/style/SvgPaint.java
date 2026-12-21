@@ -2,6 +2,7 @@ package me.cookie.cookieGlib.svg.style;
 
 import me.cookie.cookieGlib.svg.SvgNode;
 import me.cookie.cookieGlib.svg.SvgNumbers;
+import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import java.awt.Color;
 import java.awt.LinearGradientPaint;
 import java.awt.MultipleGradientPaint;
@@ -11,7 +12,9 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class SvgPaint {
 
@@ -29,6 +32,11 @@ public final class SvgPaint {
 
     public static Paint of(SvgNode root, SvgStyle style, String raw, Rectangle2D bounds,
                            double viewportWidth, double viewportHeight) {
+        return of(root, style, raw, bounds, viewportWidth, viewportHeight, null);
+    }
+
+    public static Paint of(SvgNode root, SvgStyle style, String raw, Rectangle2D bounds,
+                           double viewportWidth, double viewportHeight, StopSampler sampler) {
         if (raw == null) {
             return null;
         }
@@ -39,7 +47,7 @@ public final class SvgPaint {
         }
 
         if (value.regionMatches(true, 0, "url(", 0, 4)) {
-            Paint paint = gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight);
+            Paint paint = gradient(root, style.rules(), value, bounds, viewportWidth, viewportHeight, sampler);
             if (paint != null) return paint;
             // 后备值只允许颜色或 none，避免递归解析一串无效的 url 引用。
             int close = value.indexOf(')', 4);
@@ -51,7 +59,7 @@ public final class SvgPaint {
     }
 
     private static Paint gradient(SvgNode root, List<SvgStyle.Rule> rules, String raw, Rectangle2D bounds,
-                                  double viewportWidth, double viewportHeight) {
+                                  double viewportWidth, double viewportHeight, StopSampler sampler) {
         String id = innerId(raw);
         if (id == null || root == null) {
             return null;
@@ -70,7 +78,7 @@ public final class SvgPaint {
             if (chain.contains(current) || !("lineargradient".equals(current.tag())
                     || "radialgradient".equals(current.tag()))) break;
             chain.add(current);
-            if (colors.isEmpty()) collectStops(current, rules, colors, stops);
+            if (colors.isEmpty()) collectStops(current, rules, colors, stops, sampler);
             String href = current.href();
             String trimmedHref = href == null ? null : href.trim();
             current = trimmedHref != null && trimmedHref.startsWith("#") ? root.index().get(trimmedHref.substring(1)) : null;
@@ -197,8 +205,36 @@ public final class SvgPaint {
         return (float) SvgNumbers.length(attribute(chain, key), basis, fallback);
     }
 
+    /** 同一帧中直接引用和通过 href 继承的渐变共享动态色标。 */
+    public static final class StopSampler {
+        private final long timeMs;
+        private final Map<SvgNode, SvgStyle> samples = new IdentityHashMap<>();
+        private int uses;
+
+        public StopSampler(long timeMs) {
+            this.timeMs = timeMs;
+        }
+
+        public int uses() {
+            return uses;
+        }
+
+        private SvgStyle sample(SvgNode child, SvgStyle parent, List<SvgStyle.Rule> rules) {
+            // 延迟开始的动画和同帧缓存命中也要计入当前图层的动态依赖。
+            uses++;
+            return samples.computeIfAbsent(child, stop -> {
+                SvgStyle base = SvgStyle.of(parent, stop, rules, Map.of());
+                var overrides = SvgAnimation.overrides(stop, timeMs, key -> switch (key) {
+                    case "offset", "stop-opacity" -> 1.0;
+                    default -> Double.NaN;
+                }, base);
+                return overrides.isEmpty() ? base : SvgStyle.of(parent, stop, rules, overrides);
+            });
+        }
+    }
+
     private static void collectStops(SvgNode gradient, List<SvgStyle.Rule> rules,
-                                     List<Color> colors, List<Float> stops) {
+                                     List<Color> colors, List<Float> stops, StopSampler sampler) {
         if (gradient.children().stream().noneMatch(child -> "stop".equals(child.tag()))) return;
         SvgStyle parent = SvgStyle.definition(gradient, rules);
         for (SvgNode child : gradient.children()) {
@@ -206,13 +242,10 @@ public final class SvgPaint {
                 continue;
             }
 
-            float offset = 0.0f;
-            String rawOffset = child.attribute("offset");
-            if (rawOffset != null) {
-                offset = (float) Math.clamp(SvgNumbers.length(rawOffset.trim(), 1.0, 0.0), 0.0, 1.0);
-            }
-
-            SvgStyle stop = SvgStyle.of(parent, child, rules, java.util.Map.of());
+            SvgStyle stop = sampler != null && SvgAnimation.animated(child)
+                    ? sampler.sample(child, parent, rules) : SvgStyle.of(parent, child, rules, Map.of());
+            String rawOffset = stop.get("offset", child.attribute("offset"));
+            float offset = (float) Math.clamp(SvgNumbers.length(rawOffset, 1.0, 0.0), 0.0, 1.0);
             Color color = stop.color("stop-color", Color.BLACK);
             int a = Math.round(color.getAlpha() * stop.opacity("stop-opacity", 1.0f));
             colors.add(new Color(color.getRed(), color.getGreen(), color.getBlue(), a));

@@ -35,6 +35,11 @@ public final class SvgAnimation {
     }
 
     public static Map<String, String> overrides(SvgNode node, long timeMs, ToDoubleFunction<String> lengthBasis) {
+        return overrides(node, timeMs, lengthBasis, null);
+    }
+
+    public static Map<String, String> overrides(SvgNode node, long timeMs, ToDoubleFunction<String> lengthBasis,
+                                                 SvgStyle baseStyle) {
         Map<String, String> result = new LinkedHashMap<>();
         List<SvgNode> kids;
         try {
@@ -44,7 +49,7 @@ public final class SvgAnimation {
         }
         for (SvgNode child : kids) {
             try {
-                apply(node, child, timeMs, result, lengthBasis);
+                apply(node, child, timeMs, result, lengthBasis, baseStyle);
             } catch (RuntimeException error) {
                 continue;
             }
@@ -53,7 +58,7 @@ public final class SvgAnimation {
     }
 
     private static void apply(SvgNode node, SvgNode element, long timeMs, Map<String, String> result,
-                              ToDoubleFunction<String> lengthBasis) {
+                              ToDoubleFunction<String> lengthBasis, SvgStyle baseStyle) {
         String kind = tag(element);
         if (!isAnimation(kind)) return;
         Window window = windowOf(element);
@@ -70,7 +75,7 @@ public final class SvgAnimation {
         } else if (transform) {
             value = transformValue(attr(element, "type"), transformAt(element, phase, discrete));
         } else {
-            value = animateAt(node, element, name, phase, discrete, lengthBasis.applyAsDouble(name));
+            value = animateAt(node, element, name, phase, discrete, lengthBasis.applyAsDouble(name), baseStyle);
         }
         if (value == null) return;
         if (transform) {
@@ -87,7 +92,7 @@ public final class SvgAnimation {
     }
 
     private static String animateAt(SvgNode node, SvgNode element, String target, double phase, boolean discrete,
-                                    double basis) {
+                                    double basis, SvgStyle baseStyle) {
         List<String> values = segments(attr(element, "values"));
         if (!values.isEmpty()) {
             List<Double> times = keyTimes(attr(element, "keyTimes"), values.size(), discrete);
@@ -98,6 +103,11 @@ public final class SvgAnimation {
             return interpolate(values.get(index), values.get(index + 1), fraction, false, basis);
         }
         String from = attr(element, "from");
+        // 未指定起点时，样式表和内联样式计算出的值优先于原始属性。
+        if (from == null && baseStyle != null) {
+            from = baseStyle.get(target);
+            if ("currentcolor".equalsIgnoreCase(from)) from = baseStyle.get("color");
+        }
         String to = attr(element, "to");
         if (to != null) {
             String base = from == null ? defaultBase(node, target, basis) : from;
@@ -125,11 +135,12 @@ public final class SvgAnimation {
     private static String defaultBase(SvgNode node, String target, double basis) {
         String existing = attr(node, target);
         if (existing != null) return existing;
-        if (Double.isFinite(basis)) return "0";
         if ("opacity".equals(target) || "fill-opacity".equals(target)
                 || "stroke-opacity".equals(target) || "stop-opacity".equals(target)) {
             return "1";
         }
+        if ("stop-color".equals(target)) return "black";
+        if (Double.isFinite(basis)) return "0";
         return null;
     }
 

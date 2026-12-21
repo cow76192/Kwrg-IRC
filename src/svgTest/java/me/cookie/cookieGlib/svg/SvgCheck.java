@@ -30,7 +30,9 @@ public final class SvgCheck {
         gradientTransforms();
         gradientReferences();
         gradientPercentages();
+        animatedGradientStops();
         objectBoxClips();
+        nestedClips();
         animatedClips();
         maskAnimationAndColor();
         objectBoxMasks();
@@ -1026,6 +1028,156 @@ public final class SvgCheck {
         int rgb = texture.getRGB(texture.getWidth() / 2, texture.getHeight() / 2);
         check((rgb >>> 24) == 255 && Math.abs((rgb >> 16 & 255) - (rgb & 255)) < 8,
                 "图层渐变以 SVG 视口而非纹理宽度为基准");
+    }
+
+    private static void animatedGradientStops() {
+        var document = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <defs>
+                    <linearGradient id="base">
+                      <stop offset="0" stop-color="red">
+                        <animate attributeName="stop-color" from="red" to="blue" dur="1s" fill="freeze"/>
+                      </stop>
+                      <stop offset="1" stop-color="red">
+                        <animate attributeName="stop-color" from="red" to="blue" dur="1s" fill="freeze"/>
+                      </stop>
+                    </linearGradient>
+                    <linearGradient id="g" href="#base"/>
+                  </defs>
+                  <g opacity=".5"><rect width="20" height="10" fill="url(#g)"/></g>
+                </svg>""");
+        check(SvgScene.compile(document, 20, 10) == null, "引用动态色标的渐变不能烘焙进静态纹理");
+        var playback = new SvgRenderer.Playback(document, 20, 10);
+        pixel(playback.frame(0), 10, 5, 0x80ff0000);
+        pixel(playback.frame(1000), 10, 5, 0x800000ff);
+        pixel(playback.frame(500), 10, 5, 0x80800080);
+        pixel(SvgRenderer.render(document, 20, 10, 1000, false, true), 10, 5, 0x80ff0000);
+
+        var radial = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <radialGradient id="g">
+                    <stop stop-color="red">
+                      <animate attributeName="offset" from="0%" to="1" dur="1s"/>
+                      <animate attributeName="stop-opacity" to="0%" dur="1s"/>
+                    </stop>
+                    <stop offset="100%" stop-color="blue"/>
+                  </radialGradient>
+                  <rect width="20" height="10" fill="url(#g)"/>
+                </svg>""");
+        var middle = SvgRenderer.render(radial, 20, 10, 500, false, false);
+        pixel(middle, 10, 5, 0x80ff0000);
+        pixel(middle, 14, 5, 0x80ff0000);
+        pixel(middle, 0, 5, 0xff0000ff);
+
+        var delayed = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <g display="none">
+                    <linearGradient id="g"><stop stop-color="red">
+                      <set attributeName="stop-color" to="blue" begin=".2s" dur="1s"/>
+                    </stop></linearGradient>
+                  </g>
+                  <g opacity=".5"><rect width="6" height="10" fill="url(#g)"/></g>
+                  <g opacity=".5"><rect x="7" width="6" height="10" fill="url(#g)"/></g>
+                  <g opacity=".5"><rect x="14" width="6" height="10" fill="lime"/></g>
+                </svg>""");
+        check(SvgScene.compile(delayed, 20, 10) == null, "隐藏祖先不能屏蔽外部引用的色标动画");
+        playback = new SvgRenderer.Playback(delayed, 20, 10);
+        pixel(playback.frame(0), 10, 5, 0x80ff0000);
+        check(playback.cachedPixels() > 200, "动态色标不影响无关静态图层的缓存");
+        var active = playback.frame(500);
+        pixel(active, 3, 5, 0x800000ff);
+        pixel(active, 10, 5, 0x800000ff);
+        pixel(active, 17, 5, 0x8000ff00);
+        pixel(playback.frame(1300), 10, 5, 0x80ff0000);
+
+        var styled = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <linearGradient id="g">
+                    <stop style="stop-color:red;stop-opacity:60%">
+                      <animate attributeName="stop-color" to="blue" dur="1s"/>
+                      <animate attributeName="stop-opacity" to=".4" dur="1s"/>
+                    </stop>
+                  </linearGradient>
+                  <rect width="20" height="10" fill="url(#g)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(styled, 20, 10, 500, false, false), 10, 5, 0x80800080);
+    }
+
+    private static void nestedClips() {
+        var image = render("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="left"><rect width="10" height="10"/></clipPath>
+                  <clipPath id="top"><rect width="20" height="6"/></clipPath>
+                  <clipPath id="c" clip-path="url(#top)">
+                    <rect x="18" width="2" height="10"/>
+                    <rect width="20" height="10" clip-path="url(#left)"/>
+                  </clipPath>
+                  <rect width="20" height="10" fill="red" clip-path="url(#c)"/>
+                </svg>""");
+        pixel(image, 5, 5, 0xffff0000);
+        pixel(image, 15, 5, 0);
+        pixel(image, 19, 5, 0xffff0000);
+        pixel(image, 5, 8, 0);
+
+        image = render("""
+                <svg viewBox="0 0 20 10">
+                  <defs>
+                    <clipPath id="half" clipPathUnits="objectBoundingBox"><rect width="50%" height="1"/></clipPath>
+                    <clipPath id="top"><rect width="20" height="5"/></clipPath>
+                    <rect id="shape" transform="translate(2 0)" width="10" height="10" clip-path="url(#half)"/>
+                    <clipPath id="c"><use href="#shape" x="4" clip-path="url(#top)"/></clipPath>
+                  </defs>
+                  <rect width="20" height="10" fill="red" clip-path="url(#c)"/>
+                </svg>""");
+        pixel(image, 5, 2, 0);
+        pixel(image, 10, 2, 0xffff0000);
+        pixel(image, 11, 2, 0);
+        pixel(image, 8, 6, 0);
+
+        image = render("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="a"><rect width="20" height="10" clip-path="url(#b)"/></clipPath>
+                  <clipPath id="b"><rect width="20" height="10" clip-path="url(#a)"/></clipPath>
+                  <clipPath id="unit"><rect width="2" height="10"/></clipPath>
+                  <clipPath id="c">
+                    <rect width="20" height="10" clip-path="url(#a)"/>
+                    <rect width="20" height="10" clip-path="url(#unit)"/>
+                    <g transform="translate(8 0)" clip-path="url(#unit)"><rect width="12" height="10"/></g>
+                  </clipPath>
+                  <rect width="20" height="10" fill="red" clip-path="url(#c)"/>
+                </svg>""");
+        pixel(image, 1, 5, 0xffff0000);
+        pixel(image, 9, 5, 0xffff0000);
+        pixel(image, 11, 5, 0);
+
+        var scene = SvgScene.compile(SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <clipPath id="edges"><rect width="5" height="10"/><rect x="15" width="5" height="10"/></clipPath>
+                  <clipPath id="c"><rect width="20" height="10" clip-path="url(#edges)"/></clipPath>
+                  <g clip-path="url(#c)">
+                    <rect width="20" height="10" fill="red">
+                      <animateTransform type="translate" from="0 0" to="2 0" dur="1s"/>
+                    </rect>
+                  </g>
+                </svg>"""), 20, 10);
+        check(scene != null && scene.layers().getFirst().mask() != null, "静态嵌套裁剪保留 GPU 蒙版");
+        var mask = scene.layers().getFirst().mask();
+        pixel(mask, mask.getWidth() / 2, mask.getHeight() / 2, 0);
+        pixel(mask, mask.getWidth() / 8, mask.getHeight() / 2, 0xffffffff);
+
+        // 无环引用也可能逐层放大，所有分支必须共享一次裁剪的预算。
+        CompletableFuture.runAsync(() -> {
+            var xml = new StringBuilder("<svg viewBox='0 0 20 10'>"
+                    + "<clipPath id='c0'><rect width='10' height='10'/></clipPath>");
+            for (int i = 1; i <= 12; i++) {
+                xml.append("<clipPath id='c").append(i).append("'>")
+                        .append(("<rect width='20' height='10' clip-path='url(#c" + (i - 1) + ")'/>").repeat(4))
+                        .append("</clipPath>");
+            }
+            var clipped = render(xml.append("<rect width='20' height='10' fill='red' clip-path='url(#c12)'/></svg>").toString());
+            pixel(clipped, 5, 5, 0xffff0000);
+            pixel(clipped, 15, 5, 0);
+        }).orTimeout(3, TimeUnit.SECONDS).join();
     }
 
     private static void animatedClips() {

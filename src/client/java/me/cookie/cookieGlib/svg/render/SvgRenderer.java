@@ -193,6 +193,7 @@ public final class SvgRenderer {
     private static BufferedImage render(SvgParser.Document document, BufferedImage image, long timeMs,
                                         boolean cropWidth, boolean skipAnimation, Playback playback) {
         SKIP_ANIMATION.set(skipAnimation);
+        if (!skipAnimation && document.animated()) RESOURCES.get().stops = new SvgPaint.StopSampler(timeMs);
         USE_EXPANSIONS.get()[0] = 0;
         MASK_APPLIES.get()[0] = 0;
 
@@ -608,6 +609,7 @@ public final class SvgRenderer {
                 boolean record = playback != null && !playback.recorded;
                 var before = record ? Playback.Budget.current() : null;
                 FrameResources resources = RESOURCES.get();
+                int stopUses = resources.stops == null ? 0 : resources.stops.uses();
                 long areaPixels = (long) Math.ceil(area.getWidth()) * (long) Math.ceil(area.getHeight());
                 long reserved = hasMask ? 2 * areaPixels : areaPixels;
                 if (localFilter != null) reserved += (long) localFilter.width * localFilter.height;
@@ -619,7 +621,10 @@ public final class SvgRenderer {
                 } finally {
                     resources.liveLayerPixels -= reserved;
                 }
-                if (record) playback.remember(node, effected, before);
+                // 色标可定义在图层之外，只缓存没有使用动态色标的图层。
+                if (record && (resources.stops == null || resources.stops.uses() == stopUses)) {
+                    playback.remember(node, effected, before);
+                }
             }
             g.setTransform(new AffineTransform());
             // 整组只混合一次，避免为透明度再复制一张同尺寸的中间纹理。
@@ -985,7 +990,8 @@ public final class SvgRenderer {
         String id = SvgPaint.innerId(raw);
         SvgNode pattern = root == null || id == null ? null : root.index().get(id);
         if (pattern == null || !"pattern".equals(pattern.tag())) {
-            return SvgPaint.of(root, style, raw, bounds, viewport.width, viewport.height);
+            return SvgPaint.of(root, style, raw, bounds, viewport.width, viewport.height,
+                    pattern == null ? null : RESOURCES.get().stops);
         }
 
         Map<SvgNode, Paint> cache = PATTERNS.get();
@@ -1493,6 +1499,7 @@ public final class SvgRenderer {
     // 只阻止当前引用链内的循环，允许同级实例复用。同一帧的绘制和测量共享位图解码结果。
     private static final class FrameResources {
         private long liveLayerPixels;
+        private SvgPaint.StopSampler stops;
         private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<String, BufferedImage> images = new HashMap<>();
         private long remaining = MAX_DECODED_PIXELS;
@@ -1537,30 +1544,16 @@ public final class SvgRenderer {
     }
 
     static Shape clipShape(SvgParser.Document document, SvgNode target, SvgStyle style, Viewport viewport, long timeMs) {
+        SvgNode clip = clipReference(document, style);
+        if (clip == null) return null;
+        return new ClipTraversal(document, timeMs).resolveClip(clip, target, style, viewport, new AffineTransform(), 0);
+    }
+
+    private static SvgNode clipReference(SvgParser.Document document, SvgStyle style) {
         String raw = style.get("clip-path");
-        if (raw == null || !raw.trim().regionMatches(true, 0, "url(", 0, 4)) {
-            return null;
-        }
-
-        SvgNode clipNode = resolve(document, raw);
-        if (clipNode == null || !"clippath".equals(clipNode.tag())) {
-            return null;
-        }
-
-        Area area = new Area();
-        AffineTransform transform = new AffineTransform();
-        if ("objectBoundingBox".equals(clipNode.attribute("clipPathUnits"))) {
-            if (target == null) return null;
-            Rectangle2D box = objectBounds(document, target, style, viewport, timeMs, 0, new int[]{SvgParser.MAX_NODES});
-            if (box == null || box.isEmpty()) return area;
-            // 外层绘制已应用目标自身的变换，裁剪只需从单位方框映射到局部几何边界。
-            transform.translate(box.getX(), box.getY());
-            transform.scale(box.getWidth(), box.getHeight());
-            viewport = new Viewport(1, 1, viewport.scale);
-        }
-        // 从 clipPath 定义处继承样式与变量，确保 clip-rule 与 display 在子几何和 use 引用中生效。
-        collectClip(document, clipNode, null, area, transform, viewport, timeMs, 0);
-        return area;
+        if (raw == null || !raw.trim().regionMatches(true, 0, "url(", 0, 4)) return null;
+        SvgNode clip = resolve(document, raw);
+        return clip != null && "clippath".equals(clip.tag()) ? clip : null;
     }
 
     // 只计入几何本身，不把描边、滤镜和嵌套裁剪的范围算进包围盒。
@@ -1621,54 +1614,88 @@ public final class SvgRenderer {
         return result;
     }
 
-    private static void collectClip(SvgParser.Document document, SvgNode node, SvgStyle parentStyle, Area area,
-                                    AffineTransform parent, Viewport viewport, long timeMs, int depth) {
-        if (depth > MAX_NESTING) return;
+    private static final class ClipTraversal {
+        private final SvgParser.Document document;
+        private final long timeMs;
+        // 同一次裁剪的所有分支共享展开和测量预算，循环检测只跟踪当前引用链。
+        private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final int[] boundsRemaining = {SvgParser.MAX_NODES};
+        private int remaining = SvgParser.MAX_NODES;
 
-        Map<String, String> overrides = sample(node, timeMs, viewport);
-        SvgStyle nodeStyle = parentStyle == null ? SvgStyle.definition(node, document.rules(), overrides)
-                : SvgStyle.of(parentStyle, node, document.rules(), overrides);
-        if (!nodeStyle.displayed()) return;
-
-        AffineTransform current = parent;
-        AffineTransform local = localTransform(document, node, nodeStyle, overrides, timeMs);
-        if (local != null) {
-            current = new AffineTransform(parent);
-            current.concatenate(local);
+        ClipTraversal(SvgParser.Document document, long timeMs) {
+            this.document = document;
+            this.timeMs = timeMs;
         }
 
-        if ("use".equals(node.tag())) {
-            SvgNode target = resolve(document, node.href());
-            if (target == null) return;
-
-            Map<String, String> targetOverrides = sample(target, timeMs, viewport);
-            SvgStyle targetStyle = SvgStyle.of(nodeStyle, target, document.rules(), targetOverrides);
-            if (!targetStyle.visible()) return;
-
-            // 裁剪时只引用几何图形，避免沿 use 引用链递归解析。
-            current = new AffineTransform(current);
-            current.translate(viewport.length(node, nodeStyle, "x", 0), viewport.length(node, nodeStyle, "y", 0));
-
-            AffineTransform transform = localTransform(document, target, targetStyle, targetOverrides, timeMs);
-            if (transform != null) current.concatenate(transform);
-
-            Shape geometry = shapeOf(target, viewport, targetStyle);
-            if (geometry != null) {
-                Shape ruled = windingShape(geometry, targetStyle, "clip-rule");
-                area.add(new Area(current.createTransformedShape(ruled)));
+        Area resolveClip(SvgNode clip, SvgNode target, SvgStyle style, Viewport viewport,
+                         AffineTransform parent, int depth) {
+            Area area = new Area();
+            if (depth > MAX_NESTING || remaining <= 0 || !active.add(clip)) return area;
+            try {
+                AffineTransform transform = parent;
+                if ("objectBoundingBox".equals(clip.attribute("clipPathUnits"))) {
+                    if (target == null) return null;
+                    Rectangle2D box = objectBounds(document, target, style, viewport, timeMs, 0, boundsRemaining);
+                    if (box == null || box.isEmpty()) return area;
+                    // 目标自身的变换已计入父矩阵，只需从单位方框映射到局部几何边界。
+                    transform = new AffineTransform(parent);
+                    transform.translate(box.getX(), box.getY());
+                    transform.scale(box.getWidth(), box.getHeight());
+                    viewport = new Viewport(1, 1, viewport.scale);
+                }
+                collect(clip, null, area, transform, viewport, depth, false);
+                return area;
+            } finally {
+                active.remove(clip);
             }
-            return;
         }
 
-        Shape shape = nodeStyle.visible() ? shapeOf(node, viewport, nodeStyle) : null;
-        if (shape != null) {
-            Shape ruled = windingShape(shape, nodeStyle, "clip-rule");
-            area.add(new Area(current.createTransformedShape(ruled)));
-        }
+        private void collect(SvgNode node, SvgStyle parentStyle, Area destination, AffineTransform parent,
+                             Viewport viewport, int depth, boolean viaUse) {
+            if (depth > MAX_NESTING || remaining <= 0) return;
+            remaining--;
 
-        for (SvgNode child : node.children()) {
-            if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
-            collectClip(document, child, nodeStyle, area, current, viewport, timeMs, depth + 1);
+            Map<String, String> overrides = sample(node, timeMs, viewport);
+            SvgStyle style = parentStyle == null ? SvgStyle.definition(node, document.rules(), overrides)
+                    : SvgStyle.of(parentStyle, node, document.rules(), overrides);
+            if (!style.displayed()) return;
+
+            AffineTransform current = parent;
+            AffineTransform local = localTransform(document, node, style, overrides, timeMs);
+            if (local != null) {
+                current = new AffineTransform(parent);
+                current.concatenate(local);
+            }
+
+            // 只对当前节点的贡献求交，不能裁掉已经合并的兄弟图形。
+            SvgNode nested = clipReference(document, style);
+            Area area = nested == null ? destination : new Area();
+            if (!viaUse && "use".equals(node.tag())) {
+                SvgNode target = resolve(document, node.href());
+                if (target == null) return;
+                AffineTransform translated = new AffineTransform(current);
+                translated.translate(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0));
+                collect(target, style, area, translated, viewport, depth + 1, true);
+            } else {
+                Shape shape = style.visible() ? shapeOf(node, viewport, style) : null;
+                if (shape != null) {
+                    Shape ruled = windingShape(shape, style, "clip-rule");
+                    area.add(new Area(current.createTransformedShape(ruled)));
+                }
+                // 裁剪中的 use 只展开直接引用的几何图形。
+                if (!viaUse) {
+                    for (SvgNode child : node.children()) {
+                        if (remaining <= 0) break;
+                        if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
+                        collect(child, style, area, current, viewport, depth + 1, false);
+                    }
+                }
+            }
+
+            if (nested != null && !area.isEmpty()) {
+                area.intersect(resolveClip(nested, node, style, viewport, current, depth + 1));
+                destination.add(area);
+            }
         }
     }
 
