@@ -212,7 +212,7 @@ public class IrcClient {
                         continue;
                     }
 
-                    if (LOGGER.isInfoEnabled()) {
+                    if (LOGGER.isInfoEnabled() && !rawJson.contains("\"private_message\"")) {
                         String logText = rawJson;
                         if (logText.contains("\"data\"")) {
                             logText = logText.replaceAll("\"data\"\\s*:\\s*\"[^\"]+\"", "\"data\":\"<Base64 Image Omitted>\"");
@@ -335,6 +335,22 @@ public class IrcClient {
             ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
             connect();
         }
+    }
+
+    /** 按在线玩家名私发原文，不应用频道、聊天装饰或快捷替换。 */
+    public static void sendMessageTo(String targetPlayer, String content) {
+        if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return;
+        if (!isRunning) {
+            ChatNotifier.sendInChatScreen("§c[IRC] 私信未发送：未连接至 IRC 服务器，正在尝试连接...");
+            connect();
+            return;
+        }
+
+        JsonObject json = new JsonObject();
+        json.addProperty("type", "private_message");
+        json.addProperty("target", targetPlayer.strip());
+        json.addProperty("content", content);
+        sendRaw(GSON.toJson(json));
     }
 
     public static void sendPlayEffect(String targetPlayer, String itemId) {

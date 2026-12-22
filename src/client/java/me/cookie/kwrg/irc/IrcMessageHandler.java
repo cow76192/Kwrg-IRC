@@ -132,6 +132,18 @@ public class IrcMessageHandler {
             String type = obj.has("type") ? obj.get("type").getAsString() : "chat";
             Minecraft mc = Minecraft.getInstance();
 
+            if ("private_message".equals(type)) {
+                if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
+                            + " §7» §r" + obj.get("content").getAsString());
+                }
+                return;
+            }
+            if ("private_message_failed".equals(type)) {
+                ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
+                return;
+            }
+
             if ("typing".equalsIgnoreCase(type) || "player_typing".equalsIgnoreCase(type)) {
                 String user = obj.has("username") ? obj.get("username").getAsString() : "";
                 if (user.isBlank() || user.equalsIgnoreCase(mc.getUser().getName())) {
