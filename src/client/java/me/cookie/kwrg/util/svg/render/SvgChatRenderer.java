@@ -51,7 +51,7 @@ public final class SvgChatRenderer {
     public static void clear() {
         MESSAGES.clear();
         ACTIVE.clear();
-        SvgImage.Draft.clear();
+        SvgImage.Draft.clearSession();
         reportedDrawError = false;
         COMPOSITOR.close();
     }

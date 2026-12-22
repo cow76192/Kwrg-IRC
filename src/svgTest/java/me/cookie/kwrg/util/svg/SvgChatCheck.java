@@ -17,13 +17,14 @@ public final class SvgChatCheck {
         try {
             ChatTextCheck.run();
             draft();
+            clipboard();
             history();
             protocol();
             ordering();
             scrolling();
             island();
         } finally {
-            SvgImage.Draft.clear();
+            SvgImage.Draft.clearSession();
             SvgImage.History.clear();
         }
     }
@@ -83,6 +84,53 @@ public final class SvgChatCheck {
 
         JsonObject plain = encode(SvgMessage.fromDraft("手打[svg]"));
         check(!plain.has("svg") && plain.get("content").getAsString().equals("手打[svg]"), "普通文字不带载荷");
+    }
+
+    private static void clipboard() {
+        SvgImage a = SvgImage.of(SMALL);
+        SvgImage b = SvgImage.of(LARGE);
+        String marker = SvgImage.Draft.put(a, "左右");
+        SvgImage.Draft.copySelection(marker);
+        SvgImage.Draft.retain("左右");
+        check(!SvgImage.Draft.has() && SvgImage.Draft.looksLikeSvg(marker),
+                "剪切后草稿清空，剪贴板仍按图片处理并拦截长按连发");
+        SvgMessage cut = SvgImage.Draft.copiedSelection(marker);
+        check(cut != null && cut.images().equals(List.of(a)), "剪切保留图片载荷");
+        String pasted = SvgImage.Draft.insert(cut, "左右");
+        String moved = "左右" + pasted;
+        SvgImage.Draft.retain(moved);
+        JsonObject sent = encode(SvgMessage.fromDraft(moved));
+        check(sent.get("content").getAsString().equals("左右[svg]") && sent.has("svg"),
+                "移动图片后发送占位符与载荷，不泄漏私有区字符");
+
+        String other = SvgImage.Draft.put(b, moved);
+        String selection = "前[svg]" + other + "中" + pasted + "后";
+        SvgImage.Draft.copySelection(selection);
+        SvgImage.Draft.copySelection("");
+        String outside = SvgImage.Draft.restore(new SvgMessage(List.of("", ""), List.of(b)));
+        SvgMessage copied = SvgImage.Draft.copiedSelection(selection);
+        check(copied != null && copied.text().equals(List.of("前[svg]", "中", "后"))
+                && copied.images().equals(List.of(b, a)), "复制图文选区保留图片顺序和手打的占位符");
+        String first = SvgImage.Draft.insert(copied, outside);
+        String mixed = first + outside;
+        SvgImage.Draft.retain(mixed);
+        check(SvgMessage.fromDraft(mixed).images().equals(List.of(b, a, b)),
+                "粘贴保留选区外的图片");
+        SvgImage.Draft.retain(first);
+        String second = SvgImage.Draft.insert(SvgImage.Draft.copiedSelection(selection), first);
+        check(!first.equals(second) && SvgMessage.fromDraft(first + second).images().equals(List.of(b, a, b, a)),
+                "重复粘贴使用独立标记，可分别删除");
+        SvgImage.Draft.retain(second);
+        check(SvgMessage.fromDraft(second).equals(copied), "删除第一份副本后另一份仍完整");
+        check(SvgImage.Draft.copiedSelection("普通文字") == null && !SvgImage.Draft.looksLikeSvg(selection),
+                "剪贴板改变后旧载荷失效");
+        SvgImage.Draft.copySelection(second);
+        SvgImage.Draft.copySelection("[svg]");
+        check(!SvgImage.Draft.looksLikeSvg(second) && !SvgImage.Draft.looksLikeSvg("[svg]"),
+                "复制普通文字覆盖旧快照，不影响普通文本粘贴");
+        SvgImage.Draft.copySelection(second);
+        SvgImage.Draft.clearSession();
+        check(!SvgImage.Draft.has() && !SvgImage.Draft.looksLikeSvg(second), "断开连接后释放草稿和剪贴板载荷");
     }
 
     private static void history() {

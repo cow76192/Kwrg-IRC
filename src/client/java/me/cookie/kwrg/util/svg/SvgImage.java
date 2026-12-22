@@ -33,6 +33,9 @@ public final class SvgImage {
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
         private static final Map<Character, SvgImage> images = new HashMap<>();
         private static char next = '\uE000';
+        private static Selection copied;
+
+        private record Selection(String text, SvgMessage message) {}
 
         private Draft() {
         }
@@ -59,6 +62,19 @@ public final class SvgImage {
             if (!has()) return null;
             SvgMessage message = SvgMessage.fromDraft(text);
             return message.images().isEmpty() ? null : message;
+        }
+
+        /** 在原版剪切删除选区前保存图文快照。空选区不会改写系统剪贴板。 */
+        public static void copySelection(String text) {
+            if (text.isEmpty()) return;
+            SvgMessage message = snapshot(text);
+            copied = message == null ? null : new Selection(text, message);
+        }
+
+        /** 只关联最近一次复制的完整选区，剪贴板改变后释放旧载荷。 */
+        public static SvgMessage copiedSelection(String clipboard) {
+            if (copied != null && !copied.text().equals(clipboard)) copied = null;
+            return copied == null ? null : copied.message();
         }
 
         public static SvgImage nearest(String text, int cursor) {
@@ -136,13 +152,23 @@ public final class SvgImage {
             images.clear();
         }
 
+        /** 切换聊天草稿时保留剪贴板，断开连接时一并释放图片。 */
+        public static void clearSession() {
+            clear();
+            copied = null;
+        }
+
         /** 将历史或暂存消息中的文本与 SVG 图片重新注册为输入框占位符，恢复完整草稿内容。 */
         public static String restore(SvgMessage message) {
             clear();
+            return insert(message, "");
+        }
+
+        /** 为粘贴的每张图分配新标记，保留选区外的图片，避免与原文中的私有区字符冲突。 */
+        public static String insert(SvgMessage message, String current) {
             List<String> parts = message.text();
             List<SvgImage> list = message.images();
-            // 先拼出完整正文，确保新分配的私有区占位字符不与正文内任何字符冲突。
-            String existing = String.join("", parts);
+            String existing = current + String.join("", parts);
             StringBuilder out = new StringBuilder();
             for (int i = 0; i < parts.size(); i++) {
                 out.append(parts.get(i));
@@ -157,6 +183,7 @@ public final class SvgImage {
             if (text == null) {
                 return false;
             }
+            if (copied != null && copied.text().equals(text)) return true;
 
             String value = text.trim();
             if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {

@@ -8,4 +8,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface EditBoxAccessor {
     @Accessor("displayPos")
     int kwrg$getDisplayPos();
+
+    @Accessor("maxLength")
+    int kwrg$getMaxLength();
 }

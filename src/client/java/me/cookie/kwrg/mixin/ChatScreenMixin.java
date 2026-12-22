@@ -2,6 +2,7 @@ package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.ChatTypingManager;
+import me.cookie.kwrg.mixin.accessor.EditBoxAccessor;
 import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.svg.SvgMessage;
@@ -146,17 +147,34 @@ public class ChatScreenMixin {
 
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void kwrg$onKeyPressed(KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
+        if (event.isCopy() || event.isCut()) {
+            if (input.isFocused()) SvgImage.Draft.copySelection(input.getHighlighted());
+            return;
+        }
         if (!event.isPaste()) return;
         String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
-        if (!SvgImage.Draft.looksLikeSvg(clipboard)) return;
+        SvgMessage copied = SvgImage.Draft.copiedSelection(clipboard);
+        if (copied == null && !SvgImage.Draft.looksLikeSvg(clipboard)) return;
         cir.setReturnValue(true);
         if (!SvgInChatModule.enabled()) {
             ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已在功能面板关闭", NotificationType.ERR);
             return;
         }
         String value = input.getValue();
-        if (SvgImage.Draft.count(value) - SvgImage.Draft.count(input.getHighlighted()) >= SvgMessage.MAX_IMAGES) {
+        String selected = input.getHighlighted();
+        int added = copied == null ? 1 : copied.images().size();
+        if (SvgImage.Draft.count(value) - SvgImage.Draft.count(selected) + added > SvgMessage.MAX_IMAGES) {
             ChatNotifier.send("§e[SVG] 每条消息最多粘贴 " + SvgMessage.MAX_IMAGES + " 张图片", NotificationType.ERR);
+            return;
+        }
+        if (copied != null) {
+            // 原版 insertText 会截断超长内容，先确保整个图文选区都能放下。
+            int available = ((EditBoxAccessor) input).kwrg$getMaxLength() - value.length() + selected.length();
+            if (clipboard.length() > available) {
+                ChatNotifier.send("§e[SVG] 输入框剩余空间不足，无法粘贴完整选区", NotificationType.ERR);
+                return;
+            }
+            input.insertText(SvgImage.Draft.insert(copied, value));
             return;
         }
         SvgImage image = SvgImage.Draft.fromClipboard(clipboard);
