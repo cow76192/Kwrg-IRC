@@ -13,10 +13,9 @@ import java.util.function.Consumer;
 
 public class RefillModule extends Module {
 
-    public static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class);
+    public static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class, RefillManager::sanitizeSettings);
 
     public static final class Settings {
-        public int commandCooldownTicks = RefillManager.DEFAULT_COMMAND_COOLDOWN_TICKS;
         public List<Entry> refillEntries = new ArrayList<>();
     }
 
@@ -24,7 +23,7 @@ public class RefillModule extends Module {
         public String item = "";
         public int target = 16;
         public boolean auto = false;
-        public int autoSeconds = 0;
+        public int threshold = 8;
         public String key = "";
         public List<String> islands = new ArrayList<>(List.of("all"));
     }
@@ -40,19 +39,7 @@ public class RefillModule extends Module {
 
     @Override
     public PanelItemComponent createPanelItem(Consumer<PanelItemComponent> openTertiaryCallback) {
-        return new PanelItemComponent(getName(), getType(), (Runnable) null,
-                item -> RefillScreen.openFrom(item), this::isActive);
-    }
-
-    @Override
-    protected void onConfigLoaded() {
-        RefillManager.reset();
-        Settings settings = CONFIG.get();
-        if (settings == null) return;
-        settings.commandCooldownTicks = RefillManager.clampCooldownTicks(settings.commandCooldownTicks);
-        if (settings.refillEntries == null) return;
-        for (Entry entry : settings.refillEntries) {
-            if (entry != null && entry.auto && entry.autoSeconds <= 0) entry.autoSeconds = 5;
-        }
+        return new PanelItemComponent(getName(), getType(), (item, click) -> RefillScreen.openFrom(item),
+                openTertiaryCallback, this::isActive);
     }
 }

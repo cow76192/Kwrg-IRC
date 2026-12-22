@@ -1,7 +1,6 @@
 package me.cookie.kwrg.gui.hud;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
@@ -47,9 +46,9 @@ public class HudEditorScreen extends Screen {
     private final Map<String, Float> hoverProgressMap = new HashMap<>();
     private long lastFrameTime = -1L;
 
-    private static final Color COLOR_SELECTED = Color.ofArgb(0x3D4FC3F7); // 选中态天蓝高亮
-    private static final Color COLOR_HOVERED = Color.ofArgb(0x22FFFFFF);  // 悬停态半透明白
-    private static final Color COLOR_TRANSPARENT_BASE = Color.ofArgb(0x004FC3F7); // 透明基色（同色相防发脏）
+    private static final GuiColor COLOR_SELECTED = GuiColor.ofArgb(0x3D4FC3F7); // 选中态天蓝高亮
+    private static final GuiColor COLOR_HOVERED = GuiColor.ofArgb(0x22FFFFFF);  // 悬停态半透明白
+    private static final GuiColor COLOR_TRANSPARENT_BASE = GuiColor.ofArgb(0x004FC3F7); // 透明基色（同色相防发脏）
 
     // 过渡速率
     private static final float ANIM_SPEED = 1.75f;
@@ -117,19 +116,19 @@ public class HudEditorScreen extends Screen {
         ScoreboardIslandRenderer.renderPreviewIfEmpty(graphics);
         InventoryHudRenderer.renderPreviewIfEmpty(graphics);
         PlayerDollHudRenderer.renderPreviewIfEmpty(graphics);
-        OwoUIGraphics owo = OwoUIGraphics.of(graphics);
+
 
         List<HudElement> elements = HudElementRegistry.all();
         for (HudElement element : elements) {
-            drawElementOutline(owo, element, mouseX, mouseY);
+            drawElementOutline(graphics, element, mouseX, mouseY);
         }
 
-        drawElementList(owo, elements, mouseX, mouseY);
-        drawHints(owo);
-        drawScrollFeedback(owo, mouseX, mouseY);
+        drawElementList(graphics, elements, mouseX, mouseY);
+        drawHints(graphics);
+        drawScrollFeedback(graphics, mouseX, mouseY);
     }
 
-    private void drawElementOutline(OwoUIGraphics owo, HudElement element, int mouseX, int mouseY) {
+    private void drawElementOutline(GuiGraphicsExtractor graphics, HudElement element, int mouseX, int mouseY) {
         float[] bounds = element.bounds();
         if (bounds == null || bounds[2] <= 0.0f || bounds[3] <= 0.0f) return;
 
@@ -139,18 +138,18 @@ public class HudEditorScreen extends Screen {
 
         int alpha = selected ? 0xE6 : (hovered ? 0xB0 : 0x66);
         int rgb = hidden ? 0x9E9E9E : 0x4FC3F7;
-        Color outline = Color.ofArgb(ARGB.color(alpha, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
-        Color fill = Color.ofArgb(selected ? 0x1A4FC3F7 : 0x00000000);
+        GuiColor outline = GuiColor.ofArgb(ARGB.color(alpha, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
+        GuiColor fill = GuiColor.ofArgb(selected ? 0x1A4FC3F7 : 0x00000000);
 
-        RenderUtil.drawSubpixelRoundedPanel(owo, bounds[0] - 3.0f, bounds[1] - 3.0f, bounds[2] + 6.0f, bounds[3] + 6.0f,
+        RenderUtil.drawSubpixelRoundedPanel(graphics, bounds[0] - 3.0f, bounds[1] - 3.0f, bounds[2] + 6.0f, bounds[3] + 6.0f,
                 13.0f, selected ? 2.0f : 1.4f, fill, outline);
 
         String label = element.displayName() + (hidden ? " (已隐藏)" : "");
-        RenderUtil.drawFluidSubpixelText(owo, Component.literal(label), bounds[0], Math.max(2.0f, bounds[1] - 13.0f),
+        RenderUtil.drawFluidSubpixelText(graphics, Component.literal(label), bounds[0], Math.max(2.0f, bounds[1] - 13.0f),
                 ARGB.color(selected ? 0xFF : 0xB0, 0xE1, 0xF5, 0xFE));
     }
 
-    private void drawElementList(OwoUIGraphics owo, List<HudElement> elements, int mouseX, int mouseY) {
+    private void drawElementList(GuiGraphicsExtractor graphics, List<HudElement> elements, int mouseX, int mouseY) {
 
         long now = System.currentTimeMillis();
         float dt = lastFrameTime < 0 ? 0.016f : (float) (now - lastFrameTime) / 1000.0f;
@@ -165,9 +164,9 @@ public class HudEditorScreen extends Screen {
         float panelW = this.width - 6 - panelX;
         float panelH = listBottom - panelY;
 
-        RenderUtil.drawSubpixelRoundedPanel(owo, panelX, panelY, panelW, panelH, LIST_CORNER_RADIUS,
-                Color.ofArgb(0xB4101620), Color.ofArgb(0x3D4FC3F7));
-        RenderUtil.drawFluidSubpixelText(owo, Component.literal("HUD 元素"), left + 10, LIST_TOP, 0xFF4FC3F7);
+        RenderUtil.drawSubpixelRoundedPanel(graphics, panelX, panelY, panelW, panelH, LIST_CORNER_RADIUS,
+                GuiColor.ofArgb(0xB4101620), GuiColor.ofArgb(0x3D4FC3F7));
+        RenderUtil.drawFluidSubpixelText(graphics, Component.literal("HUD 元素"), left + 10, LIST_TOP, 0xFF4FC3F7);
 
         float rowX = left + 5.0f;
         float rowW = this.width - 6 - rowX - 5.0f;
@@ -204,11 +203,11 @@ public class HudEditorScreen extends Screen {
                     ? AnimationUtil.easeOutCubic(currentHover)
                     : (1.0f - AnimationUtil.easeOutCubic(1.0f - currentHover));
 
-            Color baseColor = AnimationUtil.lerpColor(hoverEased, COLOR_TRANSPARENT_BASE, COLOR_HOVERED);
-            Color rowBgColor = AnimationUtil.lerpColor(selectEased, baseColor, COLOR_SELECTED);
+            GuiColor baseColor = AnimationUtil.lerpColor(hoverEased, COLOR_TRANSPARENT_BASE, COLOR_HOVERED);
+            GuiColor rowBgColor = AnimationUtil.lerpColor(selectEased, baseColor, COLOR_SELECTED);
 
-            if (rowBgColor.alpha() > 0.005f) {
-                RenderUtil.drawSubpixelRoundedPanel(owo, rowX, rowY, rowW, LIST_ROW_HEIGHT - 2, ROW_CORNER_RADIUS,
+            if ((rowBgColor.argb() >>> 24) > 1) {
+                RenderUtil.drawSubpixelRoundedPanel(graphics, rowX, rowY, rowW, LIST_ROW_HEIGHT - 2, ROW_CORNER_RADIUS,
                         rowBgColor, null);
             }
 
@@ -224,13 +223,13 @@ public class HudEditorScreen extends Screen {
             String detail = HudElement.Anchor.labelX(state.anchorX) + "·" + HudElement.Anchor.labelY(state.anchorY);
             if (!element.isEnabled()) detail += " · 隐藏";
 
-            RenderUtil.drawFluidSubpixelText(owo, Component.literal(line), left + 10, rowY + 6, titleColor);
-            RenderUtil.drawFluidSubpixelText(owo, Component.literal(detail), left + 82, rowY + 6, 0xFF90A4AE);
+            RenderUtil.drawFluidSubpixelText(graphics, Component.literal(line), left + 10, rowY + 6, titleColor);
+            RenderUtil.drawFluidSubpixelText(graphics, Component.literal(detail), left + 82, rowY + 6, 0xFF90A4AE);
 
             rowY += LIST_ROW_HEIGHT;
         }
 
-        RenderUtil.drawFluidSubpixelText(owo, Component.literal("点击选中 · 拖动移动 · 滚轮缩放"), left + 10, listBottom + 3, 0xFF78909C);
+        RenderUtil.drawFluidSubpixelText(graphics, Component.literal("点击选中 · 拖动移动 · 滚轮缩放"), left + 10, listBottom + 3, 0xFF78909C);
     }
 
     private float applyEase(float current, float target) {
@@ -241,16 +240,16 @@ public class HudEditorScreen extends Screen {
         }
     }
 
-    private void drawHints(OwoUIGraphics owo) {
+    private void drawHints(GuiGraphicsExtractor graphics) {
         int barTop = this.height - HINT_BAR_HEIGHT;
-        owo.fill(0, barTop, this.width, this.height, 0xB40A0E14);
+        graphics.fill(0, barTop, this.width, this.height, 0xB40A0E14);
 
         HudElement selected = HudElementRegistry.get(selectedId);
         String controls = "拖动元素调整位置  ·  悬停滚轮缩放大小  ·  按住 Ctrl 关闭磁吸  ·  方向键微调(Shift x10)  ·  R 重置当前  ·  A 重置全部  ·  ESC 保存退出";
         String state = selected == null ? "未选中元素" : describeState(selected);
 
-        RenderUtil.drawFluidSubpixelText(owo, Component.literal(controls), 12.0f, barTop + 8.0f, 0xFFECEFF1);
-        RenderUtil.drawFluidSubpixelText(owo, Component.literal(state), 12.0f, barTop + 24.0f, 0xFF4FC3F7);
+        RenderUtil.drawFluidSubpixelText(graphics, Component.literal(controls), 12.0f, barTop + 8.0f, 0xFFECEFF1);
+        RenderUtil.drawFluidSubpixelText(graphics, Component.literal(state), 12.0f, barTop + 24.0f, 0xFF4FC3F7);
     }
 
     private String describeState(HudElement element) {
@@ -276,7 +275,7 @@ public class HudEditorScreen extends Screen {
         scrollFeedback = List.of(lines);
     }
 
-    private void drawScrollFeedback(OwoUIGraphics owo, int mouseX, int mouseY) {
+    private void drawScrollFeedback(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         if (scrollFeedback.isEmpty()) return;
 
         long now = System.currentTimeMillis();
@@ -322,20 +321,20 @@ public class HudEditorScreen extends Screen {
         float y = scrollFeedbackY;
         float appearance = AnimationUtil.easeOutCubic(scrollFeedbackProgress);
         // Retain the last source position during closing so the popup retracts toward its HUD origin.
-        owo.pose().pushMatrix();
-        owo.pose().translate(scrollFeedbackOriginX, scrollFeedbackOriginY);
-        owo.pose().scale(Math.max(0.001f, appearance), Math.max(0.001f, appearance));
-        owo.pose().translate(-scrollFeedbackOriginX, -scrollFeedbackOriginY);
-        OwoUIGraphics animated = RenderUtil.withOpacity(owo, appearance);
+        graphics.pose().pushMatrix();
+        graphics.pose().translate(scrollFeedbackOriginX, scrollFeedbackOriginY);
+        graphics.pose().scale(Math.max(0.001f, appearance), Math.max(0.001f, appearance));
+        graphics.pose().translate(-scrollFeedbackOriginX, -scrollFeedbackOriginY);
+        GuiGraphicsExtractor animated = RenderUtil.withOpacity(graphics, appearance);
         try {
             RenderUtil.drawSubpixelRoundedPanel(animated, x, y, panelW, panelH, 6.0f,
-                Color.ofArgb(0xF0101620), Color.ofArgb(0x804FC3F7));
+                GuiColor.ofArgb(0xF0101620), GuiColor.ofArgb(0x804FC3F7));
             for (int i = 0; i < scrollFeedback.size(); i++) {
                 String line = RenderUtil.fitText(scrollFeedback.get(i), Math.max(1, (int) panelW - 16), 1.0f);
                 RenderUtil.drawFluidSubpixelText(animated, Component.literal(line), x + 8.0f, y + 7.0f + i * 13.0f, 0xFFE1F5FE);
             }
         } finally {
-            owo.pose().popMatrix();
+            graphics.pose().popMatrix();
         }
     }
 

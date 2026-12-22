@@ -14,12 +14,17 @@
 	"license": "MIT",
 	"icon": "assets/kwrg/icon.png",
 	"environment": "*",
+	"accessWidener": "cookieglib.classtweaker",
 	"entrypoints": {
 		"client": [
 			"me.cookie.kwrg.CookieMain"
 		]
 	},
 	"mixins": [
+		{
+			"config": "cookieglib.client.mixins.json",
+			"environment": "client"
+		},
 		{
 			"config": "kwrg.client.mixins.json",
 			"environment": "client"

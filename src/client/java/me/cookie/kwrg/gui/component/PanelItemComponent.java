@@ -1,10 +1,12 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.core.*;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -92,9 +94,9 @@ public class PanelItemComponent extends BaseGuiComponent {
         this.rightClickAction = rightClickAction;
         this.activeSupplier = activeSupplier;
 
-        this.cursorStyle(CursorStyle.HAND);
-        this.sizing(Sizing.fill(100), Sizing.fixed(BASE_HEIGHT));
-        this.margins(Insets.vertical(2));
+        this.cursorStyle(CursorTypes.POINTING_HAND);
+        this.sizing(FILL, BASE_HEIGHT);
+        this.verticalMargins(2, 2);
 
         if (this.isItemActive()) {
             this.activeAnimation = 1.0f;
@@ -188,7 +190,7 @@ public class PanelItemComponent extends BaseGuiComponent {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         float spawnEase = this.playSpawnAnimation ? AnimationUtil.easeOutCubic(this.spawnProgress) : 1.0f;
         float dismissEase = this.isDismissing ? AnimationUtil.easeOutCubic(this.dismissProgress) : 0.0f;
 
@@ -217,10 +219,10 @@ public class PanelItemComponent extends BaseGuiComponent {
         float borderAlphaFactor = Mth.lerp(this.activeAnimation, this.hoverAnimation * 0.45f, 1.0f);
         int currentBorderAlpha = (int) (255 * borderAlphaFactor * totalAlpha);
 
-        Color itemBg = AnimationUtil.withAlpha(this.rowBg(), currentBgAlpha);
+        GuiColor itemBg = AnimationUtil.withAlpha(this.rowBg(), currentBgAlpha);
 
         int borderRgb = lerpRgb(this.rowBg(), this.rowBorder(), this.activeAnimation);
-        Color itemBorder = Color.ofArgb(AnimationUtil.argb(borderRgb, currentBorderAlpha));
+        GuiColor itemBorder = GuiColor.ofArgb(AnimationUtil.argb(borderRgb, currentBorderAlpha));
 
         float curScale = (0.80f + 0.20f * spawnEase) * (1.0f - dismissEase * 0.20f);
         float cx = x + width / 2.0f;
@@ -260,7 +262,7 @@ public class PanelItemComponent extends BaseGuiComponent {
         Component displayTitle = this.styledTitleSupplier != null
                 ? this.styledTitleSupplier.get()
                 : Component.literal(this.title).setStyle(FontManagerHelper.getGuiStyle());
-        graphics.drawText(displayTitle, -halfW + textOffsetX, -textH / 2.0f, textScale, textColor, OwoUIGraphics.TextAnchor.TOP_LEFT);
+        RenderUtil.drawText(graphics, displayTitle, -halfW + textOffsetX, -textH / 2.0f, textScale, textColor);
 
         int dotX = halfW - 12;
         int dotY = 0;
@@ -269,12 +271,12 @@ public class PanelItemComponent extends BaseGuiComponent {
             int mutedRgb = this.toggleOff();
             int activeRgb = this.toggleOn();
             int dotRgb = lerpRgb(mutedRgb, activeRgb, this.activeAnimation);
-            Color dotColor = Color.ofArgb(AnimationUtil.argb(dotRgb, (int) (255 * totalAlpha)));
-            Color dotFade = AnimationUtil.withAlpha(dotRgb, 0);
+            GuiColor dotColor = GuiColor.ofArgb(AnimationUtil.argb(dotRgb, (int) (255 * totalAlpha)));
+            GuiColor dotFade = AnimationUtil.withAlpha(dotRgb, 0);
             RenderUtil.drawAACircle(graphics, dotX, dotY, 2.5, dotColor, dotFade);
         } else if (this.hoverAnimation > 0.05f) {
-            Color dotColor = AnimationUtil.withAlpha(this.dotHover(), (int) (160 * this.hoverAnimation * totalAlpha));
-            Color dotFade = AnimationUtil.withAlpha(this.dotHover(), 0);
+            GuiColor dotColor = AnimationUtil.withAlpha(this.dotHover(), (int) (160 * this.hoverAnimation * totalAlpha));
+            GuiColor dotFade = AnimationUtil.withAlpha(this.dotHover(), 0);
             RenderUtil.drawAACircle(graphics, dotX, dotY, 2.0, dotColor, dotFade);
         }
 

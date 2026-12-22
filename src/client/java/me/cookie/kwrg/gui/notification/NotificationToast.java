@@ -1,11 +1,12 @@
 package me.cookie.kwrg.gui.notification;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.CookieBlur;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
@@ -134,7 +135,7 @@ public class NotificationToast {
         return Math.max(160, 32 + titleW + subtitleW + 16);
     }
 
-    public void draw(OwoUIGraphics graphics, float targetX, DismissDirection dismissDirection, int mouseX, int mouseY, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, float targetX, DismissDirection dismissDirection, int mouseX, int mouseY, float delta) {
         long now = System.currentTimeMillis();
 
         long spawnElapsed = now - this.createTime;
@@ -188,7 +189,7 @@ public class NotificationToast {
         int accentRgb = this.type.getAccentRgb();
 
         int borderAlpha = (int) (255 * Mth.clamp(0.50f + this.hoverAnimation * 0.50f, 0.0f, 1.0f) * alpha);
-        Color borderColor = Color.ofArgb(ARGB.color(borderAlpha, (accentRgb >> 16) & 0xFF, (accentRgb >> 8) & 0xFF, accentRgb & 0xFF));
+        GuiColor borderColor = GuiColor.ofArgb(ARGB.color(borderAlpha, (accentRgb >> 16) & 0xFF, (accentRgb >> 8) & 0xFF, accentRgb & 0xFF));
 
         float curScale = spawnEase;
         float slideOutOffsetX = dismissEase * DISMISS_SLIDE_X * dismissDirection.dirX();
@@ -207,10 +208,10 @@ public class NotificationToast {
 //        RenderUtil.drawSoftDropShadow(graphics, -halfW, -halfH, cardWidth, cardHeight, 8.0f, 6.0f, 2.0f, 80, alpha);
 
         // 圆角模糊背景
-        RenderUtil.drawRoundedBlur(graphics, -halfW, -halfH, cardWidth, cardHeight, 8.0f, 16.0f, 4.0f, 6.0f, alpha);
+        CookieBlur.glass(graphics, -halfW, -halfH, cardWidth, cardHeight, 8.0f, 0, 16, 4, alpha);
 
         // 圆角边框
-        RenderUtil.drawRoundedPanel(graphics, -halfW, -halfH, cardWidth, cardHeight, 8.0f, Color.ofArgb(0), borderColor);
+        RenderUtil.drawRoundedPanel(graphics, -halfW, -halfH, cardWidth, cardHeight, 8.0f, GuiColor.ofArgb(0), borderColor);
 
         int iconBadgeCX = -halfW + 14;
         float iconSize = 16.0f;
@@ -242,7 +243,7 @@ public class NotificationToast {
         int barMaxW = cardWidth - 16;
         if (remainingRatio > 0.001f) {
             int barAlpha = (int) (255 * (0.80f + this.hoverAnimation * 0.20f) * alpha);
-            Color barColor = Color.ofArgb(ARGB.color(barAlpha, (accentRgb >> 16) & 0xFF, (accentRgb >> 8) & 0xFF, accentRgb & 0xFF));
+            GuiColor barColor = GuiColor.ofArgb(ARGB.color(barAlpha, (accentRgb >> 16) & 0xFF, (accentRgb >> 8) & 0xFF, accentRgb & 0xFF));
 
             graphics.pose().pushMatrix();
             graphics.pose().translate(-halfW + 8.0f, halfH - 2.0f);

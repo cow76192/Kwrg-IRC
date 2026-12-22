@@ -2,7 +2,6 @@ package me.cookie.kwrg.util.skyblock;
 
 import me.cookie.kwrg.mixin.accessor.HudTabListAccessor;
 import me.cookie.kwrg.mixin.accessor.PlayerTabOverlayAccessor;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -17,10 +16,6 @@ public final class TabLines {
     private static List<String> sections = List.of();
 
     private TabLines() {
-    }
-
-    public static List<String> entries() {
-        return entries;
     }
 
     public static List<String> sections() {
@@ -48,7 +43,7 @@ public final class TabLines {
         for (PlayerInfo info : connection.getOnlinePlayers()) {
             Component display = info.getTabListDisplayName();
             if (display == null) continue;
-            names.add(ChatFormatting.stripFormatting(display.getString()).trim());
+            names.add(HypixelText.strip(display.getString()).trim());
         }
         entries = List.copyOf(names);
 
@@ -65,8 +60,7 @@ public final class TabLines {
 
     private static void append(List<String> lines, Component component) {
         if (component == null) return;
-        String text = ChatFormatting.stripFormatting(component.getString());
-        if (text == null) return;
+        String text = HypixelText.strip(component.getString());
         for (String line : text.split("\\R")) {
             String trimmed = line.trim();
             if (!trimmed.isEmpty()) lines.add(trimmed);

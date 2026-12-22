@@ -1,13 +1,12 @@
 package me.cookie.kwrg.gui.component;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.CursorStyle;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
-import io.wispforest.owo.ui.core.Sizing;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
@@ -38,8 +37,8 @@ public class CircleButtonComponent extends BaseGuiComponent {
         this.title = title;
         this.buttonTexture = Identifier.fromNamespaceAndPath("kwrg", "textures/gui/buttons/" + title.toLowerCase(Locale.ROOT) + ".png");
         this.clickAction = clickAction;
-        this.cursorStyle(CursorStyle.HAND);
-        this.sizing(Sizing.fixed(56), Sizing.fixed(56));
+        this.cursorStyle(CursorTypes.POINTING_HAND);
+        this.sizing(56, 56);
     }
 
     public void setExactCenter(float x, float y) {
@@ -61,7 +60,7 @@ public class CircleButtonComponent extends BaseGuiComponent {
     }
 
     @Override
-    public void draw(OwoUIGraphics graphics, int mouseX, int mouseY, float partialTicks, float delta) {
+    public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks, float delta) {
         if (this.visualAlpha <= 0.01f) return;
         graphics = RenderUtil.withOpacity(graphics, GuiThemeService.opacity());
 
@@ -78,12 +77,12 @@ public class CircleButtonComponent extends BaseGuiComponent {
         double currentRadius = (BASE_RADIUS + this.hoverAnimation * 1.5) * (1.0 - this.clickFeedback * 0.12);
 
         int bgAlpha = (int) (255 * this.visualAlpha);
-        Color solidBgColor = AnimationUtil.withAlpha(this.circleBg(), bgAlpha);
-        Color solidBgFade = AnimationUtil.withAlpha(this.circleBg(), 0);
+        GuiColor solidBgColor = AnimationUtil.withAlpha(this.circleBg(), bgAlpha);
+        GuiColor solidBgFade = AnimationUtil.withAlpha(this.circleBg(), 0);
 
         int lineAlpha = (int) (255 * (0.45f + this.hoverAnimation * 0.45f) * this.visualAlpha);
-        Color borderPeakColor = AnimationUtil.withAlpha(0xFFFFFF, lineAlpha);
-        Color borderFadeColor = AnimationUtil.withAlpha(0xFFFFFF, 0);
+        GuiColor borderPeakColor = AnimationUtil.withAlpha(0xFFFFFF, lineAlpha);
+        GuiColor borderFadeColor = AnimationUtil.withAlpha(0xFFFFFF, 0);
 
         RenderUtil.drawAACircle(graphics, cx, cy, currentRadius, solidBgColor, solidBgFade);
         RenderUtil.drawAARing(graphics, cx, cy, currentRadius, borderPeakColor, borderFadeColor);
@@ -116,7 +115,7 @@ public class CircleButtonComponent extends BaseGuiComponent {
 
     @Override
     public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
-        if (this.visualAlpha > 0.8f && this.hovered && click.button() == 0) {
+        if (this.visualAlpha > 0.8f && click.button() == 0) {
             this.clickFeedback = 1.0f;
             if (this.clickAction != null) {
                 this.clickAction.accept(this);
@@ -128,6 +127,9 @@ public class CircleButtonComponent extends BaseGuiComponent {
 
     @Override
     public boolean isInBoundingBox(double x, double y) {
+        if (this.visualAlpha < 0.01f) {
+            return false;
+        }
         float cx = this.getExactCenterX();
         float cy = this.getExactCenterY();
         double r = BASE_RADIUS + 4.0;

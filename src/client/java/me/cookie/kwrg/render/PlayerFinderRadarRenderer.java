@@ -1,7 +1,6 @@
 package me.cookie.kwrg.render;
 
-import io.wispforest.owo.ui.core.Color;
-import io.wispforest.owo.ui.core.OwoUIGraphics;
+import me.cookie.cookieGlib.GuiColor;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.irc.manager.PlayerFinderManager;
 import net.minecraft.client.Camera;
@@ -16,10 +15,6 @@ import net.minecraft.world.phys.Vec3;
 public class PlayerFinderRadarRenderer {
 
     public static void render(GuiGraphicsExtractor graphics, float delta) {
-        render(OwoUIGraphics.of(graphics), delta);
-    }
-
-    public static void render(OwoUIGraphics graphics, float delta) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
 
@@ -67,7 +62,7 @@ public class PlayerFinderRadarRenderer {
         }
     }
 
-    private static void drawTacticalArrowMarker(OwoUIGraphics graphics, Minecraft mc, float sx, float sy, String playerName, double dist, float scale) {
+    private static void drawTacticalArrowMarker(GuiGraphicsExtractor graphics, Minecraft mc, float sx, float sy, String playerName, double dist, float scale) {
         graphics.pose().pushMatrix();
         graphics.pose().translate(sx, sy);
         graphics.pose().scale(scale, scale);
@@ -91,13 +86,13 @@ public class PlayerFinderRadarRenderer {
         int badgeX = -badgeW / 2;
         int badgeY = -24;
 
-        Color badgeBg = Color.ofArgb(ARGB.color(195, 16, 22, 30));
-        Color badgeBorder = Color.ofArgb(ARGB.color(140, 255, 255, 255));
+        GuiColor badgeBg = GuiColor.ofArgb(ARGB.color(195, 16, 22, 30));
+        GuiColor badgeBorder = GuiColor.ofArgb(ARGB.color(140, 255, 255, 255));
         RenderUtil.drawRoundedPanel(graphics, badgeX, badgeY, badgeW, badgeH, 3.0f, badgeBg, badgeBorder);
 
         float textX = badgeX + (badgeW - textW) / 2.0f;
         float textY = badgeY + (badgeH - fontH) / 2.0f + 0.5f;
-        graphics.drawText(badgeText, textX, textY, textScale, 0xFFFFFFFF, OwoUIGraphics.TextAnchor.TOP_LEFT);
+        RenderUtil.drawText(graphics, badgeText, textX, textY, textScale, 0xFFFFFFFF);
 
         graphics.pose().popMatrix();
     }

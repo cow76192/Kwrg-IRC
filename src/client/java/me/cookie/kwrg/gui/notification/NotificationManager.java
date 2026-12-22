@@ -1,6 +1,5 @@
 package me.cookie.kwrg.gui.notification;
 
-import io.wispforest.owo.ui.core.OwoUIGraphics;
 import me.cookie.kwrg.gui.hud.HudElement;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
@@ -153,10 +152,6 @@ public class NotificationManager {
         TOASTS.add(new NotificationToast(type, title, subtitle, onClick, durationMs));
     }
 
-    public static void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        render(OwoUIGraphics.of(graphics), mouseX, mouseY, delta);
-    }
-
     public static final int PLACEHOLDER_WIDTH = 200;
 
     private static NotificationToast previewToast = null;
@@ -206,7 +201,7 @@ public class NotificationManager {
         };
     }
 
-    public static void render(OwoUIGraphics graphics, int mouseX, int mouseY, float delta) {
+    public static void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         if (TOASTS.isEmpty()) return;
 
         HudElement.State state = HudElementRegistry.state(HudElementRegistry.NOTIFICATIONS);

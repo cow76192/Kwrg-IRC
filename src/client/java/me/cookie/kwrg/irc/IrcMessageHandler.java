@@ -384,6 +384,7 @@ public class IrcMessageHandler {
         ChatWaypointManager.appendButton(segments, body, rank, username);
         me.cookie.kwrg.irc.manager.BroadcastManager.appendButton(segments, body, username);
         me.cookie.kwrg.irc.manager.BroadcastManager.onIncomingChat(body, username);
+        me.cookie.kwrg.irc.manager.BroadcastManager.handleJoinRequest(body, username);
 
         ChatNotifier.sendAnimatedInChatScreen(segments);
         ChatModule.playConfiguredSound();

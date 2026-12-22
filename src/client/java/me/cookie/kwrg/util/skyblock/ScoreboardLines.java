@@ -1,6 +1,5 @@
 package me.cookie.kwrg.util.skyblock;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.NumberFormat;
@@ -25,7 +24,6 @@ public final class ScoreboardLines {
 
     private static List<String> plain = List.of();
     private static List<String> raw = List.of();
-    private static String title = "";
 
     private ScoreboardLines() {
     }
@@ -38,9 +36,6 @@ public final class ScoreboardLines {
         return raw;
     }
 
-    public static String title() {
-        return title;
-    }
 
     public static void refresh() {
         Minecraft mc = Minecraft.getInstance();
@@ -65,7 +60,6 @@ public final class ScoreboardLines {
                 .forEach(entry -> {
                     PlayerTeam team = scoreboard.getPlayersTeam(entry.owner());
                     components.add(Component.empty()
-                            .append(entry.ownerName())
                             .append(PlayerTeam.formatNameForTeam(team, entry.ownerName()))
                             .append(entry.formatValue(format)));
                 });
@@ -75,12 +69,11 @@ public final class ScoreboardLines {
         for (Component component : components) {
             String text = component.getString();
             raws.add(text);
-            plains.add(ChatFormatting.stripFormatting(text));
+            plains.add(HypixelText.strip(text));
         }
 
         raw = List.copyOf(raws);
         plain = List.copyOf(plains);
-        title = ChatFormatting.stripFormatting(objective.getDisplayName().getString());
     }
 
     private static Objective objective(Scoreboard scoreboard, Minecraft mc) {
@@ -98,6 +91,5 @@ public final class ScoreboardLines {
     public static void clear() {
         plain = List.of();
         raw = List.of();
-        title = "";
     }
 }

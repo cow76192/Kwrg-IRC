@@ -110,3 +110,12 @@ __pycache__/
 /test_svg1.svg
 /test_svg2.svg
 /docs/svg-chat-render.docx
+
+# ---------------------------------------------------------------------------
+# DSH / Codex 审查插件本地工作副本：仅本机使用，不进远端
+# （tools/dsh 为未完成的插件原型，AGENTS.md 与 docs/dsh-*.md 为本地协作说明）
+# ---------------------------------------------------------------------------
+/tools/dsh/
+/.github/workflows/dsh-review.yml
+/AGENTS.md
+/docs/dsh-codex.md

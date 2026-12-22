@@ -516,6 +516,37 @@ public class ColorUtil {
         return (r << 16) | (g << 8) | b;
     }
 
+    public static String styledLegacyText(String value) {
+        String converted = convertLegacyCodes(value, true);
+        return converted.indexOf('§') < 0 ? converted : converted + "§r";
+    }
+
+    public static String convertLegacyCodes(String value, boolean keepCodes) {
+        if (value == null || value.isEmpty()) return "";
+
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c == '&' || c == '§') && i + 1 < value.length() && isLegacyCode(value.charAt(i + 1))) {
+                if (keepCodes) {
+                    sb.append('§').append(value.charAt(i + 1));
+                }
+                i++;
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    public static boolean isLegacyCode(char c) {
+        char lower = (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
+        return (lower >= '0' && lower <= '9')
+                || (lower >= 'a' && lower <= 'f')
+                || (lower >= 'k' && lower <= 'o')
+                || lower == 'r';
+    }
+
     public static int ensureAlpha(int color) {
         if ((color & 0xFF000000) == 0) {
             return color | 0xFF000000;
