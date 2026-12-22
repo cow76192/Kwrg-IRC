@@ -36,6 +36,7 @@ public final class SvgCheck {
         gradientTransforms();
         gradientReferences();
         gradientPercentages();
+        patternPercentages();
         animatedGradientStops();
         objectBoxClips();
         nestedClips();
@@ -1263,6 +1264,39 @@ public final class SvgCheck {
         String nested = horizontal.replace("<rect x=\"20\"", "<svg viewBox='0 0 40 20'><rect")
                 .replace("</svg>", "</svg></svg>");
         samePixels(nested, nested.replace("100%", "40"), "嵌套 SVG 使用当前视口");
+    }
+
+    private static void patternPercentages() {
+        String pattern = """
+                <svg viewBox="0 0 100 100">
+                  <pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10">
+                    <rect width="50%" height="10" fill="red"/>
+                  </pattern>
+                  <rect width="100" height="100" fill="url(#p)"/>
+                </svg>""";
+        pixel(SvgRenderer.render(SvgParser.parse(pattern), 100, 100), 98, 95, 0xffff0000);
+        samePixels(pattern, pattern.replace("50%", "50"), "图案内的百分比宽度使用引用处的 SVG 视口");
+        String local = pattern.replace("<pattern ", "<pattern viewBox='0 0 10 10' ");
+        samePixels(local, local.replace("50%", "5"), "图案有独立 viewBox 时不使用外层视口");
+
+        // 同一图案在两个视口中分别采样，动画中点的矩形应为 10×10 和 4×2。
+        var nested = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" width="10" height="10">
+                    <g><rect height="20%" fill="red">
+                      <animate attributeName="width" from="0" to="20%" dur="1s"/>
+                    </rect></g>
+                  </pattern>
+                  <rect width="20" height="10" fill="url(#p)"/>
+                  <svg x="20" width="40" height="10" viewBox="0 0 40 10">
+                    <rect width="40" height="10" fill="url(#p)"/>
+                  </svg>
+                </svg>""");
+        BufferedImage frame = SvgRenderer.render(nested, 100, 50, 500, false, false);
+        pixel(frame, 8, 8, 0xffff0000);
+        pixel(frame, 33, 1, 0xffff0000);
+        pixel(frame, 34, 1, 0);
+        pixel(frame, 33, 2, 0);
     }
 
     private static void samePixels(String first, String second, String message) {

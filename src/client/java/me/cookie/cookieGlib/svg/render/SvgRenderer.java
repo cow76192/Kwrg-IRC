@@ -1068,10 +1068,13 @@ public final class SvgRenderer {
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             g.scale(width / w, height / h);
 
-            Viewport tileViewport = new Viewport(w, h, 1);
+            // 无独立 viewBox 的用户空间图案沿用引用处的 SVG 视口，图块尺寸只控制光栅化和裁剪。
+            Viewport contentViewport = pattern.viewBox() == null
+                    && !"objectBoundingBox".equals(pattern.attribute("patternContentUnits"))
+                    ? outerViewport : new Viewport(w, h, 1);
             int[] remaining = {64};
             for (SvgNode child : pattern.children()) {
-                drawPatternNode(g, document, child, parent, rules, timeMs, tileViewport, width, height, 0, remaining);
+                drawPatternNode(g, document, child, parent, rules, timeMs, contentViewport, width, height, 0, remaining);
             }
         } finally {
             g.dispose();
