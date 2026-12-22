@@ -1,4 +1,4 @@
-package me.cookie.kwrg.render;
+package me.cookie.kwrg.render.particleLyrics;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -23,6 +23,7 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -42,7 +43,7 @@ public final class ParticleLyricsRenderer {
     private static final float JITTER = 0.32f;
     private static final Font FONT = new Font(Font.DIALOG, Font.BOLD, FONT_SIZE);
     private static final FontRenderContext FONT_CONTEXT = new FontRenderContext(null, true, true);
-    private static final Map<String, Mask> MASKS = new HashMap<>();
+    private static final LinkedHashMap<String, Mask> MASKS = new LinkedHashMap<>(512, 0.75f, true);
     private static Font[] fallbackFonts;
     private static List<LyricTimeline.Line> track;
     private static final Map<Integer, Pair> PAIRS = new HashMap<>();
@@ -125,7 +126,6 @@ public final class ParticleLyricsRenderer {
         int height = graphics.guiHeight();
 
         float span = Math.max(pair.first().width(), pair.second().width() + INDENT);
-        float requested = fontScale();
         float particleSize = ParticleLyricsModule.particleSize();
         float particleRadius = particleSize * 0.5f;
 
@@ -134,7 +134,7 @@ public final class ParticleLyricsRenderer {
         float lineSpacing = Math.max(LINE_SPACING, pair.first().bottom() - pair.second().top() + 4);
         float pairHeight = ascent + lineSpacing + Math.max(8, pair.second().bottom());
 
-        float scale = Math.min(requested, Math.min((width - 8f) / (span + 2 * padding),
+        float scale = fittedFontScale(Math.min((width - 8f) / (span + 2 * padding),
                 (height - 8f) / (pairHeight + 2 * padding)));
         float margin = 4 + padding * scale;
 
@@ -179,8 +179,14 @@ public final class ParticleLyricsRenderer {
         return coordinate < 0.5f ? coordinate * 0.36f : 1 - (1 - coordinate) * 0.36f;
     }
 
-    static float fontScale() {
-        return ParticleLyricsModule.fontSize() / (float) FONT_SIZE;
+    static float fittedFontScale(float fit) {
+        float requested = ParticleLyricsModule.fontSize() / (float) FONT_SIZE;
+        float max = ParticleLyricsModule.MAX_FONT_SIZE / (float) FONT_SIZE;
+        // Reserve the last part of the available space for the upper slider range.
+        float threshold = fit * 0.65f;
+        if (fit >= max || requested <= threshold) return requested;
+        float fraction = (requested - threshold) / (max - threshold);
+        return threshold + (fit - threshold) * fraction;
     }
 
     static int effectiveDensity(int manualDensity, float particleSize) {
@@ -215,9 +221,8 @@ public final class ParticleLyricsRenderer {
         float top = 0;
         float bottom = 0;
         for (var glyph : line.glyphs()) {
-            if (MASKS.size() >= 512) MASKS.clear();
-
             Mask mask = MASKS.computeIfAbsent(glyph.text(), ParticleLyricsRenderer::rasterize);
+            if (MASKS.size() > 512) MASKS.pollFirstEntry();
             if (!mask.dots().isEmpty()) {
                 letters.add(new Letter(glyph, mask, width));
                 top = Math.min(top, mask.top());
@@ -252,7 +257,7 @@ public final class ParticleLyricsRenderer {
         var bounds = glyph.getPixelBounds(FONT_CONTEXT, 0, 0);
 
         float advance = (float) glyph.getGlyphPosition(glyph.getNumGlyphs()).getX() + 0.9f;
-        if (bounds.isEmpty()) return new Mask(List.of(), advance, 0, 0);
+        if (bounds.isEmpty()) return new Mask(List.of(), advance, 0, 0, 0, null);
         var image = new BufferedImage(bounds.width, bounds.height, BufferedImage.TYPE_INT_ARGB);
         var pen = image.createGraphics();
         try {
@@ -289,16 +294,16 @@ public final class ParticleLyricsRenderer {
                     base.y() + random.nextFloat(-0.32f, 0.32f), base.coverage(),
                     random.nextFloat() * 6.283185f, random.nextFloat(0.35f, 1), 0));
         }
-        return new Mask(List.copyOf(dots), advance, bounds.y, bounds.y + bounds.height);
+        return new Mask(List.copyOf(dots), advance, bounds.y, bounds.y + bounds.height, bounds.x, image);
     }
 
     private record Dot(float x, float y, float coverage, float angle, float spread, float order) {
     }
 
-    private record Mask(List<Dot> dots, float advance, float top, float bottom) {
+    record Mask(List<Dot> dots, float advance, float top, float bottom, int left, BufferedImage image) {
     }
 
-    private record Letter(LyricTimeline.Glyph glyph, Mask mask, float offset) {
+    record Letter(LyricTimeline.Glyph glyph, Mask mask, float offset) {
     }
 
     record Footprint(float left, float top, float right, float bottom) {
@@ -338,15 +343,19 @@ public final class ParticleLyricsRenderer {
     }
 
     record Animation(Row row, long position, long glyphPosition, float fade, int gatherMs, int disperseRadius) {
+        float progress(Letter letter) {
+            long start = gatheringStart(letter.glyph(), gatherMs);
+            long age = glyphPosition - start;
+            if (age < 0) return -1;
+            long duration = letter.glyph().start() - start;
+            return duration > 0 ? Math.min(age / (float) duration, 1) : 1;
+        }
+
         void draw(int density, ParticleSink sink) {
             float phase = (position % 300_000) * 0.005f;
             for (Letter letter : row.letters()) {
-                long start = gatheringStart(letter.glyph(), gatherMs);
-                long age = glyphPosition - start;
-                if (age < 0) continue;
-
-                long duration = letter.glyph().start() - start;
-                float progress = duration > 0 ? Mth.clamp(age / (float) duration, 0, 1) : 1;
+                float progress = progress(letter);
+                if (progress < 0) continue;
                 float unsettled = 1 - progress;
 
                 float spread = GATHER_RADIUS * unsettled * unsettled * ARRIVAL_SPREAD + disperseRadius * fade * fade;

@@ -45,14 +45,13 @@ public class PlayerDollHudModule extends DynamicModule {
 
         panel.child(TextInfoPaneComponent.header("全局与透明度设置 (右键滑块可重置)"));
 
-        PanelItemComponent followGlobalToggle = new PanelItemComponent(
+        panel.child(new PanelItemComponent(
                 "沿用全局 HUD 配置",
                 PanelItemComponent.ItemType.TOGGLE,
                 (btn, click) -> {
                     Settings config = CONFIG.get();
                     config.playerDollFollowGlobal = !config.playerDollFollowGlobal;
                     IrcConfig.saveDelayed(400L);
-                    btn.setToggled(config.playerDollFollowGlobal);
                     ChatNotifier.send(
                             config.playerDollFollowGlobal
                                     ? "§a[HUD] 玩家模型已设为沿用全局 HUD 配置"
@@ -62,8 +61,7 @@ public class PlayerDollHudModule extends DynamicModule {
                 },
                 null,
                 () -> CONFIG.get().playerDollFollowGlobal
-        );
-        panel.child(followGlobalToggle);
+        ));
 
         SliderPaneComponent opacitySlider = new SliderPaneComponent("模型透明度")
                 .range(0.05f, 1.0f)
@@ -74,10 +72,7 @@ public class PlayerDollHudModule extends DynamicModule {
                     Settings config = CONFIG.get();
                     config.playerDollOpacity = val;
                     HudElementRegistry.state(HudElementRegistry.PLAYER_DOLL).opacity = val;
-                    if (config.playerDollFollowGlobal) {
-                        config.playerDollFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    config.playerDollFollowGlobal = false;
                 })
                 .formatter(val -> Math.round(val * 100.0f) + "%");
         panel.child(opacitySlider);
@@ -92,11 +87,7 @@ public class PlayerDollHudModule extends DynamicModule {
                     state.scale = val;
                     state.sanitize();
 
-                    Settings config = CONFIG.get();
-                    if (config.playerDollFollowGlobal) {
-                        config.playerDollFollowGlobal = false;
-                        followGlobalToggle.setToggled(false);
-                    }
+                    CONFIG.get().playerDollFollowGlobal = false;
                 })
                 .formatter(val -> String.format("%.2fx", val));
 

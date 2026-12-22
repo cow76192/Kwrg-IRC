@@ -546,6 +546,8 @@ public class IrcClient {
                 json.addProperty("username", Minecraft.getInstance().getUser().getName());
                 json.addProperty("scale", settings.myScale);
                 json.addProperty("upsideDown", settings.upsideDown);
+                json.add("spin", GSON.toJsonTree(settings.spin()));
+                json.addProperty("wine", settings.wineEnabled);
                 writer.println(GSON.toJson(json));
             }
         });
