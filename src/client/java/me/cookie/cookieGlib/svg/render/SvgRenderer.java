@@ -21,6 +21,8 @@ import java.awt.Composite;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.Paint;
+import java.awt.PaintContext;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Stroke;
@@ -35,6 +37,7 @@ import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
 import java.awt.image.DataBufferInt;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -1061,6 +1064,22 @@ public final class SvgRenderer {
         return tile;
     }
 
+    // 在纹理采样时变换整个平铺坐标系，图块原点和间距随内容一起变换。
+    private record TransformedPattern(TexturePaint tile, AffineTransform transform) implements Paint {
+        @Override
+        public PaintContext createContext(ColorModel cm, Rectangle deviceBounds, Rectangle2D userBounds,
+                                          AffineTransform xform, RenderingHints hints) {
+            AffineTransform mapping = new AffineTransform(xform);
+            mapping.concatenate(transform);
+            return tile.createContext(cm, deviceBounds, userBounds, mapping, hints);
+        }
+
+        @Override
+        public int getTransparency() {
+            return tile.getTransparency();
+        }
+    }
+
     // 将简单图案绘制一次，交给 AWT 平铺，避免按整个画布逐个展开网点。
     private static Paint patternTile(SvgParser.Document document, SvgNode pattern, List<SvgStyle.Rule> rules,
                                      Viewport outerViewport, long timeMs, Rectangle2D bounds,
@@ -1071,22 +1090,34 @@ public final class SvgRenderer {
         SvgStyle parent = document != null
                 ? sample(document, null, pattern, timeMs, basis)
                 : SvgStyle.definition(pattern, rules);
+        AffineTransform local = document != null
+                ? localTransform(document, pattern, parent, timeMs, basis)
+                : parent.readTransform(pattern);
         double w = basis.length(pattern, parent, "width", 0);
         double h = basis.length(pattern, parent, "height", 0);
         double x = basis.length(pattern, parent, "x", 0);
         double y = basis.length(pattern, parent, "y", 0);
+        Rectangle2D anchor = new Rectangle2D.Double(x, y, w, h);
+        AffineTransform mapping = new AffineTransform();
         if (tileInBox) {
+            mapping.translate(bounds.getX(), bounds.getY());
+            mapping.scale(bounds.getWidth(), bounds.getHeight());
             w *= bounds.getWidth();
             h *= bounds.getHeight();
-            x = bounds.getX() + x * bounds.getWidth();
-            y = bounds.getY() + y * bounds.getHeight();
         }
         if (!(w >= 0.01 && h >= 0.01 && w <= MAX_BOX && h <= MAX_BOX) || !Double.isFinite(x + y)) return null;
+        if (local != null) mapping.concatenate(local);
+        double determinant = mapping.getDeterminant();
+        if (determinant == 0 || !Double.isFinite(determinant)
+                || !Double.isFinite(mapping.getTranslateX() + mapping.getTranslateY())) return null;
         SvgViewBox box = pattern.viewBox();
         if (box != null && (box.width() <= 0 || box.height() <= 0)) return null;
 
-        int width = Math.min(256, Math.max(1, (int) Math.ceil(w)));
-        int height = Math.min(256, Math.max(1, (int) Math.ceil(h)));
+        // 按变换后的两条边取样，保留逻辑图块尺寸用于内容布局。
+        double sampleWidth = anchor.getWidth() * Math.hypot(mapping.getScaleX(), mapping.getShearY());
+        double sampleHeight = anchor.getHeight() * Math.hypot(mapping.getShearX(), mapping.getScaleY());
+        int width = Math.min(256, Math.max(1, (int) Math.ceil(sampleWidth)));
+        int height = Math.min(256, Math.max(1, (int) Math.ceil(sampleHeight)));
 
         BufferedImage tile = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = tile.createGraphics();
@@ -1099,9 +1130,9 @@ public final class SvgRenderer {
             Viewport contentViewport = outerViewport;
             if (box != null) {
                 // 按图块的逻辑尺寸对齐 viewBox，避免纹理分辨率上限改变宽高比和裁剪位置。
-                AffineTransform mapping = box.transform(w, h);
-                g.transform(mapping);
-                float scale = (float) Math.min(sx * mapping.getScaleX(), sy * mapping.getScaleY());
+                AffineTransform viewTransform = box.transform(w, h);
+                g.transform(viewTransform);
+                float scale = (float) Math.min(sx * viewTransform.getScaleX(), sy * viewTransform.getScaleY());
                 contentViewport = new Viewport(box.width(), box.height(), scale);
             } else if (contentInBox) {
                 // 图块原点已由 TexturePaint 的锚点确定，归一化子坐标按目标尺寸换算。
@@ -1116,7 +1147,8 @@ public final class SvgRenderer {
         } finally {
             g.dispose();
         }
-        return new TexturePaint(tile, new Rectangle2D.Double(x, y, w, h));
+        TexturePaint texture = new TexturePaint(tile, anchor);
+        return mapping.isIdentity() ? texture : new TransformedPattern(texture, mapping);
     }
 
     private static void drawPatternNode(Graphics2D g, SvgParser.Document document, SvgNode child, SvgStyle parent,

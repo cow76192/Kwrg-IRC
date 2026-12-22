@@ -365,6 +365,7 @@ public final class SvgStyle {
         boolean hasInherit = false;
         for (Map.Entry<String, String> entry : node.attributes().entrySet()) {
             String key = entry.getKey();
+            if ("patterntransform".equals(key) && "pattern".equals(node.tag())) key = "transform";
             if (PRESENTATION.contains(key)) {
                 String value = entry.getValue();
                 style.props.put(key, value);

@@ -41,6 +41,7 @@ public final class SvgCheck {
         patternPercentages();
         patternViewBox();
         objectBoxPatterns();
+        patternTransforms();
         animatedGradientStops();
         objectBoxClips();
         nestedClips();
@@ -1441,6 +1442,51 @@ public final class SvgCheck {
         pixel(repeated, 22, 14, 0);
         pixel(repeated, 55, 16, 0xffff0000);
         pixel(repeated, 53, 16, 0);
+    }
+
+    private static void patternTransforms() {
+        String stripes = """
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" patternUnits="userSpaceOnUse" width="10" height="10" %s>
+                    <rect width="5" height="10" fill="red"/>
+                  </pattern>
+                  <rect width="100" height="50" fill="url(#p)"/>
+                </svg>""";
+        String scaled = stripes.formatted("patternTransform='scale(2)'");
+        BufferedImage image = SvgRenderer.render(SvgParser.parse(scaled), 100, 50);
+        pixel(image, 7, 5, 0xffff0000);
+        pixel(image, 12, 5, 0);
+        pixel(image, 27, 5, 0xffff0000);
+        String doubled = stripes.formatted("").replace("\"10\"", "\"20\"").replace("\"5\"", "\"10\"");
+        samePixels(scaled, doubled, "缩放同时改变图块、内容和重复间距");
+        samePixels(stripes.formatted("patternTransform='scale(2)' style='transform: none'"),
+                stripes.formatted(""), "CSS transform 覆盖 patternTransform");
+        BufferedImage rotated = SvgRenderer.render(SvgParser.parse(
+                stripes.formatted("patternTransform='translate(0 3) rotate(90)'")), 100, 50);
+        pixel(rotated, 7, 5, 0xffff0000);
+        pixel(rotated, 2, 10, 0);
+        BufferedImage skewed = SvgRenderer.render(SvgParser.parse(
+                stripes.formatted("patternTransform='skewX(45)'")), 100, 50);
+        pixel(skewed, 7, 5, 0xffff0000);
+        pixel(skewed, 7, 9, 0);
+        String relative = """
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" width=".5" height="1" patternContentUnits="objectBoundingBox"
+                           patternTransform="translate(.25 0)">
+                    <rect width=".25" height="1" fill="red"/>
+                  </pattern>
+                  <rect x="7" y="3" width="40" height="20" fill="url(#p)"/>
+                </svg>""";
+        samePixels(relative, relative.replace("patternTransform=\"translate(.25 0)\"", "x='.25'"),
+                "归一化图块的变换以目标包围盒为坐标系");
+        String animated = stripes.formatted("").replace("</pattern>", """
+                <animateTransform attributeName="patternTransform" type="scale" from="1" to="3" dur="1s"/>
+                </pattern>""");
+        BufferedImage frame = SvgRenderer.render(SvgParser.parse(animated), 100, 50, 500, false, false);
+        pixel(frame, 7, 5, 0xffff0000);
+        pixel(frame, 12, 5, 0);
+        pixel(SvgRenderer.render(SvgParser.parse(stripes.formatted("patternTransform='scale(0)'")),
+                100, 50), 2, 5, 0);
     }
 
     private static void samePixels(String first, String second, String message) {
