@@ -83,7 +83,7 @@ public final class SvgAnimation {
             double basis = lengthBasis.applyAsDouble(name);
             String base = result.get(name);
             if (base == null) base = defaultBase(node, name, basis, baseStyle);
-            value = animateAt(element, phase, discrete, basis, base);
+            value = animateAt(element, name, phase, discrete, basis, base);
             double offset = additiveOffset(element, base, basis);
             if (offset != 0.0 && Double.isFinite(offset)) {
                 double sum = offset + parseScalar(value, basis);
@@ -121,7 +121,7 @@ public final class SvgAnimation {
         return val == null ? Double.NaN : val;
     }
 
-    private static String animateAt(SvgNode element, double phase, boolean discrete, double basis, String underlying) {
+    private static String animateAt(SvgNode element, String name, double phase, boolean discrete, double basis, String underlying) {
         List<String> values = segments(attr(element, "values"));
         if (!values.isEmpty()) {
             List<Double> times = keyTimes(attr(element, "keyTimes"), values.size(), discrete);
@@ -129,7 +129,7 @@ public final class SvgAnimation {
             if (discrete || index >= values.size() - 1) return values.get(index);
             double span = times.get(index + 1) - times.get(index);
             double fraction = span <= EPSILON ? 1.0 : Math.clamp((phase - times.get(index)) / span, 0.0, 1.0);
-            return interpolate(values.get(index), values.get(index + 1), fraction, false, basis);
+            return interpolate(name, values.get(index), values.get(index + 1), fraction, basis);
         }
         String from = attr(element, "from");
         String to = attr(element, "to");
@@ -140,7 +140,7 @@ public final class SvgAnimation {
                 double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
                 return phase + EPSILON < change ? base : to;
             }
-            return interpolate(base, to, phase, false, basis);
+            return interpolate(name, base, to, phase, basis);
         }
         String by = attr(element, "by");
         if (by != null) {
@@ -163,7 +163,7 @@ public final class SvgAnimation {
                 return format(start + delta * fraction);
             }
             return discrete ? (fraction == 0.0 ? baseRaw : additive(baseRaw, by))
-                    : interpolate(baseRaw, additive(baseRaw, by), fraction, false, basis);
+                    : interpolate(name, baseRaw, additive(baseRaw, by), fraction, basis);
         }
         return from;
     }
@@ -178,10 +178,13 @@ public final class SvgAnimation {
         String existing = attr(node, target);
         if (existing != null) return existing;
         if ("opacity".equals(target) || "fill-opacity".equals(target)
-                || "stroke-opacity".equals(target) || "stop-opacity".equals(target)) {
+                || "stroke-opacity".equals(target) || "stop-opacity".equals(target) || "flood-opacity".equals(target)) {
             return "1";
         }
-        if ("stop-color".equals(target)) return "black";
+        if ("stop-color".equals(target) || "flood-color".equals(target)) return "black";
+        if (node != null && "fedropshadow".equals(node.tag())
+                && ("dx".equals(target) || "dy".equals(target) || "stdDeviation".equals(target))) return "2";
+        if ("stdDeviation".equals(target)) return "0";
         if (Double.isFinite(basis)) return "0";
         return null;
     }
@@ -282,9 +285,18 @@ public final class SvgAnimation {
         return text.toString();
     }
 
-    private static String interpolate(String first, String second, double phase, boolean discrete, double basis) {
+    private static String interpolate(String name, String first, String second, double phase, double basis) {
         double fraction = Math.clamp(phase, 0.0, 1.0);
-        if (discrete) return fraction < MIDDLE ? first : second;
+        // 双轴模糊和颜色矩阵按分量插值，单个模糊半径同时作用于两轴。
+        boolean blur = "stdDeviation".equals(name);
+        if (blur || "values".equals(name)) {
+            double[] a = SvgNumbers.list(first), b = SvgNumbers.list(second);
+            if (blur && a.length == 1) a = new double[]{a[0], a[0]};
+            if (blur && b.length == 1) b = new double[]{b[0], b[0]};
+            if (a.length == b.length && a.length == (blur ? 2 : 20)) {
+                return vectorText(blend(a, b, fraction), a.length);
+            }
+        }
         // 先把百分比和绝对单位换算到同一视口，再插值，避免在中点直接跳到终值。
         if (Double.isFinite(basis)) {
             double a = SvgNumbers.length(first, basis, Double.NaN);

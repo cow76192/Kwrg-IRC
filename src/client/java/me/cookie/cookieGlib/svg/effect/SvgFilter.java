@@ -9,6 +9,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -61,6 +62,49 @@ public final class SvgFilter {
     private SvgFilter() {
     }
 
+    /** 同一帧、同一视口的预算检查和实际绘制共用采样结果，不修改文档中的原始节点。 */
+    public static final class Samples {
+        private final long timeMs;
+        private final List<SvgStyle.Rule> rules;
+        private final double width, height;
+        private final Map<SvgNode, SvgStyle> styles = new IdentityHashMap<>();
+
+        public Samples(SvgNode filter, List<SvgStyle.Rule> rules, long timeMs, double width, double height) {
+            this.timeMs = timeMs;
+            this.rules = rules;
+            boolean objectBox = usesObjectBoxForPrimitives(filter);
+            this.width = objectBox ? 1 : width;
+            this.height = objectBox ? 1 : height;
+        }
+
+        private double basis(String key) {
+            return switch (key) {
+                case "x", "dx", "width" -> width;
+                case "y", "dy", "height" -> height;
+                case "flood-opacity" -> 1;
+                default -> Double.NaN;
+            };
+        }
+
+        private SvgStyle sample(SvgNode node) {
+            return styles.computeIfAbsent(node, n -> SvgStyle.sampled(null, n, rules, timeMs, this::basis));
+        }
+    }
+
+    private record Primitive(SvgNode node, SvgStyle style) {
+        static Primitive of(SvgNode node, Samples samples) {
+            return new Primitive(node, samples != null && SvgAnimation.animated(node) ? samples.sample(node) : null);
+        }
+
+        String get(String key) {
+            if (style != null) {
+                String value = style.get(key);
+                if (value != null) return value.trim();
+            }
+            return attr(node, key);
+        }
+    }
+
     /** 为当前线程开启一次渲染帧的滤镜处理预算。 */
     public static Budget beginFrame() {
         Budget budget = new Budget();
@@ -84,6 +128,11 @@ public final class SvgFilter {
 
     /** 在分配离屏滤镜缓冲前按独立 X/Y 轴缩放倍率检查当前帧剩余滤镜预算。 */
     public static boolean canStart(SvgNode filterNode, int width, int height, float rawScaleX, float rawScaleY) {
+        return canStart(filterNode, width, height, rawScaleX, rawScaleY, null);
+    }
+
+    public static boolean canStart(SvgNode filterNode, int width, int height, float rawScaleX, float rawScaleY,
+                                   Samples samples) {
         Budget budget = FRAME_BUDGET.get();
         if (budget == null || filterNode == null || width <= 0 || height <= 0) return true;
 
@@ -93,13 +142,14 @@ public final class SvgFilter {
         float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
         float scaleY = rawScaleY > 0.0f && Float.isFinite(rawScaleY) ? rawScaleY : 1.0f;
         long pixels = (long) width * height;
+        if (!budget.canFit(1, pixels)) return false;
         int pendingPrimitives = 0;
         // 跳过前置 <title>/<desc> 等零像素成本子节点，检验首个真实滤镜原语是否满足剩余预算。
         for (SvgNode child : children) {
             if (child == null) continue;
             String tag = lower(child.tag(), "");
             int count = primitiveCount(tag, child);
-            long cost = primitivePixelCost(tag, child, pixels, scaleX, scaleY);
+            long cost = primitivePixelCost(tag, Primitive.of(child, samples), pixels, scaleX, scaleY);
             pendingPrimitives += count;
             if (!budget.canFit(pendingPrimitives, cost)) return false;
             if (cost > 0L) return true;
@@ -137,13 +187,19 @@ public final class SvgFilter {
     public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
                                       Rectangle2D viewport, Rectangle2D bufferRect, float scaleX, float scaleY,
                                       List<SvgStyle.Rule> rules) {
+        return apply(filterNode, source, objectBounds, viewport, bufferRect, scaleX, scaleY, rules, null);
+    }
+
+    public static BufferedImage apply(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
+                                      Rectangle2D viewport, Rectangle2D bufferRect, float scaleX, float scaleY,
+                                      List<SvgStyle.Rule> rules, Samples samples) {
         BufferedImage input = source == null ? new BufferedImage(1, 1, IMAGE_TYPE) : source;
 
         if (filterNode == null) {
             return copyOf(input);
         }
         try {
-            return render(filterNode, input, objectBounds, viewport, bufferRect, scaleX, scaleY, rules);
+            return render(filterNode, input, objectBounds, viewport, bufferRect, scaleX, scaleY, rules, samples);
         } catch (RuntimeException ex) {
             return copyOf(input);
         }
@@ -151,7 +207,7 @@ public final class SvgFilter {
 
     private static BufferedImage render(SvgNode filterNode, BufferedImage source, Rectangle2D objectBounds,
                                         Rectangle2D viewport, Rectangle2D bufferRect, float rawScaleX, float rawScaleY,
-                                        List<SvgStyle.Rule> rules) {
+                                        List<SvgStyle.Rule> rules, Samples samples) {
         int width = source.getWidth();
         int height = source.getHeight();
         float scaleX = rawScaleX > 0.0f && Float.isFinite(rawScaleX) ? rawScaleX : 1.0f;
@@ -189,38 +245,42 @@ public final class SvgFilter {
             if (child == null) continue;
             String tag = lower(child.tag(), "");
 
-            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, child, pixels, scaleX, scaleY))) {
+            Primitive primitive = Primitive.of(child, samples);
+            if (!budget.tryConsume(primitiveCount(tag, child), primitivePixelCost(tag, primitive, pixels, scaleX, scaleY))) {
                 break;
             }
 
-            BufferedImage first = resolveInput(child, "in", results, previous, source);
+            BufferedImage first = resolveInput(primitive, "in", results, previous, source);
 
             BufferedImage produced = switch (tag) {
-                case "fegaussianblur" -> blur(first, deviations(attr(child, "stdDeviation"), 0.0), scale);
-                case "feoffset" -> scale.offset(first, child, 0.0);
+                case "fegaussianblur" -> blur(first, deviations(primitive.get("stdDeviation"), 0.0), scale);
+                case "feoffset" -> scale.offset(first, primitive, 0.0);
                 case "feflood", "fedropshadow" -> {
                     // 只在需要着色时计算定义处的样式，同一滤镜的图元共享父级变量和颜色。
-                    if (filterStyle == null) filterStyle = SvgStyle.definition(filterNode, rules);
-                    SvgStyle style = SvgStyle.of(filterStyle, child, rules, Map.of());
+                    SvgStyle style = primitive.style();
+                    if (style == null) {
+                        if (filterStyle == null) filterStyle = SvgStyle.definition(filterNode, rules);
+                        style = SvgStyle.of(filterStyle, child, rules, Map.of());
+                    }
                     Color color = style.color("flood-color", Color.BLACK);
                     float opacity = style.opacity("flood-opacity", 1);
                     yield "feflood".equals(tag) ? flood(color, opacity, width, height)
-                            : dropShadow(first, child, scale, color, opacity);
+                            : dropShadow(first, primitive, scale, color, opacity);
                 }
-                case "fecomposite" -> composite(first, resolveInput(child, "in2", results, previous, source), child);
-                case "femerge" -> merge(child, first, results, source);
-                case "fecolormatrix" -> colorMatrix(first, child);
-                case "feblend" -> blend(first, resolveInput(child, "in2", results, previous, source), child);
+                case "fecomposite" -> composite(first, resolveInput(primitive, "in2", results, previous, source), primitive);
+                case "femerge" -> merge(child, first, results, source, samples);
+                case "fecolormatrix" -> colorMatrix(first, primitive);
+                case "feblend" -> blend(first, resolveInput(primitive, "in2", results, previous, source), primitive);
                 default -> null;
             };
             if (produced == null) continue;
             // 先取图元子区域与滤镜区域的交集，再写入命名结果或交给下一图元。
-            Rectangle2D output = hasSubregion(child)
-                    ? region.createIntersection(resolveRegion(child, primitiveBounds, primitiveUserSpace, region))
+            Rectangle2D output = hasSubregion(primitive)
+                    ? region.createIntersection(resolveRegion(primitive, primitiveBounds, primitiveUserSpace, region))
                     : region;
             clip(produced, output, buf);
 
-            String name = attr(child, "result");
+            String name = primitive.get("result");
             if (name != null && !name.isEmpty()) {
                 results.put(name, produced);
                 trimResults(results, width, height);
@@ -238,21 +298,21 @@ public final class SvgFilter {
         return 1;
     }
 
-    private static long primitivePixelCost(String tag, SvgNode child, long pixels, float scaleX, float scaleY) {
+    private static long primitivePixelCost(String tag, Primitive child, long pixels, float scaleX, float scaleY) {
         return switch (tag) {
             case "fegaussianblur" -> {
-                double[] deviation = deviations(attr(child, "stdDeviation"), 0.0);
+                double[] deviation = deviations(child.get("stdDeviation"), 0.0);
                 // 3 轮水平/垂直盒式模糊加预乘拷贝共约 7 遍全图像素遍历。
                 yield (deviation[0] * scaleX > 0.0 || deviation[1] * scaleY > 0.0) ? 7L * pixels : pixels;
             }
             case "fedropshadow" -> {
                 // W3C Filter Effects 规范中 feDropShadow 的 stdDeviation 默认值为 2。
-                double[] deviation = deviations(attr(child, "stdDeviation"), 2.0);
+                double[] deviation = deviations(child.get("stdDeviation"), 2.0);
                 // 投影含提取透明度、可选模糊、染色、平移和叠加合成。
                 yield (deviation[0] > 0.0 || deviation[1] > 0.0) ? 11L * pixels : 4L * pixels;
             }
             case "femerge" -> {
-                List<SvgNode> nodes = child.children();
+                List<SvgNode> nodes = child.node().children();
                 yield (long) (nodes == null || nodes.isEmpty() ? 1 : nodes.size()) * pixels;
             }
             case "fecomposite", "fecolormatrix", "feblend" -> 2L * pixels;
@@ -294,9 +354,9 @@ public final class SvgFilter {
     }
 
     private record PrimitiveScale(double x, double y, double percentBasisX, double percentBasisY) {
-        BufferedImage offset(BufferedImage input, SvgNode node, double fallback) {
-            double dx = SvgNumbers.length(attr(node, "dx"), percentBasisX, fallback);
-            double dy = SvgNumbers.length(attr(node, "dy"), percentBasisY, fallback);
+        BufferedImage offset(BufferedImage input, Primitive node, double fallback) {
+            double dx = SvgNumbers.length(node.get("dx"), percentBasisX, fallback);
+            double dy = SvgNumbers.length(node.get("dy"), percentBasisY, fallback);
             return shift(input, dx * x, dy * y);
         }
     }
@@ -391,11 +451,11 @@ public final class SvgFilter {
         Arrays.fill(pixels, a == 0 ? 0 : (a << 24) | (color.getRGB() & 0x00FFFFFF));
         return imageOf(pixels, width, height);
     }
-    private static BufferedImage composite(BufferedImage first, BufferedImage second, SvgNode node) {
-        String operator = lower(attr(node, "operator"), "over");
+    private static BufferedImage composite(BufferedImage first, BufferedImage second, Primitive node) {
+        String operator = lower(node.get("operator"), "over");
         boolean arithmetic = "arithmetic".equals(operator);
-        double k1 = number(attr(node, "k1"), 0.0), k2 = number(attr(node, "k2"), 0.0);
-        double k3 = number(attr(node, "k3"), 0.0), k4 = number(attr(node, "k4"), 0.0);
+        double k1 = number(node.get("k1"), 0.0), k2 = number(node.get("k2"), 0.0);
+        double k3 = number(node.get("k3"), 0.0), k4 = number(node.get("k4"), 0.0);
 
         int[] front = pixelsOf(first), back = pixelsOf(second), out = new int[front.length];
         for (int i = 0; i < front.length; i++) {
@@ -429,24 +489,26 @@ public final class SvgFilter {
         }
         return imageOf(out, first.getWidth(), first.getHeight());
     }
-    private static BufferedImage merge(SvgNode node, BufferedImage first, Map<String, BufferedImage> results, BufferedImage source) {
+    private static BufferedImage merge(SvgNode node, BufferedImage first, Map<String, BufferedImage> results,
+                                       BufferedImage source, Samples samples) {
         List<SvgNode> nodes = node.children();
         if (nodes == null || nodes.isEmpty()) return copyOf(first);
         BufferedImage result = new BufferedImage(first.getWidth(), first.getHeight(), IMAGE_TYPE);
         Graphics2D graphics = result.createGraphics();
         try {
             for (SvgNode mergeNode : nodes) {
-                graphics.drawImage(resolveInput(mergeNode, "in", results, first, source), 0, 0, null);
+                if (!"femergenode".equals(mergeNode.tag())) continue;
+                graphics.drawImage(resolveInput(Primitive.of(mergeNode, samples), "in", results, first, source), 0, 0, null);
             }
         } finally {
             graphics.dispose();
         }
         return result;
     }
-    private static BufferedImage dropShadow(BufferedImage input, SvgNode node, PrimitiveScale scale,
+    private static BufferedImage dropShadow(BufferedImage input, Primitive node, PrimitiveScale scale,
                                             Color color, float opacity) {
         // W3C Filter Effects 规范中 feDropShadow 的 dx、dy 与 stdDeviation 默认值均为 2。
-        double[] deviation = deviations(attr(node, "stdDeviation"), 2.0);
+        double[] deviation = deviations(node.get("stdDeviation"), 2.0);
         BufferedImage alpha = alphaOf(input);
         BufferedImage shadow = deviation[0] > 0.0 || deviation[1] > 0.0 ? blur(alpha, deviation, scale) : alpha;
 
@@ -457,8 +519,8 @@ public final class SvgFilter {
         for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);
         return imageOf(top, input.getWidth(), input.getHeight());
     }
-    private static BufferedImage colorMatrix(BufferedImage input, SvgNode node) {
-        double[] m = matrixFor(lower(attr(node, "type"), "matrix"), SvgNumbers.list(attr(node, "values")));
+    private static BufferedImage colorMatrix(BufferedImage input, Primitive node) {
+        double[] m = matrixFor(lower(node.get("type"), "matrix"), SvgNumbers.list(node.get("values")));
         int[] pixels = pixelsOf(input);
         for (int i = 0; i < pixels.length; i++) {
             int argb = pixels[i];
@@ -490,8 +552,8 @@ public final class SvgFilter {
         }
         return values.length >= 20 ? values : new double[] {1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0};
     }
-    private static BufferedImage blend(BufferedImage first, BufferedImage second, SvgNode node) {
-        String mode = lower(attr(node, "mode"), "normal");
+    private static BufferedImage blend(BufferedImage first, BufferedImage second, Primitive node) {
+        String mode = lower(node.get("mode"), "normal");
         int[] top = pixelsOf(first), bottom = pixelsOf(second), out = new int[top.length];
         for (int i = 0; i < top.length; i++) {
             int front = top[i], back = i < bottom.length ? bottom[i] : 0;
@@ -524,22 +586,26 @@ public final class SvgFilter {
 
     public static Rectangle2D region(SvgNode filterNode, Rectangle2D objectBounds, Rectangle2D viewport) {
         boolean userSpace = "userSpaceOnUse".equalsIgnoreCase(attr(filterNode, "filterUnits"));
-        return resolveRegion(filterNode, userSpace ? viewport : objectBounds, userSpace, null);
+        return resolveRegion(new Primitive(filterNode, null), userSpace ? viewport : objectBounds, userSpace, null);
     }
 
     public static boolean hasSubregion(SvgNode node) {
-        return attr(node, "x") != null || attr(node, "y") != null
-                || attr(node, "width") != null || attr(node, "height") != null;
+        return hasSubregion(new Primitive(node, null));
     }
 
-    private static Rectangle2D resolveRegion(SvgNode node, Rectangle2D bounds, boolean userSpace, Rectangle2D defaults) {
+    private static boolean hasSubregion(Primitive node) {
+        return node.get("x") != null || node.get("y") != null
+                || node.get("width") != null || node.get("height") != null;
+    }
+
+    private static Rectangle2D resolveRegion(Primitive node, Rectangle2D bounds, boolean userSpace, Rectangle2D defaults) {
         double bx = userSpace ? 0 : bounds.getX(), by = userSpace ? 0 : bounds.getY();
         double bw = bounds.getWidth(), bh = bounds.getHeight();
         // 滤镜的默认区域四边各扩展 10%，图元只覆盖显式声明的分量。
-        double x = length(attr(node, "x"), defaults == null ? bx - bw * .1 : defaults.getX(), bx, bw, userSpace);
-        double y = length(attr(node, "y"), defaults == null ? by - bh * .1 : defaults.getY(), by, bh, userSpace);
-        double width = length(attr(node, "width"), defaults == null ? bw * 1.2 : defaults.getWidth(), 0, bw, userSpace);
-        double height = length(attr(node, "height"), defaults == null ? bh * 1.2 : defaults.getHeight(), 0, bh, userSpace);
+        double x = length(node.get("x"), defaults == null ? bx - bw * .1 : defaults.getX(), bx, bw, userSpace);
+        double y = length(node.get("y"), defaults == null ? by - bh * .1 : defaults.getY(), by, bh, userSpace);
+        double width = length(node.get("width"), defaults == null ? bw * 1.2 : defaults.getWidth(), 0, bw, userSpace);
+        double height = length(node.get("height"), defaults == null ? bh * 1.2 : defaults.getHeight(), 0, bh, userSpace);
         return new Rectangle2D.Double(x, y, width, height);
     }
 
@@ -584,8 +650,8 @@ public final class SvgFilter {
     private static String lower(String raw, String fallback) {
         return raw == null || raw.isBlank() ? fallback : raw.trim().toLowerCase(Locale.ROOT);
     }
-    private static BufferedImage resolveInput(SvgNode node, String key, Map<String, BufferedImage> results, BufferedImage previous, BufferedImage source) {
-        String name = attr(node, key);
+    private static BufferedImage resolveInput(Primitive node, String key, Map<String, BufferedImage> results, BufferedImage previous, BufferedImage source) {
+        String name = node.get(key);
         if (name == null || name.isEmpty()) return previous == null ? source : previous;
 
         if (SOURCE_GRAPHIC.equalsIgnoreCase(name)) return source;

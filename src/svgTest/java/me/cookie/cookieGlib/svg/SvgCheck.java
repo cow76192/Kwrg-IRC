@@ -50,6 +50,7 @@ public final class SvgCheck {
         embeddedImages();
         rootCompositingEffects();
         textOpacity();
+        percentageFontSizes();
         mixedTextRuns();
         positionedTextAnchors();
         animatedTextRuns();
@@ -57,6 +58,7 @@ public final class SvgCheck {
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
         filterPresentationStyles();
+        animatedFilterPrimitives();
         primitiveSubregions();
         primitiveDistances();
         smilAndCssAnimationDetails();
@@ -1920,6 +1922,32 @@ public final class SvgCheck {
         check(SvgScene.compile(animRootOpacity, 40, 40) == null, "根 opacity 动画回退软件合成");
     }
 
+    private static void percentageFontSizes() {
+        String label = """
+                <svg viewBox="0 0 100 50">
+                  <g font-size="20"><text x="5" y="35" font-size="50%">Hello</text></g>
+                </svg>""";
+        samePixels(label, label.replace("50%", "10"), "百分比字号以父元素的计算字号为基准");
+
+        String nested = """
+                <svg viewBox="0 0 100 50" font-size="20px">
+                  <style>.label {font-size:var(--scale)}</style>
+                  <clipPath id="left" clipPathUnits="objectBoundingBox"><rect width=".7" height="1"/></clipPath>
+                  <g style="--scale:75%" class="label">
+                    <text x="50" y="32" text-anchor="middle" clip-path="url(#left)">A<tspan>B</tspan><tspan
+                        style="font-size:calc(100% + 5px)">CD</tspan></text>
+                  </g>
+                </svg>""";
+        samePixels(nested, nested.replace("75%", "15").replace("calc(100% + 5px)", "20"),
+                "文字测量和绘制继承计算后的字号，嵌套百分比只换算一次");
+
+        String expected = label.replace("50%", "15");
+        samePixels(label.replace("Hello", "Hello<animate attributeName='font-size' to='100%' begin='-.5s' dur='1s'/>"),
+                expected, "字号动画按父级字号插值");
+        samePixels(label.replace("Hello", "Hello<set attributeName='font-size' to='75%' dur='1s'/>"),
+                expected, "离散动画返回的百分比字号也要换算");
+    }
+
     private static void mixedTextRuns() {
         String text = "<svg viewBox='0 0 100 50'><text x='5' y='30' font-size='14' dx='2'>%s</text></svg>";
         samePixels(text.formatted("A<tspan>B</tspan>C"), text.formatted("ABC"),
@@ -2208,6 +2236,85 @@ public final class SvgCheck {
         check(scene != null && scene.layers().size() == 1, "滤镜图层保留 GPU 透明度动画");
         var texture = scene.layers().getFirst().texture(0);
         pixel(texture, texture.getWidth() / 2, texture.getHeight() / 2, 0x80ff0000);
+    }
+
+    private static void animatedFilterPrimitives() {
+        var offset = SvgParser.parse("""
+                <svg viewBox="0 0 120 20">
+                  <g display="none">
+                    <filter id="move" filterUnits="userSpaceOnUse" x="0" y="0" width="120" height="20">
+                      <feOffset dx="0"><animate attributeName="dx" from="0" to="80" dur="1s" fill="freeze"/></feOffset>
+                    </filter>
+                  </g>
+                  <g opacity=".5"><rect x="10" width="20" height="20" fill="red" filter="url(#move)"/></g>
+                  <g opacity=".5"><rect width="5" height="5" fill="blue"/></g>
+                </svg>""");
+        pixel(SvgRenderer.render(offset, 120, 20, 1000, false, false), 100, 10, 0x80ff0000);
+        pixel(SvgRenderer.render(offset, 120, 20, 1000, false, true), 20, 10, 0x80ff0000);
+        var playback = new SvgRenderer.Playback(offset, 120, 20);
+        pixel(playback.frame(0), 20, 10, 0x80ff0000);
+        pixel(playback.frame(500), 60, 10, 0x80ff0000);
+        var end = playback.frame(1000);
+        pixel(end, 20, 10, 0);
+        pixel(end, 100, 10, 0x80ff0000);
+        check(playback.cachedPixels() == 2 * 120 * 20, "只缓存与动态滤镜无关的静态组");
+        check(SvgScene.compile(offset, 120, 20) == null, "隐藏组内的动态滤镜不能固化到 GPU 静态纹理");
+
+        var flood = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <filter id="color" primitiveUnits="objectBoundingBox" x="0" y="0" width="100%" height="100%">
+                    <feFlood flood-color="red" width="100%">
+                      <animate attributeName="flood-color" to="blue" dur="1s" fill="freeze"/>
+                      <animate attributeName="flood-opacity" to="0%" dur="1s" fill="freeze"/>
+                      <animate attributeName="width" from="100%" to="0" dur="1s" fill="freeze"/>
+                    </feFlood>
+                  </filter>
+                  <rect width="100" height="20" transform="scale(.8 1)" filter="url(#color)"/>
+                </svg>""");
+        var middle = SvgRenderer.render(flood, 100, 20, 500, false, false);
+        pixel(middle, 20, 10, 0x80800080);
+        pixel(middle, 60, 10, 0);
+
+        var shared = SvgParser.parse("""
+                <svg viewBox="0 0 120 20">
+                  <filter id="shift" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+                    <feOffset><animate attributeName="dx" to="50%" begin=".5s" dur="1s" fill="freeze"/></feOffset>
+                  </filter>
+                  <g opacity=".5">
+                    <rect width="6" height="10" fill="red" filter="url(#shift)"/>
+                    <rect y="10" width="6" height="10" fill="red" filter="url(#shift)"/>
+                    <svg x="80" width="40" height="20" viewBox="0 0 40 20">
+                      <rect width="6" height="20" fill="blue" filter="url(#shift)"/>
+                    </svg>
+                  </g>
+                </svg>""");
+        var delayed = new SvgRenderer.Playback(shared, 120, 20);
+        pixel(delayed.frame(0), 2, 5, 0x80ff0000);
+        var shifted = delayed.frame(1000);
+        pixel(shifted, 32, 5, 0x80ff0000);
+        pixel(shifted, 32, 15, 0x80ff0000);
+        pixel(shifted, 92, 10, 0x800000ff);
+
+        String blur = """
+                <svg viewBox="0 0 100 50">
+                  <filter id="blur" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="50">
+                    <feGaussianBlur stdDeviation="%s">%s</feGaussianBlur>
+                  </filter>
+                  <rect x="40" y="15" width="20" height="20" fill="red" filter="url(#blur)"/>
+                </svg>""";
+        samePixels(blur.formatted("0", "<animate attributeName='stdDeviation' to='8 4' begin='-.25s' dur='1s'/>"),
+                blur.formatted("2 1", ""), "双轴模糊半径分别插值");
+
+        var matrix = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <filter id="mix">
+                    <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0">
+                      <animate attributeName="values" dur="1s" to="0 0 1 0 0  0 1 0 0 0  1 0 0 0 0  0 0 0 1 0"/>
+                    </feColorMatrix>
+                  </filter>
+                  <rect width="20" height="10" fill="red" filter="url(#mix)"/>
+                </svg>""");
+        pixel(SvgRenderer.render(matrix, 20, 10, 500, false, false), 10, 5, 0xff800080);
     }
 
     private static void filterRegionsAndPrimitives() {

@@ -212,7 +212,7 @@ final class SvgSubtree {
         // 隐藏组中的定义仍可被外部图层引用，分层时跳过该组会把动画固化在首帧。
         for (SvgNode node : plan.moving) {
             if ("stop".equals(node.tag()) || "clippath".equals(node.tag())
-                    || "mask".equals(node.tag()) || "pattern".equals(node.tag())) {
+                    || "mask".equals(node.tag()) || "pattern".equals(node.tag()) || "filter".equals(node.tag())) {
                 return null;
             }
         }

@@ -470,22 +470,30 @@ public final class SvgStyle {
                 }
             }
         }
+        // 变量和继承解析完毕后再换算百分比，子节点、文字测量和绘制共用计算后的字号。
+        String size = style.get("font-size");
+        if (size != null && size.indexOf('%') >= 0) {
+            double parentSize = parent.number("font-size", 12);
+            style.props.put("font-size", Double.toString(SvgNumbers.length(size, parentSize, parentSize)));
+        }
         return style;
     }
 
     /** 先计算级联和继承，再采样 SMIL。长度基准为 null 时仅计算静态样式。 */
     public static SvgStyle sampled(SvgStyle parent, SvgNode node, List<Rule> rules, long timeMs,
                                    ToDoubleFunction<String> lengthBasis) {
-        if (parent == null) parent = node.parent() == null ? root() : definition(node.parent(), rules);
-        SvgStyle base = of(parent, node, rules, Map.of());
+        SvgStyle inherited = parent != null ? parent : node.parent() == null ? root() : definition(node.parent(), rules);
+        SvgStyle base = of(inherited, node, rules, Map.of());
         if (lengthBasis == null) return base;
 
-        var overrides = SvgAnimation.overrides(node, timeMs, lengthBasis, base);
-        // 普通采样值可直接写入本次新建的样式，仅变量和显式继承需要重新展开。
+        var overrides = SvgAnimation.overrides(node, timeMs,
+                key -> "font-size".equals(key) ? inherited.number("font-size", 12) : lengthBasis.applyAsDouble(key), base);
+        // 离散动画和 set 可能直接返回百分比字号，需要与静态声明一样换算。
         for (var entry : overrides.entrySet()) {
             if (entry.getKey().startsWith("--") || SvgVariables.containsVar(entry.getValue())
+                    || ("font-size".equals(entry.getKey()) && entry.getValue().indexOf('%') >= 0)
                     || "inherit".equalsIgnoreCase(entry.getValue().trim())) {
-                return of(parent, node, rules, overrides);
+                return of(inherited, node, rules, overrides);
             }
         }
         base.props.putAll(overrides);

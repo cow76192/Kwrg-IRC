@@ -69,10 +69,10 @@ public final class SvgRenderer {
     private static final int MAX_DASH_STEPS_PER_STROKE = 8192;
     private static final int MAX_DASH_STEPS_PER_FRAME = 65536;
 
-    private record PatternKey(SvgNode pattern, double viewportWidth, double viewportHeight) {}
+    private record ResourceKey(SvgNode node, double viewportWidth, double viewportHeight) {}
 
     private static final ThreadLocal<int[]> DASH_STEPS = new ThreadLocal<>();
-    private static final ThreadLocal<Map<PatternKey, Paint>> PATTERNS = new ThreadLocal<>();
+    private static final ThreadLocal<Map<ResourceKey, Paint>> PATTERNS = new ThreadLocal<>();
     private static final ThreadLocal<FrameResources> RESOURCES = ThreadLocal.withInitial(FrameResources::new);
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
@@ -600,7 +600,13 @@ public final class SvgRenderer {
                 return;
             }
 
+            SvgFilter.Samples samples = null;
             if (filter != null) {
+                // 滤镜可定义在目标子树之外。即使动画尚未开始，也不能缓存目标层或包含它的祖先层。
+                if (document.animated() && !SKIP_ANIMATION.get()) {
+                    samples = RESOURCES.get().filterSamples(filter, document, timeMs, viewport);
+                    if (samples != null) playback = null;
+                }
                 int fw = localFilter != null ? localFilter.width : (int) Math.ceil(area.getWidth());
                 int fh = localFilter != null ? localFilter.height : (int) Math.ceil(area.getHeight());
                 float fsx = localFilter != null ? localFilter.scaleX : (float) ct.getScaleX();
@@ -608,7 +614,7 @@ public final class SvgRenderer {
                 if (!(fsx > 0) || !Float.isFinite(fsx)) fsx = viewport.scale;
                 if (!(fsy > 0) || !Float.isFinite(fsy)) fsy = viewport.scale;
                 // 滤镜预算耗尽后直接跳过离屏滤镜缓冲分配，避免大量滤镜节点重复开辟整屏图像。
-                if (!SvgFilter.canStart(filter, fw, fh, fsx, fsy)) {
+                if (!SvgFilter.canStart(filter, fw, fh, fsx, fsy, samples)) {
                     filter = null;
                     localFilter = null;
                     if (!hasMask && !needsOpacityLayer) {
@@ -639,11 +645,11 @@ public final class SvgRenderer {
                 resources.liveLayerPixels += reserved;
                 try {
                     effected = renderLayer(g, document, node, style, timeMs, depth, viewport, area,
-                            filter, localFilter, hasMask ? maskRef : null, rootNode);
+                            filter, samples, localFilter, hasMask ? maskRef : null, rootNode);
                 } finally {
                     resources.liveLayerPixels -= reserved;
                 }
-                // 动态色标与动态图案可定义在图层之外，只缓存未引用它们的图层。
+                // 只缓存未引用动态色标、图案或滤镜的图层。
                 if (record && resources.dynamicUses() == dynamicUses) {
                     playback.remember(node, effected, before);
                 }
@@ -748,7 +754,8 @@ public final class SvgRenderer {
 
     private static BufferedImage renderLayer(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
                                              long timeMs, int depth, Viewport viewport, Rectangle2D area,
-                                             SvgNode filter, LocalFilterPlan localFilter, String maskRef, boolean rootNode) {
+                                             SvgNode filter, SvgFilter.Samples samples, LocalFilterPlan localFilter,
+                                             String maskRef, boolean rootNode) {
         BufferedImage layer;
         if (filter != null && localFilter != null) {
             // 在元素局部用户坐标系下绘制无裁剪源图像并执行滤镜，随后再经当前变换映射回设备像素空间。
@@ -769,7 +776,7 @@ public final class SvgRenderer {
             }
 
             BufferedImage filtered = SvgFilter.apply(filter, local, localFilter.objectBounds, viewport.bounds(),
-                    localFilter.bufferRect, localFilter.scaleX, localFilter.scaleY, document.rules());
+                    localFilter.bufferRect, localFilter.scaleX, localFilter.scaleY, document.rules(), samples);
 
             layer = new BufferedImage((int) Math.ceil(area.getWidth()), (int) Math.ceil(area.getHeight()),
                     BufferedImage.TYPE_INT_ARGB);
@@ -809,7 +816,7 @@ public final class SvgRenderer {
                 // 按 SVG 合成顺序先执行滤镜管线，再对滤镜输出应用蒙版，避免模糊或 flood 越过蒙版边界。
                 Rectangle2D bufferRect = userRectOf(ct, area, scale);
                 Rectangle2D obj = objectBounds(document, node, style, viewport, timeMs, depth, new int[]{SvgParser.MAX_NODES});
-                layer = SvgFilter.apply(filter, layer, obj, viewport.bounds(), bufferRect, scale, scale, document.rules());
+                layer = SvgFilter.apply(filter, layer, obj, viewport.bounds(), bufferRect, scale, scale, document.rules(), samples);
             }
         }
 
@@ -1021,11 +1028,11 @@ public final class SvgRenderer {
 
         // 记录图层对动态图案的引用（含同帧缓存命中），防止 Playback 将含动画图案的图层固化在首帧。
         if (!SKIP_ANIMATION.get() && !Playback.fixed(pattern)) {
-            RESOURCES.get().dynamicPatterns++;
+            RESOURCES.get().dynamicReferences++;
         }
 
-        Map<PatternKey, Paint> cache = PATTERNS.get();
-        PatternKey key = cache == null ? null : new PatternKey(pattern, viewport.width, viewport.height);
+        Map<ResourceKey, Paint> cache = PATTERNS.get();
+        ResourceKey key = cache == null ? null : new ResourceKey(pattern, viewport.width, viewport.height);
         if (cache != null) {
             if (cache.containsKey(key)) return cache.get(key);
             if (cache.size() >= MAX_PATTERNS) return null;
@@ -1593,13 +1600,26 @@ public final class SvgRenderer {
     private static final class FrameResources {
         private long liveLayerPixels;
         private SvgPaint.StopSampler stops;
-        private int dynamicPatterns;
+        private int dynamicReferences;
+        private final Map<ResourceKey, SvgFilter.Samples> filters = new HashMap<>();
         private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<String, BufferedImage> images = new HashMap<>();
         private long remaining = MAX_DECODED_PIXELS;
 
         int dynamicUses() {
-            return (stops == null ? 0 : stops.uses()) + dynamicPatterns;
+            return (stops == null ? 0 : stops.uses()) + dynamicReferences;
+        }
+
+        // 同一帧中按视口复用采样值，静态滤镜记为 null，避免每次引用都遍历整条滤镜链。
+        SvgFilter.Samples filterSamples(SvgNode filter, SvgParser.Document document, long timeMs, Viewport viewport) {
+            var key = new ResourceKey(filter, viewport.width, viewport.height);
+            if (!filters.containsKey(key)) {
+                filters.put(key, Playback.fixed(filter) ? null
+                        : new SvgFilter.Samples(filter, document.rules(), timeMs, viewport.width, viewport.height));
+            }
+            var samples = filters.get(key);
+            if (samples != null) dynamicReferences++;
+            return samples;
         }
 
         BufferedImage image(String href) {
