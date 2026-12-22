@@ -94,8 +94,7 @@ public final class SvgTransform {
         String[] parts = body.trim().split("[\\s,]+");
         float[] result = new float[parts.length];
         for (int i = 0; i < parts.length; i++) {
-            double scale = parts[i].endsWith("%") ? 1 : pathScale;
-            result[i] = (float) (SvgNumbers.length(parts[i], basis, Double.NaN) * scale);
+            result[i] = (float) (SvgNumbers.length(parts[i], basis / pathScale, Double.NaN) * pathScale);
             if (!Float.isFinite(result[i])) return new float[0];
         }
         return result;

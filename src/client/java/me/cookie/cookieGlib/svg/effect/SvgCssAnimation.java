@@ -307,6 +307,11 @@ public final class SvgCssAnimation {
             if ("transform".equals(key)) {
                 var value = new AffineTransform();
                 if (sampleTransform(value, progress, base, style.get("transform"))) base = value;
+            } else if ("stroke-dashoffset".equals(key)) {
+                String raw = style.get(key);
+                String offset = SvgNumbers.dashOffset(b -> sampleScalar(track, progress,
+                        SvgNumbers.length(raw, b, 0), b));
+                if (offset != null) style.props().put(key, offset);
             } else {
                 double fallback = defaultProperty(style, key, viewportDiagonal);
                 style.props().put(key, Double.toString(sampleScalar(track, progress, fallback, viewportDiagonal)));
@@ -319,7 +324,6 @@ public final class SvgCssAnimation {
         return switch (key) {
             case "opacity", "fill-opacity", "stroke-opacity" -> style.opacity(key, 1.0f);
             case "stroke-width" -> SvgNumbers.length(style.get(key), viewportDiagonal, 1.0);
-            case "stroke-dashoffset" -> SvgNumbers.length(style.get(key), viewportDiagonal, 0.0);
             default -> style.number(key, 0.0f);
         };
     }

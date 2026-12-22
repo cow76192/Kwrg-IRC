@@ -2,6 +2,7 @@ package me.cookie.cookieGlib.svg;
 
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.function.DoubleUnaryOperator;
 
 /** 各类 SVG 语法共用的数字读取器。调用方决定何处允许分隔符和单位。 */
 public final class SvgNumbers {
@@ -86,6 +87,16 @@ public final class SvgNumbers {
         SvgNumbers cursor = new SvgNumbers(raw.trim());
         double value = cursor.text.regionMatches(true, 0, "calc(", 0, 5) ? cursor.operand(basis, 0) : cursor.dimension(basis);
         return cursor.end() && Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
+    }
+
+    /** 虚线偏移可从组继承，直到绘制子图形才知道 pathLength。用 0 和 100 分离长度与百分比两项。 */
+    public static String dashOffset(DoubleUnaryOperator sample) {
+        double length = sample.applyAsDouble(0);
+        double percent = sample.applyAsDouble(100) - length;
+        if (!Double.isFinite(length) || !Double.isFinite(percent)) return null;
+        if (percent == 0) return Double.toString(length);
+        if (length == 0) return percent + "%";
+        return "calc(" + length + " + " + percent + "%)";
     }
 
     private double dimension(double basis) {

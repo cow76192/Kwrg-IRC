@@ -32,6 +32,7 @@ public final class SvgCheck {
         cssAnimation();
         strokeAndGlow();
         basicShapePathLengths();
+        animatedDashPercentages();
         dashBudget();
         filterBudget();
         gradientTransforms();
@@ -695,6 +696,29 @@ public final class SvgCheck {
         }
     }
 
+    private static void animatedDashPercentages() {
+        String template = """
+                <svg viewBox="0 0 100 100">
+                  %s
+                  <line x1="10" x2="90" y1="50" y2="50" pathLength="1" stroke="red"
+                        stroke-width="4" stroke-dasharray=".5 .5" %s>%s</line>
+                </svg>""";
+        String css = "<style>@keyframes flow {to {stroke-dashoffset: 20%}}</style>";
+        String smil = "<animate attributeName='stroke-dashoffset' to='20%' dur='1s'/>";
+        for (String from : new String[]{"0%", ".25"}) {
+            String base = "stroke-dashoffset='" + from + "'";
+            // 80 个用户单位的直线，.25 对应 20，20% 始终按 100 的视口对角线基准计算。
+            String expected = "0%".equals(from) ? "10%" : "20%";
+            var still = SvgRenderer.render(SvgParser.parse(template.formatted("", "stroke-dashoffset='" + expected + "'", "")), 100, 100);
+            for (String source : new String[]{template.formatted("", base, smil),
+                    template.formatted(css, base + " style='animation: flow 1s linear infinite'", "")}) {
+                var frame = SvgRenderer.render(SvgParser.parse(source), 100, 100, 500, false, false);
+                check(Arrays.equals(frame.getRGB(0, 0, 100, 100, null, 0, 100),
+                        still.getRGB(0, 0, 100, 100, null, 0, 100)), "动画虚线偏移只对绝对长度应用 pathLength");
+            }
+        }
+    }
+
     private static void dashBudget() {
         String path = "<svg viewBox='0 0 100 100'><path d='M0 50H100' stroke='red' ";
         int solid = SvgRenderer.render(SvgParser.parse(path + "/></svg>"), 100, 100).getRGB(15, 50);
@@ -1137,6 +1161,11 @@ public final class SvgCheck {
         line.dash().write(buffer, line.at(500).strokeValue());
         check(buffer.getFloat(0) == 1 && buffer.getFloat(24) - buffer.getFloat(16) == 18
                 && buffer.getFloat(28) - buffer.getFloat(20) == 24, "编译后的直线使用实际长度缩放虚线和偏移");
+        String percent = diagonal.replace("stroke-dashoffset:-10", "stroke-dashoffset:-10%");
+        var scaled = SvgScene.compile(SvgParser.parse(percent), 100, 100).layers().getLast();
+        scaled.dash().write(buffer, scaled.at(500).strokeValue());
+        check(buffer.getFloat(0) == 1 && Math.abs(scaled.at(500).strokeValue() + .5) < 1e-5,
+                "编译后的百分比虚线偏移按视口解析，避免被 pathLength 二次缩放");
         var fallback = SvgScene.compile(SvgParser.parse(source.replace("H40V80", "Q40 0 40 80")), 200, 200);
         check(fallback.layers().stream().allMatch(SvgScene.Layer::repaint), "宽描边和曲线虚线保留软件绘制");
     }

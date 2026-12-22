@@ -375,8 +375,9 @@ public final class SvgRenderer {
             return (float) SvgNumbers.length(style.get("stroke-width"), diagonal(), 1.0);
         }
 
-        double strokeDashOffset(SvgStyle style) {
-            return SvgNumbers.length(style.get("stroke-dashoffset"), diagonal(), 0.0);
+        // 将视口百分比换算到作者指定的路径单位，绘制时再统一乘回实际路径比例。
+        double strokeDashOffset(SvgStyle style, double pathScale) {
+            return SvgNumbers.length(style.get("stroke-dashoffset"), diagonal() / pathScale, 0.0);
         }
 
         float length(SvgNode node, String key, double fallback) {
@@ -1305,8 +1306,7 @@ public final class SvgRenderer {
                 // 奇数项图案要走两轮才回到原相位，预算按每一轮的实际项数计算。
                 double period = values.length % 2 == 0 ? patternLength : 2 * patternLength;
                 if (period > 0 && period <= Float.MAX_VALUE && allowDashes(shape, patternLength, values.length)) {
-                    double offsetScale = style.get("stroke-dashoffset", "0").trim().endsWith("%") ? 1 : pathLengthScale;
-                    double phase = viewport.strokeDashOffset(style) * offsetScale % period;
+                    double phase = viewport.strokeDashOffset(style, pathLengthScale) * pathLengthScale % period;
                     if (phase < 0) phase += period;
                     return new BasicStroke(width, cap, join, miterLimit, values, (float) phase);
                 }

@@ -81,16 +81,24 @@ public final class SvgAnimation {
             }
         } else {
             double basis = lengthBasis.applyAsDouble(name);
-            String base = result.get(name);
-            if (base == null) base = defaultBase(node, name, basis, baseStyle);
-            value = animateAt(element, name, phase, discrete, basis, base);
-            double offset = additiveOffset(element, base, basis);
-            if (offset != 0.0 && Double.isFinite(offset)) {
-                double sum = offset + parseScalar(value, basis);
-                if (Double.isFinite(sum)) value = Double.toString(sum);
-            }
+            String previous = result.get(name);
+            String base = previous == null ? defaultBase(node, name, basis, baseStyle) : previous;
+            value = "stroke-dashoffset".equals(name)
+                    ? SvgNumbers.dashOffset(b -> parseScalar(animatedValue(element, name, phase, discrete, b, base), b))
+                    : animatedValue(element, name, phase, discrete, basis, base);
         }
         if (value != null) result.put(name, value);
+    }
+
+    private static String animatedValue(SvgNode element, String name, double phase, boolean discrete,
+                                        double basis, String base) {
+        String value = animateAt(element, name, phase, discrete, basis, base);
+        double offset = additiveOffset(element, base, basis);
+        if (offset != 0.0 && Double.isFinite(offset)) {
+            double sum = offset + parseScalar(value, basis);
+            if (Double.isFinite(sum)) return Double.toString(sum);
+        }
+        return value;
     }
 
     private static boolean additiveTransform(SvgNode element) {

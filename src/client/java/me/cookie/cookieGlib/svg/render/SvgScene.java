@@ -391,7 +391,7 @@ public final class SvgScene {
             var css = special.css();
             double diagonal = viewport.diagonal();
             baseStrokeWidth = viewport.strokeWidth(paint);
-            baseDashOffset = (float) viewport.strokeDashOffset(paint);
+            baseDashOffset = (float) viewport.strokeDashOffset(paint, special.pathScale());
             boolean animatedPaint = css != null && css.changesPaint();
             boolean strokeOnly = animatedPaint && mask == null && "none".equals(paint.get("fill"))
                     && !"none".equals(paint.get("stroke", "none"));
@@ -501,7 +501,8 @@ public final class SvgScene {
             if (special == null || special.css() == null) return 0;
 
             if (dash != null) {
-                return (float) special.css().numberAt("stroke-dashoffset", time, baseDashOffset, viewport.diagonal());
+                return (float) special.css().numberAt("stroke-dashoffset", time, baseDashOffset,
+                        viewport.diagonal() / special.pathScale());
             }
 
             if (strokeColor != null) {
