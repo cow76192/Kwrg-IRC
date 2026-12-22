@@ -1386,20 +1386,34 @@ public final class SvgRenderer {
         private final Viewport viewport;
         private final long timeMs;
         private final List<TextPart> parts = new ArrayList<>();
+        private final int[] clipBudget;
+        private final FontRenderContext metrics;
+        private final Path2D.Double outline;
         private Rectangle2D bounds;
         private float cursorX, cursorY, left, right;
         private boolean hasText;
         private boolean pendingSpace;
 
-        TextRuns(Graphics2D g, SvgParser.Document document, Viewport viewport, long timeMs) {
+        TextRuns(Graphics2D g, SvgParser.Document document, Viewport viewport, long timeMs,
+                 int[] clipBudget, FontRenderContext metrics) {
             this.g = g;
             this.document = document;
             this.viewport = viewport;
             this.timeMs = timeMs;
+            this.clipBudget = clipBudget;
+            this.metrics = metrics;
+            this.outline = clipBudget == null ? null : new Path2D.Double();
+        }
+
+        void layout(SvgNode node, SvgStyle style, float opacity) {
+            collect(node, style, opacity, 0);
+            flush();
         }
 
         private void append(SvgStyle style, Font font, float opacity, String raw) {
             if (raw == null || raw.isEmpty()) return;
+            // 裁剪中的 use 可反复引用长文本，构造字形前先扣除本次遍历的共享预算。
+            if (clipBudget != null && (clipBudget[0] -= raw.length()) < 0) return;
             // 按整个 text 元素折叠空白，避免逐个 trim 丢失跨 tspan 的词间空格。
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < raw.length(); i++) {
@@ -1416,7 +1430,8 @@ public final class SvgRenderer {
             if (text.isEmpty()) return;
 
             String content = text.toString();
-            float width = textWidth(g, font, content);
+            float width = g == null ? (float) font.getStringBounds(content, metrics).getWidth()
+                    : g.getFontMetrics(font).stringWidth(content);
             left = parts.isEmpty() ? cursorX : Math.min(left, cursorX);
             right = parts.isEmpty() ? cursorX + width : Math.max(right, cursorX + width);
             parts.add(new TextPart(style, font, opacity, content, cursorX, cursorY, width));
@@ -1460,6 +1475,13 @@ public final class SvgRenderer {
             };
             for (TextPart part : parts) {
                 float x = part.x() + shift;
+                if (outline != null) {
+                    // 裁剪只取可见字形的几何轮廓，与填充、描边和透明度无关。
+                    if (part.style().visible()) {
+                        outline.append(textOutline(part.text(), part.font(), metrics, x, part.y()), false);
+                    }
+                    continue;
+                }
                 float size = part.style().number("font-size", 12);
                 Rectangle2D box = new Rectangle2D.Float(x, part.y() - size, part.width(), size);
                 if (g == null) {
@@ -1489,23 +1511,22 @@ public final class SvgRenderer {
             fontStyle |= Font.ITALIC;
         }
 
-        return new Font(style.get("font-family", "SansSerif"), fontStyle, Math.max(1, Math.round(size)));
+        Font font = new Font(style.get("font-family", "SansSerif"), fontStyle, Math.max(1, Math.round(size)));
+        return font.getSize2D() == size ? font : font.deriveFont(size);
     }
 
     private static final FontRenderContext TEXT_MEASURE = new FontRenderContext(null, true, false);
 
-    private static float textWidth(Graphics2D g, Font font, String text) {
-        return g == null ? (float) font.getStringBounds(text, TEXT_MEASURE).getWidth()
-                : g.getFontMetrics(font).stringWidth(text);
-    }
-
     // 测量裁剪目标时不绘制，复用文字锚点、分段定位和渐变使用的逻辑边界。
     private static Rectangle2D layoutText(Graphics2D g, SvgParser.Document document, SvgNode node, SvgStyle style,
                                           Viewport viewport, long timeMs, float elementOpacity) {
-        TextRuns runs = new TextRuns(g, document, viewport, timeMs);
-        runs.collect(node, style, elementOpacity, 0);
-        runs.flush();
+        TextRuns runs = new TextRuns(g, document, viewport, timeMs, null, TEXT_MEASURE);
+        runs.layout(node, style, elementOpacity);
         return runs.bounds;
+    }
+
+    private static Shape textOutline(String text, Font font, FontRenderContext frc, float x, float y) {
+        return new TextLayout(text, font, frc).getOutline(AffineTransform.getTranslateInstance(x, y));
     }
 
     /** 独立解析并绘制文字的填充与描边轮廓；同时存在填充、描边且半透明时先在局部缓冲合并后再应用元素透明度。 */
@@ -1545,7 +1566,7 @@ public final class SvgRenderer {
         AffineTransform savedTransform = g.getTransform();
         double det = savedTransform.getDeterminant();
         FontRenderContext frc = Double.isFinite(det) && det != 0.0 ? g.getFontRenderContext() : TEXT_MEASURE;
-        Shape outline = new TextLayout(content, font, frc).getOutline(AffineTransform.getTranslateInstance(x, y));
+        Shape outline = textOutline(content, font, frc, x, y);
         Stroke stroke = strokeOf(style, 1.0, outline, viewport);
 
         if (fillPaint != null && opacity < 0.999f) {
@@ -1775,6 +1796,7 @@ public final class SvgRenderer {
         // 同一次裁剪的所有分支共享展开和测量预算，循环检测只跟踪当前引用链。
         private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
         private final int[] boundsRemaining = {SvgParser.MAX_NODES};
+        private final int[] clipTextRemaining = {SvgParser.MAX_NODES};
         private int remaining = SvgParser.MAX_NODES;
 
         ClipTraversal(SvgParser.Document document, long timeMs) {
@@ -1830,13 +1852,25 @@ public final class SvgRenderer {
                 translated.translate(viewport.length(node, style, "x", 0), viewport.length(node, style, "y", 0));
                 collect(target, style, area, translated, viewport, depth + 1, true);
             } else {
-                Shape shape = style.visible() ? shapeOf(node, viewport, style) : null;
+                boolean text = "text".equals(node.tag());
+                Shape shape;
+                if (text) {
+                    // 单位包围盒里的字号通常小于 1，须在映射后的尺度上度量字距。
+                    double det = current.getDeterminant();
+                    if (!Double.isFinite(det) || det == 0) return;
+                    TextRuns runs = new TextRuns(null, document, viewport, timeMs, clipTextRemaining,
+                            new FontRenderContext(current, true, false));
+                    runs.layout(node, style, 1);
+                    shape = runs.outline;
+                } else {
+                    shape = style.visible() ? shapeOf(node, viewport, style) : null;
+                }
                 if (shape != null) {
                     Shape ruled = windingShape(shape, style, "clip-rule");
                     area.add(new Area(current.createTransformedShape(ruled)));
                 }
-                // 裁剪中的 use 只展开直接引用的几何图形。
-                if (!viaUse) {
+                // use 只展开直接引用的几何图形，文字的子段已由排版器处理。
+                if (!viaUse && !text) {
                     for (SvgNode child : node.children()) {
                         if (remaining <= 0) break;
                         if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;

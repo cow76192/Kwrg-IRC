@@ -43,6 +43,7 @@ public final class SvgCheck {
         animatedGradientStops();
         objectBoxClips();
         nestedClips();
+        textClips();
         animatedClips();
         maskAnimationAndColor();
         objectBoxMasks();
@@ -1641,6 +1642,45 @@ public final class SvgCheck {
             pixel(clipped, 5, 5, 0xffff0000);
             pixel(clipped, 15, 5, 0);
         }).orTimeout(3, TimeUnit.SECONDS).join();
+    }
+
+    private static void textClips() {
+        String template = """
+                <svg viewBox="0 0 100 50">
+                  <defs>%s<clipPath id="c">%s</clipPath></defs>
+                  <rect width="100" height="50" fill="red" clip-path="url(#c)"/>
+                </svg>""";
+        String label = "<text x='5' y='40' font-size='40'>Hi</text>";
+        String direct = template.formatted("", label);
+        BufferedImage glyphs = SvgRenderer.render(SvgParser.parse(direct), 100, 50);
+        long red = Arrays.stream(glyphs.getRGB(0, 0, 100, 50, null, 0, 100)).filter(p -> p == 0xffff0000).count();
+        check(red > 100 && red < 1200, "文字裁剪应保留字形而非整块边界，实测 " + red);
+        pixel(glyphs, 90, 25, 0);
+        samePixels(direct, template.formatted("", label.replace("<text ",
+                "<text fill='none' stroke='black' stroke-width='10' opacity='0' ")), "裁剪只取文字几何轮廓");
+        String square = direct.replace("0 0 100 50", "0 0 100 100").replace("height=\"50\"", "height='100'");
+        String relative = square.replace("<clipPath ", "<clipPath clipPathUnits='objectBoundingBox' ")
+                .replace(label, "<text x='.05' y='.4' font-size='.4'>Hi</text>");
+        samePixels(square, relative, "相对包围盒的文字裁剪须保留小数字号和字符间距");
+
+        String spans = "<text id='label' y='35' font-size='20' text-anchor='middle'>"
+                + "<tspan x='20' font-weight='bold'>Hi</tspan><tspan x='60' dy='-5' font-size='150%'>O</tspan>"
+                + "<tspan x='85' visibility='hidden'>X</tspan></text>";
+        String expanded = "<text x='25' y='38' text-anchor='middle' font-weight='bold' font-size='20'>Hi</text>"
+                + "<text x='65' y='33' text-anchor='middle' font-size='30'>O</text>";
+        String used = template.formatted(spans, "<use href='#label' x='3' y='2' transform='translate(2 1)'/>");
+        samePixels(used, template.formatted("", expanded), "use 引用的文字保留分段定位、锚点、样式和可见性");
+        BufferedImage positioned = SvgRenderer.render(SvgParser.parse(used), 100, 50);
+        check(maxAlpha(positioned, 0, 0, 45, 50) == 255 && maxAlpha(positioned, 50, 0, 80, 50) == 255
+                && maxAlpha(positioned, 82, 0, 100, 50) == 0, "隐藏的文字段不贡献裁剪区域");
+
+        var moving = SvgParser.parse(template.formatted("", "<text y='40' font-size='30'><tspan>H"
+                + "<animate attributeName='x' from='0' to='100%' dur='1s'/></tspan></text>"));
+        var playback = new SvgRenderer.Playback(moving, 100, 50);
+        check(maxAlpha(playback.frame(0), 0, 0, 40, 50) == 255, "文字裁剪首帧");
+        BufferedImage mid = playback.frame(500);
+        check(maxAlpha(mid, 0, 0, 40, 50) == 0 && maxAlpha(mid, 50, 0, 90, 50) == 255,
+                "裁剪路径中的 tspan 动画按当前帧采样");
     }
 
     private static void animatedClips() {
