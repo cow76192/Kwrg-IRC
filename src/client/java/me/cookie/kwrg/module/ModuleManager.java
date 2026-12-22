@@ -24,6 +24,7 @@ public class ModuleManager {
         register(new ClearIndexCacheModule());
         register(new ReloadRepoModule());
         register(new PingModule());
+        register(new BroadcastTestModule());
         register(new DisableBlurModule());
         register(new GuiFpsModule());
         register(new TitleStyleModule());

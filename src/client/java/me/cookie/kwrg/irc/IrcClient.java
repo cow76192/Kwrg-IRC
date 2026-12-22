@@ -345,25 +345,34 @@ public class IrcClient {
         String body = ChatNotifier.expandCoordsShortcut(EmojiUtil.replaceShortcodes(parts[2]));
         ChatSuffixModule.IrcDecoration decoration = ChatSuffixModule.decorateIrcSafely(body);
         String content = decoration.prefix() + decoration.content() + decoration.suffix();
-        sendMessageTo(parts[1], content);
-        ChatNotifier.sendInChatScreen("§d[IRC 私信] §7我 → §f" + parts[1] + " §7» §r" + content);
+        sendMessageTo(parts[1], content).thenAccept(written -> {
+            if (written) Minecraft.getInstance().execute(() ->
+                    ChatNotifier.sendInChatScreen("§d[IRC 私信] §7我 → §f" + parts[1] + " §7» §r" + content));
+        });
         return true;
     }
 
-    /** 按在线玩家名私发原文，不应用频道、聊天装饰或快捷替换。 */
-    public static void sendMessageTo(String targetPlayer, String content) {
-        if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return;
+    /** 私发原文。返回值只确认本次连接写入成功，收件人确认由上层协议处理。 */
+    public static CompletableFuture<Boolean> sendMessageTo(String targetPlayer, String content) {
+        if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return CompletableFuture.completedFuture(false);
         if (!isRunning) {
             ChatNotifier.sendInChatScreen("§c[IRC] 私信未发送：未连接至 IRC 服务器，正在尝试连接...");
             connect();
-            return;
+            return CompletableFuture.completedFuture(false);
         }
 
         JsonObject json = new JsonObject();
         json.addProperty("type", "private_message");
         json.addProperty("target", targetPlayer.strip());
         json.addProperty("content", content);
-        sendRaw(GSON.toJson(json));
+        PrintWriter connection = writer;
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (SEND_LOCK) {
+                if (!isRunning || connection == null || connection != writer) return false;
+                connection.println(GSON.toJson(json));
+                return !connection.checkError();
+            }
+        }).exceptionally(error -> false);
     }
 
     public static void sendPlayEffect(String targetPlayer, String itemId) {

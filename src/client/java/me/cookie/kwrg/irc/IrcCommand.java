@@ -370,7 +370,11 @@ public class IrcCommand {
                         .then(literal("join")
                                 .then(argument("player", StringArgumentType.string())
                                         .executes(context -> me.cookie.kwrg.irc.manager.BroadcastManager.join(
-                                                StringArgumentType.getString(context, "player"))))))
+                                                StringArgumentType.getString(context, "player"), null))
+                                        .then(argument("broadcastId", StringArgumentType.word())
+                                                .executes(context -> me.cookie.kwrg.irc.manager.BroadcastManager.join(
+                                                        StringArgumentType.getString(context, "player"),
+                                                        StringArgumentType.getString(context, "broadcastId")))))))
                 .then(literal("routeEdit")
                         .executes(context -> RouteEditor.setEnabled(!RouteEditor.isEnabled()))
                         .then(argument("enabled", BoolArgumentType.bool())

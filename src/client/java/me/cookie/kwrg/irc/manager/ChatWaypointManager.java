@@ -14,7 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -111,9 +110,7 @@ public final class ChatWaypointManager {
 
         String label = label(rank, username);
         String command = "/irc waypoint chat " + coord[0] + " " + coord[1] + " " + coord[2] + " " + label;
-        Style style = ChatButton.style(COLOR, command, "§a标记 §f" + label + " §a的坐标");
-        segments.add(new ChatNotifier.AnimatedSegment(" ", "", true));
-        segments.add(new ChatNotifier.AnimatedSegment(BUTTON_TEXT, "", true, style));
+        ChatButton.append(segments, BUTTON_TEXT, command, "§a标记 §f" + label + " §a的坐标");
     }
 
     private static String label(String rank, String username) {

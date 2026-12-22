@@ -132,12 +132,16 @@ public class IrcMessageHandler {
 
             if ("private_message".equals(type)) {
                 if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    if (BroadcastManager.onPrivateMessage(obj.get("username").getAsString(), obj.get("content").getAsString())) return;
                     ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
                             + " §7» §r" + obj.get("content").getAsString());
                 }
                 return;
             }
             if ("private_message_failed".equals(type)) {
+                if (obj.has("content") && obj.get("content").isJsonPrimitive()) {
+                    BroadcastManager.onDeliveryFailed(obj.get("target").getAsString(), obj.get("content").getAsString());
+                }
                 ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
                 return;
             }
@@ -427,6 +431,8 @@ public class IrcMessageHandler {
         segments.add(new ChatNotifier.AnimatedSegment(" §7: §r", "", true));
 
         String body = content != null ? content : "";
+        var listing = hasChannel ? null : BroadcastProtocol.listing(me.cookie.kwrg.util.skyblock.HypixelText.strip(body));
+        if (listing != null) body = BroadcastProtocol.display(body);
 
         if (prefix != null && !prefix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(prefix, "", true));
@@ -437,9 +443,7 @@ public class IrcMessageHandler {
         }
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
-        me.cookie.kwrg.irc.manager.BroadcastManager.appendButton(segments, body, username);
-        me.cookie.kwrg.irc.manager.BroadcastManager.onIncomingChat(body, username);
-        me.cookie.kwrg.irc.manager.BroadcastManager.handleJoinRequest(body, username);
+        if (listing != null) BroadcastManager.appendButton(segments, listing, username);
 
         ChatNotifier.sendAnimatedInChatScreen(segments);
         ChatModule.playConfiguredSound();

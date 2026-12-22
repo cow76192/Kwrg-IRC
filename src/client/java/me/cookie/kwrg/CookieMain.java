@@ -104,6 +104,7 @@ public class CookieMain implements ClientModInitializer {
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
             AutoLManager.reset();
+            BroadcastManager.reset();
             IrcClient.disconnect();
             GemstoneESPManager.onDisconnect();
             WormLavaESPManager.onDisconnect();
