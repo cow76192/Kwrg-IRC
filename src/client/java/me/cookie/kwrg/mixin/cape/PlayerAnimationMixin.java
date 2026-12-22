@@ -19,15 +19,17 @@ public abstract class PlayerAnimationMixin {
             at = @At("HEAD")
     )
     private void kwrg$applySpin(LivingEntityRenderState state, PoseStack pose, float bodyRot, float scale, CallbackInfo ci) {
-        if (!(state instanceof KwrgAvatarState avatarState) || !avatarState.kwrg$isSpin()) return;
+        if (!(state instanceof KwrgAvatarState avatarState)) return;
+        var spin = avatarState.kwrg$getAppearance().spin();
+        if (!spin.enabled()) return;
 
         float seconds = state.ageInTicks / 20.0f;
         float pivotY = state.boundingBoxHeight * 0.5f;
         if (state.isUpsideDown) pivotY /= state.scale;
-        pose.mulPose(Axis.YP.rotationDegrees(avatarState.kwrg$getSpinY() * seconds));
+        pose.mulPose(Axis.YP.rotationDegrees(spin.y() * seconds));
         pose.translate(0.0f, pivotY, 0.0f);
-        pose.mulPose(Axis.XP.rotationDegrees(avatarState.kwrg$getSpinX() * seconds));
-        pose.mulPose(Axis.ZP.rotationDegrees(avatarState.kwrg$getSpinZ() * seconds));
+        pose.mulPose(Axis.XP.rotationDegrees(spin.x() * seconds));
+        pose.mulPose(Axis.ZP.rotationDegrees(spin.z() * seconds));
         pose.translate(0.0f, -pivotY, 0.0f);
     }
 
@@ -36,7 +38,7 @@ public abstract class PlayerAnimationMixin {
             at = @At("RETURN")
     )
     private void kwrg$applyWine(LivingEntityRenderState state, PoseStack pose, float bodyRot, float scale, CallbackInfo ci) {
-        if (!(state instanceof KwrgAvatarState avatarState) || !avatarState.kwrg$isWine()) return;
+        if (!(state instanceof KwrgAvatarState avatarState) || !avatarState.kwrg$getAppearance().wine()) return;
 
         float squash = JellyAnimation.squash(state.ageInTicks / 20.0f);
         float pivotY = state.boundingBoxHeight * 0.5f;

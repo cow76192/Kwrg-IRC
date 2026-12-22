@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.irc.manager.PlayerCustomizationManager.ModelAppearance;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
 import me.cookie.kwrg.module.modules.style.ChatModule;
@@ -55,9 +56,34 @@ public class IrcMessageHandler {
         return "§7";
     }
 
+    private static void handleRemoteModelAppearance(String user, JsonObject obj) {
+        float scale = obj.has("scale") ? obj.get("scale").getAsFloat() : 1.0f;
+        if (!Float.isFinite(scale) || scale <= 0.0f) return;
+
+        JsonElement upsideDown = obj.get("upsideDown");
+        if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
+
+        JsonElement spin = obj.get("spin");
+        // Older clients send a boolean spin flag and top-level spinX/Y/Z.
+        boolean nested = spin != null && spin.isJsonObject();
+        JsonObject axes = nested ? spin.getAsJsonObject() : obj;
+        JsonElement enabled = nested ? axes.get("enabled") : spin;
+        if (enabled != null && (!enabled.isJsonPrimitive() || !enabled.getAsJsonPrimitive().isBoolean())) return;
+
+        JsonElement wine = obj.get("wine");
+        if (wine != null && (!wine.isJsonPrimitive() || !wine.getAsJsonPrimitive().isBoolean())) return;
+
+        var rotation = new ModelScaleModule.Spin(enabled != null && enabled.getAsBoolean(),
+                readFloatField(axes, nested ? "x" : "spinX"),
+                readFloatField(axes, nested ? "y" : "spinY"),
+                readFloatField(axes, nested ? "z" : "spinZ"));
+        PlayerCustomizationManager.setRemoteModelAppearance(user, new ModelAppearance(scale,
+                upsideDown != null && upsideDown.getAsBoolean(), rotation, wine != null && wine.getAsBoolean()));
+    }
+
     private static float readFloatField(JsonObject obj, String key) {
         JsonElement element = obj.get(key);
-        if (element == null || !element.isJsonPrimitive()) return 0.0f;
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) return 0.0f;
         return ModelScaleModule.Settings.clampSpin(element.getAsFloat());
     }
 
@@ -153,19 +179,9 @@ public class IrcMessageHandler {
                     boolean enabled = obj.has("enabled") && obj.get("enabled").getAsBoolean();
                     HideArmorManager.setRemotePlayerHideArmor(user, slot, enabled);
                 } else if ("modelScale".equalsIgnoreCase(function)) {
-                    if (user.equalsIgnoreCase(mc.getUser().getName())) return;
-                    float scale = obj.has("scale") ? obj.get("scale").getAsFloat() : 1.0f;
-                    if (!Float.isFinite(scale) || scale <= 0.0f) return;
-                    JsonElement upsideDown = obj.get("upsideDown");
-                    if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
-                    JsonElement spin = obj.get("spin");
-                    if (spin != null && (!spin.isJsonPrimitive() || !spin.getAsJsonPrimitive().isBoolean())) return;
-                    JsonElement wine = obj.get("wine");
-                    if (wine != null && (!wine.isJsonPrimitive() || !wine.getAsJsonPrimitive().isBoolean())) return;
-                    PlayerCustomizationManager.setRemoteModelAppearance(user, scale, upsideDown != null && upsideDown.getAsBoolean(),
-                            spin != null && spin.getAsBoolean(),
-                            readFloatField(obj, "spinX"), readFloatField(obj, "spinY"), readFloatField(obj, "spinZ"),
-                            wine != null && wine.getAsBoolean());
+                    if (!user.isBlank() && !user.equalsIgnoreCase(mc.getUser().getName())) {
+                        handleRemoteModelAppearance(user, obj);
+                    }
                 }
                 return;
             }
@@ -186,7 +202,7 @@ public class IrcMessageHandler {
                 String senderUuid = obj.has("senderId") ? obj.get("senderId").getAsString() : "";
 
                 HideArmorManager.setRemotePlayerHideArmor(user, false);
-                PlayerCustomizationManager.setRemoteModelAppearance(user, 1.0f, false);
+                PlayerCustomizationManager.setRemoteModelAppearance(user, ModelAppearance.DEFAULT);
                 me.cookie.kwrg.irc.manager.IrcGlowManager.removePlayer(user);
                 me.cookie.kwrg.irc.manager.IrcCapeManager.handlePlayerLeave(senderUuid, user);
 

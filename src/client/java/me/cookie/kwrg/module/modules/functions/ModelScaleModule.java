@@ -19,6 +19,8 @@ public class ModelScaleModule extends Module {
 
     private static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class, Settings::sanitize);
 
+    public record Spin(boolean enabled, float x, float y, float z) {}
+
     public static final class Settings {
         public float myScale = 1.0f;
         public boolean upsideDown;
@@ -27,6 +29,10 @@ public class ModelScaleModule extends Module {
         public float spinX;
         public float spinY;
         public float spinZ;
+
+        public Spin spin() {
+            return new Spin(spinEnabled, spinX, spinY, spinZ);
+        }
 
         private void sanitize() {
             if (myScale <= 0.0f || !Float.isFinite(myScale)) myScale = 1.0f;
