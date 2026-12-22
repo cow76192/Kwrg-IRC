@@ -1,6 +1,7 @@
 package me.cookie.cookieGlib.svg.shape;
 
 import me.cookie.cookieGlib.svg.SvgNumbers;
+import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Path2D;
@@ -15,7 +16,7 @@ public final class SvgPath {
     private SvgPath() {
     }
 
-    public static double lengthScale(Path2D path, String raw) {
+    public static double lengthScale(Shape path, String raw) {
         if (path == null || raw == null) return 1;
         double[] author = SvgNumbers.list(raw);
         if (author.length != 1 || author[0] <= 0) return 1;
@@ -38,6 +39,19 @@ public final class SvgPath {
         }
         double scale = length / author[0];
         return scale > 0 && scale <= Float.MAX_VALUE ? scale : 1;
+    }
+
+    /** SVG 圆角矩形从上边左端顺时针描边，Java2D 的 RoundRectangle2D 从左边向下。 */
+    public static Path2D.Double roundedRect(double x, double y, double w, double h, double rx, double ry) {
+        Path2D.Double path = new Path2D.Double();
+        path.moveTo(x + rx, y);
+        double right = x + w - 2 * rx, bottom = y + h - 2 * ry;
+        path.append(new Arc2D.Double(right, y, 2 * rx, 2 * ry, 90, -90, Arc2D.OPEN), true);
+        path.append(new Arc2D.Double(right, bottom, 2 * rx, 2 * ry, 0, -90, Arc2D.OPEN), true);
+        path.append(new Arc2D.Double(x, bottom, 2 * rx, 2 * ry, -90, -90, Arc2D.OPEN), true);
+        path.append(new Arc2D.Double(x, y, 2 * rx, 2 * ry, 180, -90, Arc2D.OPEN), true);
+        path.closePath();
+        return path;
     }
 
     public static Path2D.Double points(String raw, boolean closed) {

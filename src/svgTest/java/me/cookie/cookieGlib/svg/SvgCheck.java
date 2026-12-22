@@ -31,6 +31,7 @@ public final class SvgCheck {
         rectangleRadii();
         cssAnimation();
         strokeAndGlow();
+        basicShapePathLengths();
         dashBudget();
         filterBudget();
         gradientTransforms();
@@ -38,6 +39,7 @@ public final class SvgCheck {
         gradientPercentages();
         patternPercentages();
         patternViewBox();
+        objectBoxPatterns();
         animatedGradientStops();
         objectBoxClips();
         nestedClips();
@@ -660,6 +662,38 @@ public final class SvgCheck {
         check((halo >>> 24) > 0 && (halo >>> 24) < 255 && (halo & 0xffffff) == 0xff0000, "premultiplied glow");
     }
 
+    private static void basicShapePathLengths() {
+        String line = """
+                <svg viewBox="0 0 100 50">
+                  <line x1="10" x2="90%" y1="25" y2="25" pathLength="1"
+                        stroke="red" stroke-width="4" stroke-dasharray=".5 .5"/>
+                </svg>""";
+        samePixels(line, line.replace("line x1=\"10\" x2=\"90%\" y1=\"25\" y2=\"25\"", "path d='M10 25H90'"),
+                "按解析后的直线长度缩放虚线");
+        String offset = line.replace("pathLength", "stroke-dashoffset='.25' pathLength");
+        samePixels(offset, offset.replace("pathLength=\"1\"", "").replace(".5 .5", "40 40").replace(".25", "20"),
+                "虚线偏移和长度使用相同的换算比例");
+        String mixed = offset.replace(".5 .5", ".5 20%").replace(".25", "10%");
+        samePixels(mixed, mixed.replace("pathLength=\"1\"", "").replace(".5 20%", "40 20%"),
+                "pathLength 不改变视口百分比虚线或偏移");
+        String animated = line.replace("/>", "><animate attributeName='x2' from='30' to='90' dur='1s'/></line>");
+        BufferedImage frame = SvgRenderer.render(SvgParser.parse(animated), 100, 50, 500, false, false);
+        pixel(frame, 33, 25, 0xffff0000);
+        pixel(frame, 36, 25, 0);
+
+        for (String geometry : new String[]{"rect x='10' y='5' width='80' height='40'",
+                "rect x='10' y='5' width='80' height='40' rx='8'",
+                "circle cx='50' cy='25' r='20'", "ellipse cx='50' cy='25' rx='40' ry='20'"}) {
+            String shape = "<svg viewBox='0 0 100 50'><" + geometry
+                    + " pathLength='1' fill='none' stroke='red' stroke-width='4' stroke-dasharray='.5 .5'/></svg>";
+            BufferedImage image = SvgRenderer.render(SvgParser.parse(shape), 100, 50);
+            // 椭圆从右侧向下描边，矩形从上边左端开始。
+            boolean rect = geometry.startsWith("rect");
+            pixel(image, 50, rect ? 5 : 45, 0xffff0000);
+            pixel(image, 50, rect ? 45 : 5, 0);
+        }
+    }
+
     private static void dashBudget() {
         String path = "<svg viewBox='0 0 100 100'><path d='M0 50H100' stroke='red' ";
         int solid = SvgRenderer.render(SvgParser.parse(path + "/></svg>"), 100, 100).getRGB(15, 50);
@@ -1096,6 +1130,12 @@ public final class SvgCheck {
                 && buffer.getFloat(44) - buffer.getFloat(36) == 12, "跨周期时首尾各保留一段");
         flow.dash().write(buffer, -9);
         check(buffer.getFloat(0) == 2, "等效的负相位");
+        String diagonal = source.replace("path class=\"flow\" d=\"M0 0H40V80\"", "line class='flow' x2='60%' y2='80%'");
+        var line = SvgScene.compile(SvgParser.parse(diagonal), 100, 100).layers().getLast();
+        check(line.dash() != null, "带 pathLength 的直线可编译为虚线批次");
+        line.dash().write(buffer, line.at(500).strokeValue());
+        check(buffer.getFloat(0) == 1 && buffer.getFloat(24) - buffer.getFloat(16) == 18
+                && buffer.getFloat(28) - buffer.getFloat(20) == 24, "编译后的直线使用实际长度缩放虚线和偏移");
         var fallback = SvgScene.compile(SvgParser.parse(source.replace("H40V80", "Q40 0 40 80")), 200, 200);
         check(fallback.layers().stream().allMatch(SvgScene.Layer::repaint), "宽描边和曲线虚线保留软件绘制");
     }
@@ -1333,6 +1373,42 @@ public final class SvgCheck {
         pixel(render(wide.formatted("preserveAspectRatio='xMaxYMin meet'")), 12, 2, 0xffff0000);
         pixel(render(wide.formatted("preserveAspectRatio='none'")), 2, 2, 0xffff0000);
         pixel(render(wide.formatted("preserveAspectRatio='xMinYMax slice'")), 2, 2, 0xff0000ff);
+    }
+
+    private static void objectBoxPatterns() {
+        String svg = """
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" patternUnits="userSpaceOnUse" patternContentUnits="objectBoundingBox"
+                           width="10" height="10">
+                    <rect width=".5" height="50%" fill="red"/>
+                  </pattern>
+                  <rect width="100" height="20" fill="url(#p)"/>
+                  <rect x="20" y="30" width="8" height="12" fill="url(#p)"/>
+                </svg>""";
+        BufferedImage image = SvgRenderer.render(SvgParser.parse(svg), 100, 50);
+        pixel(image, 95, 15, 0xffff0000);
+        pixel(image, 23, 35, 0xffff0000);
+        pixel(image, 24, 35, 0);
+        pixel(image, 23, 36, 0);
+        String viewBox = svg.replace("<pattern ", "<pattern viewBox='0 0 1 1' ");
+        samePixels(viewBox, viewBox.replace("objectBoundingBox", "userSpaceOnUse"),
+                "viewBox 优先于 patternContentUnits");
+
+        String relative = """
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" x=".1" y="25%" width="50%" height=".5" patternContentUnits="objectBoundingBox">
+                    <rect width=".25" height=".25" fill="red"/>
+                  </pattern>
+                  <rect x="7" y="3" width="40" height="40" fill="url(#p)"/>
+                  <rect x="50" y="5" width="40" height="40" fill="url(#p)"/>
+                </svg>""";
+        samePixels(relative, relative.replace("<pattern ", "<pattern patternUnits='objectBoundingBox' "),
+                "图块默认使用目标包围盒");
+        BufferedImage repeated = SvgRenderer.render(SvgParser.parse(relative), 100, 50);
+        pixel(repeated, 12, 14, 0xffff0000);
+        pixel(repeated, 22, 14, 0);
+        pixel(repeated, 55, 16, 0xffff0000);
+        pixel(repeated, 53, 16, 0);
     }
 
     private static void samePixels(String first, String second, String message) {

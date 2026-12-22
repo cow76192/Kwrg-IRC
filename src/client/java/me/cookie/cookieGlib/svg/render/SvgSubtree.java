@@ -513,7 +513,7 @@ final class SvgSubtree {
                 ? makeTransform(ancestor, localTransform, transformTrack, cssTransform ? css : null)
                 : ancestor;
         if (!(target.maxScale > 0) || !Double.isFinite(target.maxScale)) return null;
-        Special special = new Special(shape, style, node.pathLengthScale(), css, filter, clipMask);
+        Special special = new Special(shape, style, node.pathLengthScale(shape), css, filter, clipMask);
         return new Batch(List.of(), target, box, clip, List.of(), opacityTrack, cssOpacity ? css : null, baseOpacity, special);
     }
 

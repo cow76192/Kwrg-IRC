@@ -6,6 +6,7 @@ import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgFilter;
 import me.cookie.cookieGlib.svg.SvgNumbers;
 import me.cookie.cookieGlib.svg.SvgViewBox;
+import me.cookie.cookieGlib.svg.shape.SvgPath;
 import me.cookie.cookieGlib.svg.style.SvgPaint;
 import me.cookie.cookieGlib.svg.style.SvgStyle;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
@@ -70,9 +71,11 @@ public final class SvgRenderer {
     private static final int MAX_DASH_STEPS_PER_FRAME = 65536;
 
     private record ResourceKey(SvgNode node, double viewportWidth, double viewportHeight) {}
+    private record PatternKey(SvgNode node, double viewportWidth, double viewportHeight,
+                              double x, double y, double width, double height) {}
 
     private static final ThreadLocal<int[]> DASH_STEPS = new ThreadLocal<>();
-    private static final ThreadLocal<Map<ResourceKey, Paint>> PATTERNS = new ThreadLocal<>();
+    private static final ThreadLocal<Map<PatternKey, Paint>> PATTERNS = new ThreadLocal<>();
     private static final ThreadLocal<FrameResources> RESOURCES = ThreadLocal.withInitial(FrameResources::new);
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
@@ -992,7 +995,7 @@ public final class SvgRenderer {
             }
             return;
         }
-        paintShape(g, document, style, shape, elementOpacity, node.pathLengthScale(), viewport, timeMs);
+        paintShape(g, document, style, shape, elementOpacity, node.pathLengthScale(shape), viewport, timeMs);
     }
 
     private static Shape fillShape(Shape shape, SvgStyle style) {
@@ -1031,34 +1034,51 @@ public final class SvgRenderer {
             RESOURCES.get().dynamicReferences++;
         }
 
-        Map<ResourceKey, Paint> cache = PATTERNS.get();
-        ResourceKey key = cache == null ? null : new ResourceKey(pattern, viewport.width, viewport.height);
+        boolean tileInBox = !"userSpaceOnUse".equals(pattern.attribute("patternUnits"));
+        boolean contentInBox = pattern.viewBox() == null
+                && "objectBoundingBox".equals(pattern.attribute("patternContentUnits"));
+        boolean needsBox = tileInBox || contentInBox;
+        if (needsBox && (bounds == null || bounds.isEmpty()
+                || !Double.isFinite(bounds.getX() + bounds.getY() + bounds.getWidth() + bounds.getHeight()))) return null;
+
+        // 仅相对图块的锚点依赖目标位置。相对内容只需按目标宽高区分缓存。
+        Map<PatternKey, Paint> cache = PATTERNS.get();
+        PatternKey key = cache == null ? null : new PatternKey(pattern, viewport.width, viewport.height,
+                tileInBox ? bounds.getX() : 0, tileInBox ? bounds.getY() : 0,
+                needsBox ? bounds.getWidth() : 0, needsBox ? bounds.getHeight() : 0);
         if (cache != null) {
             if (cache.containsKey(key)) return cache.get(key);
             if (cache.size() >= MAX_PATTERNS) return null;
         }
 
-        Paint tile = patternTile(document, pattern, style.rules(), viewport, timeMs);
+        Paint tile = patternTile(document, pattern, style.rules(), viewport, timeMs, bounds, tileInBox, contentInBox);
         if (cache != null) cache.put(key, tile);
         return tile;
     }
 
-    // 将用户坐标下的简单图案绘制一次，交给 AWT 平铺，避免按整个画布逐个展开网点。
+    // 将简单图案绘制一次，交给 AWT 平铺，避免按整个画布逐个展开网点。
     private static Paint patternTile(SvgParser.Document document, SvgNode pattern, List<SvgStyle.Rule> rules,
-                                     Viewport outerViewport, long timeMs) {
-        if (!"userSpaceOnUse".equals(pattern.attribute("patternUnits")) || pattern.children().size() > 64) return null;
+                                     Viewport outerViewport, long timeMs, Rectangle2D bounds,
+                                     boolean tileInBox, boolean contentInBox) {
+        if (pattern.children().size() > 64) return null;
 
+        Viewport basis = tileInBox ? new Viewport(1, 1, outerViewport.scale) : outerViewport;
         SvgStyle parent = document != null
-                ? sample(document, null, pattern, timeMs, outerViewport)
+                ? sample(document, null, pattern, timeMs, basis)
                 : SvgStyle.definition(pattern, rules);
-        double w = outerViewport.length(pattern, parent, "width", 0);
-        double h = outerViewport.length(pattern, parent, "height", 0);
-        if (w < 0.01 || h < 0.01 || w > MAX_BOX || h > MAX_BOX) return null;
+        double w = basis.length(pattern, parent, "width", 0);
+        double h = basis.length(pattern, parent, "height", 0);
+        double x = basis.length(pattern, parent, "x", 0);
+        double y = basis.length(pattern, parent, "y", 0);
+        if (tileInBox) {
+            w *= bounds.getWidth();
+            h *= bounds.getHeight();
+            x = bounds.getX() + x * bounds.getWidth();
+            y = bounds.getY() + y * bounds.getHeight();
+        }
+        if (!(w >= 0.01 && h >= 0.01 && w <= MAX_BOX && h <= MAX_BOX) || !Double.isFinite(x + y)) return null;
         SvgViewBox box = pattern.viewBox();
         if (box != null && (box.width() <= 0 || box.height() <= 0)) return null;
-
-        double x = outerViewport.length(pattern, parent, "x", 0);
-        double y = outerViewport.length(pattern, parent, "y", 0);
 
         int width = Math.min(256, Math.max(1, (int) Math.ceil(w)));
         int height = Math.min(256, Math.max(1, (int) Math.ceil(h)));
@@ -1078,8 +1098,11 @@ public final class SvgRenderer {
                 g.transform(mapping);
                 float scale = (float) Math.min(sx * mapping.getScaleX(), sy * mapping.getScaleY());
                 contentViewport = new Viewport(box.width(), box.height(), scale);
-            } else if ("objectBoundingBox".equals(pattern.attribute("patternContentUnits"))) {
-                contentViewport = new Viewport(w, h, 1);
+            } else if (contentInBox) {
+                // 图块原点已由 TexturePaint 的锚点确定，归一化子坐标按目标尺寸换算。
+                g.scale(bounds.getWidth(), bounds.getHeight());
+                float scale = (float) Math.min(sx * bounds.getWidth(), sy * bounds.getHeight());
+                contentViewport = new Viewport(1, 1, scale);
             }
             int[] remaining = {64};
             for (SvgNode child : pattern.children()) {
@@ -1158,7 +1181,7 @@ public final class SvgRenderer {
                 try {
                     ig.setRenderingHints(part.getRenderingHints());
                     ig.setTransform(part.getTransform());
-                    paintShape(ig, null, style, shape, 1.0f, child.pathLengthScale(), viewport, timeMs);
+                    paintShape(ig, null, style, shape, 1.0f, child.pathLengthScale(shape), viewport, timeMs);
                 } finally {
                     ig.dispose();
                 }
@@ -1166,7 +1189,7 @@ public final class SvgRenderer {
                 part.setComposite(AlphaComposite.SrcOver.derive(childOpacity));
                 part.drawImage(isolated, 0, 0, null);
             } else {
-                paintShape(part, null, style, shape, childOpacity, child.pathLengthScale(), viewport, timeMs);
+                paintShape(part, null, style, shape, childOpacity, child.pathLengthScale(shape), viewport, timeMs);
             }
         } finally {
             part.dispose();
@@ -1271,19 +1294,19 @@ public final class SvgRenderer {
 
         String dashRaw = style.get("stroke-dasharray");
         if (dashRaw != null && !dashRaw.isBlank() && !"none".equals(dashRaw)) {
-            float[] values = SvgTransform.lengthList(dashRaw, viewport.diagonal());
+            float[] values = SvgTransform.lengthList(dashRaw, viewport.diagonal(), pathLengthScale);
             if (values.length > 0) {
                 double patternLength = 0;
                 for (int i = 0; i < values.length; i++) {
-                    values[i] = (float) (values[i] * pathLengthScale);
-                    if (values[i] < 0 || !Float.isFinite(values[i]))
+                    if (values[i] < 0)
                         return new BasicStroke(width, cap, join, miterLimit);
                     patternLength += values[i];
                 }
                 // 奇数项图案要走两轮才回到原相位，预算按每一轮的实际项数计算。
                 double period = values.length % 2 == 0 ? patternLength : 2 * patternLength;
                 if (period > 0 && period <= Float.MAX_VALUE && allowDashes(shape, patternLength, values.length)) {
-                    double phase = viewport.strokeDashOffset(style) * pathLengthScale % period;
+                    double offsetScale = style.get("stroke-dashoffset", "0").trim().endsWith("%") ? 1 : pathLengthScale;
+                    double phase = viewport.strokeDashOffset(style) * offsetScale % period;
                     if (phase < 0) phase += period;
                     return new BasicStroke(width, cap, join, miterLimit, values, (float) phase);
                 }
@@ -1313,6 +1336,9 @@ public final class SvgRenderer {
 
                 rx = Math.min(rx, w / 2.0f);
                 ry = Math.min(ry, h / 2.0f);
+                if (style != null && !"none".equals(style.get("stroke-dasharray", "none"))) {
+                    return SvgPath.roundedRect(x, y, w, h, rx, ry);
+                }
                 return new java.awt.geom.RoundRectangle2D.Float(x, y, w, h, rx * 2.0f, ry * 2.0f);
             }
             case "circle": {

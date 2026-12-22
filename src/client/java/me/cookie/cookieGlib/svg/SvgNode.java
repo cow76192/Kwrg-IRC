@@ -2,6 +2,7 @@ package me.cookie.cookieGlib.svg;
 
 import me.cookie.cookieGlib.svg.shape.SvgPath;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
+import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
@@ -17,6 +18,7 @@ public final class SvgNode {
     private final SvgViewBox viewBox;
     private final AffineTransform transform;
     private final Path2D path;
+    private final String pathLength;
     private final double pathLengthScale;
     private final List<SvgNode> children = new ArrayList<>();
     private final List<SvgNode> childView = Collections.unmodifiableList(children);
@@ -39,11 +41,13 @@ public final class SvgNode {
             case "polygon", "polyline" -> SvgPath.points(attribute("points"), "polygon".equals(tag));
             default -> null;
         };
-        pathLengthScale = SvgPath.lengthScale(path, attribute("pathLength"));
+        pathLength = attribute("pathLength");
+        pathLengthScale = SvgPath.lengthScale(path, pathLength);
     }
 
-    public double pathLengthScale() {
-        return pathLengthScale;
+    /** 路径在解析时已固定，基本图形则需等百分比和几何动画采样后才能量长。 */
+    public double pathLengthScale(Shape shape) {
+        return path != null ? pathLengthScale : SvgPath.lengthScale(shape, pathLength);
     }
 
     public SvgViewBox viewBox() {
