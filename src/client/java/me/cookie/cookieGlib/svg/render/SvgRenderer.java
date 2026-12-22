@@ -1097,6 +1097,8 @@ public final class SvgRenderer {
         double h = basis.length(pattern, parent, "height", 0);
         double x = basis.length(pattern, parent, "x", 0);
         double y = basis.length(pattern, parent, "y", 0);
+        // 无 viewBox 时，子坐标从图块的 (x, y) 起算。锚点已定位原点，栅格化时不再减去 x/y。
+        // 参见 SVG 2 图块原点示例 https://www.w3.org/TR/SVG2/pservers.html#Patterns
         Rectangle2D anchor = new Rectangle2D.Double(x, y, w, h);
         AffineTransform mapping = new AffineTransform();
         if (tileInBox) {

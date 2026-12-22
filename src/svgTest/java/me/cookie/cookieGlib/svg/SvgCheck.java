@@ -41,6 +41,7 @@ public final class SvgCheck {
         patternPercentages();
         patternViewBox();
         objectBoxPatterns();
+        patternTileOrigin();
         patternTransforms();
         animatedGradientStops();
         objectBoxClips();
@@ -1442,6 +1443,28 @@ public final class SvgCheck {
         pixel(repeated, 22, 14, 0);
         pixel(repeated, 55, 16, 0xffff0000);
         pixel(repeated, 53, 16, 0);
+    }
+
+    private static void patternTileOrigin() {
+        String template = """
+                <svg viewBox="0 0 100 50">
+                  <pattern id="p" patternUnits="userSpaceOnUse" width="20" height="20" %s>
+                    <rect %s fill="red"/>
+                  </pattern>
+                  <rect width="100" height="50" fill="url(#p)"/>
+                </svg>""";
+        String child = "x='10' width='10' height='20'";
+        String shifted = template.formatted("x='10'", child);
+        BufferedImage image = SvgRenderer.render(SvgParser.parse(shifted), 100, 50);
+        pixel(image, 15, 5, 0);
+        pixel(image, 25, 5, 0xffff0000);
+        samePixels(shifted, template.formatted("patternTransform='translate(10 0)'", child),
+                "平移图块与移动锚点等效，子图形在图块内的坐标保持不变");
+        String offset = template.formatted("x='10' y='10'", "x='5' y='5' width='10' height='10'");
+        BufferedImage both = SvgRenderer.render(SvgParser.parse(offset), 100, 50);
+        pixel(both, 11, 11, 0);
+        pixel(both, 16, 16, 0xffff0000);
+        pixel(both, 36, 36, 0xffff0000);
     }
 
     private static void patternTransforms() {
