@@ -40,8 +40,13 @@ public abstract class ClientPacketListenerMixin {
         return ChatSuffixModule.applyPublicCommandSuffixSafely(processed);
     }
 
-    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true)
+    // 在默认顺序的 @ModifyVariable 添加公聊后缀之前处理 IRC 私信。
+    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true, order = 900)
     private void onSendCommand(String command, CallbackInfo ci) {
+        if (IrcClient.trySendPrivateCommand(command)) {
+            ci.cancel();
+            return;
+        }
         PlayerFinderManager.onCommandSent(command);
 
         String lower = command.trim().toLowerCase();
@@ -51,7 +56,7 @@ public abstract class ClientPacketListenerMixin {
             return;
         }
 
-        if (lower.startsWith("chat ") || lower.startsWith("msg ") || lower.startsWith("message ")) {
+        if (lower.startsWith("chat ") || lower.startsWith("message ")) {
             String sub = lower.substring(5).trim();
             if (sub.equals("irc")) {
                 IrcClient.isIrcChatActive = true;

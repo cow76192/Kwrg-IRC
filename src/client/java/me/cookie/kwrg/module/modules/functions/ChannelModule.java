@@ -82,7 +82,6 @@ public class ChannelModule extends Module {
             Settings config = CONFIG.get();
             config.connectPublicChannelFirst = !config.connectPublicChannelFirst;
             IrcConfig.save();
-            btn.setToggled(config.connectPublicChannelFirst);
         }, null, () -> CONFIG.get().connectPublicChannelFirst));
 
         panel.child(TextInfoPaneComponent.header("已保存频道"));

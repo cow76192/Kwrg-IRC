@@ -62,6 +62,13 @@ public class TertiaryPanelComponent extends UiContainer {
         this.horizontalSizing(sizing);
     }
 
+    /** Keep the toggle and its animation alive when its dependent controls change. */
+    public void clearAfter(PanelItemComponent toggle) {
+        int index = children.indexOf(toggle);
+        if (index < 0) return;
+        while (children.size() > index + 1) removeChild(children.getLast());
+    }
+
     private static int fixedPanelSizing(int panelWidth) {
         if (panelWidth <= 0) throw new IllegalArgumentException("Panel width must be positive");
         return panelWidth;

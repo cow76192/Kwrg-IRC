@@ -2,7 +2,9 @@ package me.cookie.kwrg.module.modules.style;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
 import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
+import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.util.lyrics.NetEaseLyrics;
@@ -12,7 +14,6 @@ import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.window.capture.WindowCapture;
 
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 public final class ParticleLyricsModule extends Module {
     public static final int DEFAULT_FONT_SIZE = 24;
@@ -23,13 +24,32 @@ public final class ParticleLyricsModule extends Module {
     public static final float DEFAULT_PARTICLE_SIZE = 1.00f;
     public static final float MAX_PARTICLE_SIZE = 2.50f;
     private static final int MIN_FONT_SIZE = 12;
-    private static final int MAX_FONT_SIZE = 160;
+    public static final int MAX_FONT_SIZE = 160;
     private static final int MAX_GATHER_MS = 1000;
     private static final int MAX_DISPERSE_MS = 2500;
     private static final int MAX_DISPERSE_RADIUS = 64;
+    private static final int MAX_WORLD_DISTANCE = 32;
+    private static final int DEFAULT_TILT = 45;
+    private static final int DEFAULT_FOLLOW_MS = 130;
+    private static final int MAX_TILT = 75;
+    private static final int MAX_MOTION_PERCENT = 300;
+    private static final int MAX_FOLLOW_MS = 1000;
+    private static final int MAX_GLOW_STRENGTH = 300;
+    private static final int MAX_GLOW_SPREAD = 200;
+    private static final String DEFAULT_GLOW_COLOR = "#87CEEB";
     private static final int MIN_PARTICLE_DENSITY = 25;
     private static final int DEFAULT_PARTICLE_DENSITY = 100;
     private static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class, settings -> {
+        settings.lyricWorldDistance = Math.clamp(settings.lyricWorldDistance, 0, MAX_WORLD_DISTANCE);
+        settings.lyricWorldTilt = Math.clamp(settings.lyricWorldTilt, 0, MAX_TILT);
+        settings.lyricWalkFrequency = Math.clamp(settings.lyricWalkFrequency, 0, MAX_MOTION_PERCENT);
+        settings.lyricWalkAmplitude = Math.clamp(settings.lyricWalkAmplitude, 0, MAX_MOTION_PERCENT);
+        settings.lyricFollowMs = Math.clamp(settings.lyricFollowMs, 0, MAX_FOLLOW_MS);
+        settings.lyricGlowStrength = Math.clamp(settings.lyricGlowStrength, 0, MAX_GLOW_STRENGTH);
+        settings.lyricGlowSpread = Math.clamp(settings.lyricGlowSpread, 0, MAX_GLOW_SPREAD);
+        if (settings.lyricGlowColor == null || !settings.lyricGlowColor.matches("#[0-9a-fA-F]{6}")) {
+            settings.lyricGlowColor = DEFAULT_GLOW_COLOR;
+        }
         settings.lyricFontSize = Math.clamp(settings.lyricFontSize, MIN_FONT_SIZE, MAX_FONT_SIZE);
         settings.lyricGatherMs = Math.clamp(settings.lyricGatherMs, 0, MAX_GATHER_MS);
         settings.lyricDisperseMs = Math.clamp(settings.lyricDisperseMs, 0, MAX_DISPERSE_MS);
@@ -39,12 +59,21 @@ public final class ParticleLyricsModule extends Module {
                 ? Math.clamp(settings.lyricParticleSize, MIN_PARTICLE_SIZE, MAX_PARTICLE_SIZE) : DEFAULT_PARTICLE_SIZE;
     });
     private static NetEaseLyrics source;
-    private static long reportAfter;
     private static String lastWarning;
 
     public static final class Settings {
         public boolean particleLyrics;
         public boolean lyricWorldSpace;
+        public boolean lyricFollowView = true;
+        public int lyricWorldDistance;
+        public int lyricWorldTilt = DEFAULT_TILT;
+        public int lyricWalkFrequency = 100;
+        public int lyricWalkAmplitude = 100;
+        public int lyricFollowMs = DEFAULT_FOLLOW_MS;
+        public boolean lyricGlowEnabled = true;
+        public int lyricGlowStrength = 100;
+        public int lyricGlowSpread = 100;
+        public String lyricGlowColor = DEFAULT_GLOW_COLOR;
         public int lyricFontSize = DEFAULT_FONT_SIZE;
         public int lyricGatherMs;
         public int lyricDisperseMs = DEFAULT_DISPERSE_MS;
@@ -93,8 +122,63 @@ public final class ParticleLyricsModule extends Module {
                 value -> value + " px"));
 
         panel.child(new PanelItemComponent("世界空间渲染", PanelItemComponent.ItemType.TOGGLE,
-                (button, click) -> CONFIG.updateDelayed(400, settings -> settings.lyricWorldSpace = !settings.lyricWorldSpace),
-                null, ParticleLyricsModule::worldSpace));
+                (button, click) -> {
+                    CONFIG.updateDelayed(400, settings -> settings.lyricWorldSpace = !settings.lyricWorldSpace);
+                    panel.clearAfter(button);
+                    addWorldSettings(panel);
+                }, null, ParticleLyricsModule::worldSpace));
+        addWorldSettings(panel);
+    }
+
+    private static void addWorldSettings(TertiaryPanelComponent panel) {
+        if (!worldSpace()) return;
+
+        panel.child(new PanelItemComponent("跟随视角", PanelItemComponent.ItemType.TOGGLE,
+                (button, click) -> CONFIG.updateDelayed(400, settings -> settings.lyricFollowView = !settings.lyricFollowView),
+                null, ParticleLyricsModule::followView));
+
+        panel.child(SliderPaneComponent.ofInt("世界渲染距离", 0, MAX_WORLD_DISTANCE, 0,
+                ParticleLyricsModule::worldDistance,
+                value -> CONFIG.get().lyricWorldDistance = value,
+                value -> value == 0 ? "自动" : value + " 格"));
+
+        panel.child(SliderPaneComponent.ofInt("最大倾斜角", 0, MAX_TILT, DEFAULT_TILT,
+                ParticleLyricsModule::worldTilt,
+                value -> CONFIG.get().lyricWorldTilt = value,
+                value -> value + "°"));
+        panel.child(SliderPaneComponent.ofInt("走动抖动频率", 0, MAX_MOTION_PERCENT, 100,
+                ParticleLyricsModule::walkFrequency,
+                value -> CONFIG.get().lyricWalkFrequency = value,
+                value -> value + "%").step(5));
+        panel.child(SliderPaneComponent.ofInt("走动抖动幅度", 0, MAX_MOTION_PERCENT, 100,
+                ParticleLyricsModule::walkAmplitude,
+                value -> CONFIG.get().lyricWalkAmplitude = value,
+                value -> value + "%").step(5));
+        panel.child(SliderPaneComponent.ofInt("视角跟随延迟", 0, MAX_FOLLOW_MS, DEFAULT_FOLLOW_MS,
+                ParticleLyricsModule::followMs,
+                value -> CONFIG.get().lyricFollowMs = value,
+                value -> value + " ms").step(10));
+        panel.child(new PanelItemComponent("歌词荧光", PanelItemComponent.ItemType.TOGGLE,
+                (button, click) -> {
+                    CONFIG.updateDelayed(400, settings -> settings.lyricGlowEnabled = !settings.lyricGlowEnabled);
+                    panel.clearAfter(button);
+                    addGlowSettings(panel);
+                }, null, ParticleLyricsModule::glowEnabled));
+        addGlowSettings(panel);
+    }
+
+    private static void addGlowSettings(TertiaryPanelComponent panel) {
+        if (!glowEnabled()) return;
+
+        panel.child(SliderPaneComponent.ofInt("发光强度", 0, MAX_GLOW_STRENGTH, 100,
+                ParticleLyricsModule::glowStrength, value -> CONFIG.get().lyricGlowStrength = value,
+                value -> value + "%").step(5));
+        panel.child(SliderPaneComponent.ofInt("光晕扩散范围", 0, MAX_GLOW_SPREAD, 100,
+                ParticleLyricsModule::glowSpread, value -> CONFIG.get().lyricGlowSpread = value,
+                value -> value + "%").step(5));
+        panel.child(TextInfoPaneComponent.header("歌词发光颜色"));
+        panel.child(new ColorSettingComponent(CONFIG.get().lyricGlowColor,
+                value -> CONFIG.updateDelayed(400, settings -> settings.lyricGlowColor = value)));
     }
 
     public static int fontSize() {
@@ -111,6 +195,46 @@ public final class ParticleLyricsModule extends Module {
 
     public static boolean worldSpace() {
         return CONFIG.get().lyricWorldSpace;
+    }
+
+    public static boolean followView() {
+        return CONFIG.get().lyricFollowView;
+    }
+
+    public static int worldDistance() {
+        return CONFIG.get().lyricWorldDistance;
+    }
+
+    public static int worldTilt() {
+        return CONFIG.get().lyricWorldTilt;
+    }
+
+    public static int walkFrequency() {
+        return CONFIG.get().lyricWalkFrequency;
+    }
+
+    public static int walkAmplitude() {
+        return CONFIG.get().lyricWalkAmplitude;
+    }
+
+    public static int followMs() {
+        return CONFIG.get().lyricFollowMs;
+    }
+
+    public static boolean glowEnabled() {
+        return CONFIG.get().lyricGlowEnabled;
+    }
+
+    public static int glowStrength() {
+        return CONFIG.get().lyricGlowStrength;
+    }
+
+    public static int glowSpread() {
+        return CONFIG.get().lyricGlowSpread;
+    }
+
+    public static int glowRgb() {
+        return Integer.parseInt(CONFIG.get().lyricGlowColor, 1, 7, 16);
     }
 
     public static int gatherMs() {
@@ -133,11 +257,9 @@ public final class ParticleLyricsModule extends Module {
 
         if (source == null) {
             source = new NetEaseLyrics();
-            reportAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         }
 
         source.updateLyrics();
-        if (System.nanoTime() - reportAfter < 0) return;
 
         String warning = source.warning();
         if (warning != null && !warning.equals(lastWarning)) {
