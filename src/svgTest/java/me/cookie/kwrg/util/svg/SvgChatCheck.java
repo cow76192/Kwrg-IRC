@@ -17,6 +17,7 @@ public final class SvgChatCheck {
         try {
             ChatTextCheck.run();
             draft();
+            reopenDraft();
             clipboard();
             history();
             protocol();
@@ -58,7 +59,7 @@ public final class SvgChatCheck {
         SvgMessage draft = SvgMessage.fromDraft(value);
         check(draft.images().equals(List.of(b, a)), "中途插图按光标位置排序");
         check(draft.text().equals(List.of("左", "中", "右")), "文字分段");
-        check(SvgImage.Draft.plainText(value).equals("左[svg]中[svg]右"), "历史记录仅保留占位符");
+        check(draft.content().equals("左[svg]中[svg]右"), "历史记录仅保留占位符");
 
         int caret = value.indexOf(second) + 1;
         String after = new StringBuilder(value).deleteCharAt(caret - 1).toString();
@@ -84,6 +85,36 @@ public final class SvgChatCheck {
 
         JsonObject plain = encode(SvgMessage.fromDraft("手打[svg]"));
         check(!plain.has("svg") && plain.get("content").getAsString().equals("手打[svg]"), "普通文字不带载荷");
+    }
+
+    private static void reopenDraft() {
+        SvgImage a = SvgImage.of(SMALL);
+        SvgImage b = SvgImage.of(LARGE);
+        String text = "/ic 前[svg]" + SvgImage.Draft.put(a, "") + "中" + SvgImage.Draft.put(b, "") + "后";
+        SvgMessage expected = SvgMessage.fromDraft(text);
+        String saved = SvgImage.Draft.saveForReopen(text);
+        SvgImage.Draft.clear();
+        check(saved.equals("/ic 前[svg][svg]中[svg]后"), "原版草稿只保存可读文字");
+        check(SvgImage.Draft.reopen(new String(saved)).equals(saved) && !SvgImage.Draft.has(),
+                "手打相同占位符不会关联上一次的图片");
+        String restored = SvgImage.Draft.reopen(saved);
+        check(SvgMessage.fromDraft(restored).equals(expected), "重新打开聊天时恢复多图和手打占位符");
+        check(SvgImage.Draft.saveForReopen(restored) == saved, "未编辑的草稿可重复关闭和打开");
+        SvgImage.Draft.clear();
+        restored = SvgImage.Draft.reopen(saved);
+        String edited = SvgImage.Draft.saveForReopen(restored + "!");
+        SvgImage.Draft.clear();
+        check(SvgImage.Draft.reopen(saved) == saved && !SvgImage.Draft.has(), "旧草稿失效");
+        check(SvgMessage.fromDraft(SvgImage.Draft.reopen(edited)).images().equals(List.of(a, b)), "编辑后保留图片顺序");
+        SvgImage.Draft.discardSaved();
+        SvgImage.Draft.clear();
+        check(SvgImage.Draft.reopen(edited) == edited && !SvgImage.Draft.has(), "丢弃草稿释放快照");
+        String full = "x".repeat(255) + SvgImage.Draft.put(a, "");
+        String longDraft = SvgImage.Draft.saveForReopen(full);
+        SvgImage.Draft.clear();
+        check(SvgImage.Draft.reopen(longDraft).length() == 256, "写入限长输入框之前恢复单字符图片");
+        SvgImage.Draft.clearSession();
+        check(SvgImage.Draft.reopen(longDraft) == longDraft && !SvgImage.Draft.has(), "跨会话不恢复旧草稿图片");
     }
 
     private static void clipboard() {

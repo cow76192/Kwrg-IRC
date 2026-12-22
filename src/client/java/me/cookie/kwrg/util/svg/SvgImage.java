@@ -34,6 +34,7 @@ public final class SvgImage {
         private static final Map<Character, SvgImage> images = new HashMap<>();
         private static char next = '\uE000';
         private static Selection copied;
+        private static Selection saved;
 
         private record Selection(String text, SvgMessage message) {}
 
@@ -62,6 +63,28 @@ public final class SvgImage {
             if (!has()) return null;
             SvgMessage message = SvgMessage.fromDraft(text);
             return message.images().isEmpty() ? null : message;
+        }
+
+        /** 原版保存草稿和重新打开聊天时传递同一字符串实例，不能按 [svg] 字面值匹配。 */
+        public static String saveForReopen(String value) {
+            SvgMessage message = snapshot(value);
+            if (message == null) {
+                saved = null;
+                return value;
+            }
+            // 未编辑就再次关屏时，原版不会重写 latestDraft，继续沿用原来的字符串。
+            if (saved == null || !saved.message().equals(message)) {
+                saved = new Selection(new String(message.content()), message);
+            }
+            return saved.text();
+        }
+
+        public static String reopen(String initial) {
+            return saved != null && saved.text() == initial ? restore(saved.message()) : initial;
+        }
+
+        public static void discardSaved() {
+            saved = null;
         }
 
         /** 在原版剪切删除选区前保存图文快照。空选区不会改写系统剪贴板。 */
@@ -97,13 +120,6 @@ public final class SvgImage {
                 if (get(text.charAt(i)) != null) count++;
             }
             return count;
-        }
-
-        public static String plainText(String text) {
-            for (char marker : images.keySet()) {
-                text = text.replace(String.valueOf(marker), SvgMessage.TOKEN);
-            }
-            return text;
         }
 
         public static void retain(String text) {
@@ -156,6 +172,7 @@ public final class SvgImage {
         public static void clearSession() {
             clear();
             copied = null;
+            discardSaved();
         }
 
         /** 将历史或暂存消息中的文本与 SVG 图片重新注册为输入框占位符，恢复完整草稿内容。 */

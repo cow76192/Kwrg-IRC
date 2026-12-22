@@ -1,5 +1,6 @@
 package me.cookie.kwrg.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.ChatTypingManager;
 import me.cookie.kwrg.mixin.accessor.EditBoxAccessor;
@@ -117,10 +118,17 @@ public class ChatScreenMixin {
         }
     }
 
-    @ModifyArg(method = "removed", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/gui/components/ChatComponent;saveAsDraft(Ljava/lang/String;)V"))
+    // 同时覆盖原版保存的 latestDraft 与临时保留的 ChatScreen.initial。
+    @ModifyExpressionValue(method = "removed", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/EditBox;getValue()Ljava/lang/String;"))
     private String kwrg$savedText(String text) {
-        return SvgImage.Draft.plainText(text);
+        return SvgImage.Draft.saveForReopen(text);
+    }
+
+    @ModifyArg(method = "init", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/components/EditBox;setValue(Ljava/lang/String;)V"))
+    private String kwrg$reopenDraft(String initial) {
+        return SvgImage.Draft.reopen(initial);
     }
 
     @Inject(method = "extractRenderState", at = @At(value = "INVOKE",

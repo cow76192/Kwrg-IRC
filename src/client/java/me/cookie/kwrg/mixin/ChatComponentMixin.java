@@ -1,5 +1,6 @@
 package me.cookie.kwrg.mixin;
 
+import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import net.minecraft.client.Minecraft;
@@ -34,6 +35,11 @@ public abstract class ChatComponentMixin {
     @Shadow abstract void addMessageToQueue(GuiMessage message);
     @Shadow abstract void addMessageToDisplayQueue(GuiMessage message);
     @Shadow abstract int getLinesPerPage();
+
+    @Inject(method = "discardDraft", at = @At("TAIL"))
+    private void kwrg$discardSvgDraft(CallbackInfo ci) {
+        SvgImage.Draft.discardSaved();
+    }
 
     @Inject(
             method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/client/gui/Font;IIILnet/minecraft/client/gui/components/ChatComponent$DisplayMode;Z)V",
