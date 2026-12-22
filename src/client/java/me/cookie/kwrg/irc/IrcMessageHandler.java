@@ -6,7 +6,9 @@ import com.google.gson.JsonParser;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.module.modules.functions.HideArmorModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
+import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
 import me.cookie.kwrg.module.modules.style.ChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
@@ -113,26 +115,37 @@ public class IrcMessageHandler {
             if ("function_sync".equalsIgnoreCase(type)) {
                 String function = obj.has("function") ? obj.get("function").getAsString() : "";
                 String user = obj.has("username") ? obj.get("username").getAsString() : "";
+                boolean self = user.equalsIgnoreCase(mc.getUser().getName());
+                if (self) {
+                    JsonElement local = obj.get("applyLocal");
+                    if (!"server".equals(senderId) || local == null || !local.isJsonPrimitive()
+                            || !local.getAsJsonPrimitive().isBoolean() || !local.getAsBoolean()) return;
+                }
                 if ("hideArmor".equalsIgnoreCase(function)) {
-                    if (!obj.has("parts")) {
-                        boolean enabled = !obj.has("enabled") || obj.get("enabled").getAsBoolean();
-                        HideArmorManager.setRemotePlayerHideArmor(user, enabled);
-                        return;
-                    }
-                    if (!obj.get("parts").isJsonArray()) return;
                     Set<EquipmentSlot> parts = EnumSet.noneOf(EquipmentSlot.class);
-                    for (JsonElement part : obj.getAsJsonArray("parts")) {
-                        if (!part.isJsonPrimitive() || !part.getAsJsonPrimitive().isString()) continue;
-                        EquipmentSlot slot = switch (part.getAsString().toLowerCase(Locale.ROOT)) {
-                            case "head" -> EquipmentSlot.HEAD;
-                            case "chest" -> EquipmentSlot.CHEST;
-                            case "legs" -> EquipmentSlot.LEGS;
-                            case "feet" -> EquipmentSlot.FEET;
-                            default -> null;
-                        };
-                        if (slot != null) parts.add(slot);
+                    if (!obj.has("parts")) {
+                        if (!obj.has("enabled") || obj.get("enabled").getAsBoolean()) {
+                            parts.addAll(HideArmorModule.PARTS.values());
+                        }
+                    } else {
+                        if (!obj.get("parts").isJsonArray()) return;
+                        for (JsonElement part : obj.getAsJsonArray("parts")) {
+                            if (!part.isJsonPrimitive() || !part.getAsJsonPrimitive().isString()) continue;
+                            EquipmentSlot slot = HideArmorModule.PARTS.get(part.getAsString().toLowerCase(Locale.ROOT));
+                            if (slot != null) parts.add(slot);
+                        }
                     }
-                    HideArmorManager.setRemotePlayerHideArmor(user, parts);
+                    if (self) {
+                        mc.execute(() -> HideArmorModule.CONFIG.update(settings -> {
+                            settings.hideArmor = !parts.isEmpty();
+                            settings.hideArmorHead = parts.contains(EquipmentSlot.HEAD);
+                            settings.hideArmorChest = parts.contains(EquipmentSlot.CHEST);
+                            settings.hideArmorLegs = parts.contains(EquipmentSlot.LEGS);
+                            settings.hideArmorFeet = parts.contains(EquipmentSlot.FEET);
+                        }));
+                    } else {
+                        HideArmorManager.setRemotePlayerHideArmor(user, parts);
+                    }
                 } else if ("hideArmorHead".equalsIgnoreCase(function)
                         || "hideArmorChest".equalsIgnoreCase(function)
                         || "hideArmorLegs".equalsIgnoreCase(function)
@@ -146,12 +159,16 @@ public class IrcMessageHandler {
                     boolean enabled = obj.has("enabled") && obj.get("enabled").getAsBoolean();
                     HideArmorManager.setRemotePlayerHideArmor(user, slot, enabled);
                 } else if ("modelScale".equalsIgnoreCase(function)) {
-                    if (user.equalsIgnoreCase(mc.getUser().getName())) return;
                     float scale = obj.has("scale") ? obj.get("scale").getAsFloat() : 1.0f;
                     if (!Float.isFinite(scale) || scale <= 0.0f) return;
                     JsonElement upsideDown = obj.get("upsideDown");
                     if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
-                    PlayerCustomizationManager.setRemoteModelAppearance(user, scale, upsideDown != null && upsideDown.getAsBoolean());
+                    boolean inverted = upsideDown != null && upsideDown.getAsBoolean();
+                    if (self) {
+                        mc.execute(() -> ModelScaleModule.applyConsoleSettings(scale, inverted));
+                    } else {
+                        PlayerCustomizationManager.setRemoteModelAppearance(user, scale, inverted);
+                    }
                 }
                 return;
             }
@@ -160,8 +177,6 @@ public class IrcMessageHandler {
                 String user = obj.has("username") ? obj.get("username").getAsString() : "Unknown";
                 String rank = obj.has("rank") ? obj.get("rank").getAsString() : "";
                 String formattedRank = formatRankWithBrackets(rank);
-                IrcClient.sendHideArmorSync();
-                if (!user.equalsIgnoreCase(mc.getUser().getName())) IrcClient.sendScaleSync();
                 me.cookie.kwrg.irc.manager.IrcGlowManager.addPlayer(user);
                 ChatNotifier.sendInChatScreen("§e[IRC] " + (formattedRank.isEmpty() ? "" : formattedRank + " ") + "§f" + user + " §a加入了 IRC!");
                 return;
