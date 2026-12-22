@@ -367,13 +367,8 @@ public final class SvgAnimation {
 
     private static String format(double value) {
         if (!Double.isFinite(value)) return "0";
-        double rounded = Math.round(value * 1000.0) / 1000.0;
-        if (rounded == Math.floor(rounded) && Math.abs(rounded) < 1.0e15) return Long.toString((long) rounded);
-        String text = String.format(Locale.ROOT, "%.3f", rounded);
-        int end = text.length();
-        while (end > 0 && text.charAt(end - 1) == '0') end--;
-        if (end > 0 && text.charAt(end - 1) == '.') end--;
-        return text.substring(0, end);
+        if (value == Math.floor(value) && Math.abs(value) < 1.0e15) return Long.toString((long) value);
+        return Double.toString(value);
     }
 
     private static Double parseNumber(String raw) {

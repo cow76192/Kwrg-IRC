@@ -1485,6 +1485,12 @@ public final class SvgCheck {
         BufferedImage frame = SvgRenderer.render(SvgParser.parse(animated), 100, 50, 500, false, false);
         pixel(frame, 7, 5, 0xffff0000);
         pixel(frame, 12, 5, 0);
+        // 缩放 0.0004 后图块仍宽 2 个像素，采样时不能把微小比例舍入为零。
+        String tiny = animated.replace("\"10\"", "\"5000\"").replace("\"5\"", "\"2500\"")
+                .replace("from=\"1\" to=\"3\"", "from='.0002' to='.0006'");
+        BufferedImage fine = SvgRenderer.render(SvgParser.parse(tiny), 100, 50, 500, false, false);
+        pixel(fine, 0, 5, 0xffff0000);
+        pixel(fine, 1, 5, 0);
         pixel(SvgRenderer.render(SvgParser.parse(stripes.formatted("patternTransform='scale(0)'")),
                 100, 50), 2, 5, 0);
     }
