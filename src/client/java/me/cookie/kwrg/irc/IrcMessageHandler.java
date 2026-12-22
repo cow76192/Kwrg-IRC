@@ -3,10 +3,9 @@ package me.cookie.kwrg.irc;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import me.cookie.kwrg.irc.manager.HideArmorManager;
-import me.cookie.kwrg.irc.manager.IrcGlowManager;
-import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager.ModelAppearance;
+import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.functions.HideArmorModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
@@ -14,7 +13,6 @@ import me.cookie.kwrg.module.modules.style.ChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
-import me.cookie.kwrg.irc.manager.ChatWaypointManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.*;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -132,6 +130,18 @@ public class IrcMessageHandler {
             String type = obj.has("type") ? obj.get("type").getAsString() : "chat";
             Minecraft mc = Minecraft.getInstance();
 
+            if ("private_message".equals(type)) {
+                if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
+                            + " §7» §r" + obj.get("content").getAsString());
+                }
+                return;
+            }
+            if ("private_message_failed".equals(type)) {
+                ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
+                return;
+            }
+
             if ("typing".equalsIgnoreCase(type) || "player_typing".equalsIgnoreCase(type)) {
                 String user = obj.has("username") ? obj.get("username").getAsString() : "";
                 if (user.isBlank() || user.equalsIgnoreCase(mc.getUser().getName())) {
@@ -235,11 +245,11 @@ public class IrcMessageHandler {
                     }
                 }
 
-                boolean isFromGui = me.cookie.kwrg.module.ModuleManager.updateOnlinePlayers(list);
+                IrcGlowManager.setOnlinePlayers(list);
+                boolean isFromGui = ModuleManager.updateOnlinePlayers(list);
                 if (isFromGui) {
                     return;
                 }
-                IrcGlowManager.setOnlinePlayers(list);
                 ChatNotifier.sendInChatScreen("§6===== [IRC 在线玩家 (" + count + "人)] =====");
                 ChatNotifier.sendInChatScreen("§f" + (list.isEmpty() ? "§7暂无其他在线玩家" : String.join("§7, §f", list)));
                 return;
@@ -249,7 +259,7 @@ public class IrcMessageHandler {
             if ("cape_check_result".equalsIgnoreCase(type)) {
                 String hash = obj.has("hash") ? obj.get("hash").getAsString() : "";
                 boolean exists = obj.has("exists") && obj.get("exists").getAsBoolean();
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleCheckResult(hash, exists);
+                IrcCapeManager.handleCheckResult(hash, exists);
                 return;
             }
 
@@ -263,14 +273,14 @@ public class IrcMessageHandler {
                     return;
                 }
 
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleRemoteCapeSync(senderUuid, username, hash, fileName);
+                IrcCapeManager.handleRemoteCapeSync(senderUuid, username, hash, fileName);
                 return;
             }
             if ("cape_data".equalsIgnoreCase(type)) {
                 String hash = obj.has("hash") ? obj.get("hash").getAsString() : "";
                 String fileName = obj.has("fileName") ? obj.get("fileName").getAsString() : "";
                 String data = obj.has("data") ? obj.get("data").getAsString() : "";
-                me.cookie.kwrg.irc.manager.IrcCapeManager.handleIncomingCapeData(hash, fileName, data);
+                IrcCapeManager.handleIncomingCapeData(hash, fileName, data);
                 return;
             }
 
