@@ -58,6 +58,8 @@ public final class SvgCheck {
         textOpacity();
         percentageFontSizes();
         mixedTextRuns();
+        visibleTextSpans();
+        textPaintBounds();
         positionedTextAnchors();
         animatedTextRuns();
         styleAndVariableGuards();
@@ -2173,6 +2175,53 @@ public final class SvgCheck {
                 text.formatted("A B C D"), "相邻文字片段间保留空格");
         samePixels(text.formatted("<tspan x='11'>A<tspan>B</tspan><![CDATA[C]]></tspan>D"),
                 text.formatted("<tspan x='11'>ABCD</tspan>"), "嵌套片段之后继续排版，不重复定位");
+    }
+
+    private static void visibleTextSpans() {
+        String label = "<svg viewBox='0 0 100 50'><text x='5' y='38' font-size='30'%s>%s</text></svg>";
+        String visible = "<tspan visibility='visible'>Hi</tspan>";
+        String hidden = " visibility='hidden'";
+        samePixels(label.formatted(hidden, visible), label.formatted("", "Hi"),
+                "隐藏 text 中显式可见的 tspan 仍应绘制");
+        samePixels(label.formatted(hidden, "A<tspan>" + visible + "</tspan>B"),
+                label.formatted("", "<tspan visibility='hidden'>A</tspan>Hi"),
+                "隐藏的文字保留字宽但不绘制，嵌套子段可覆盖可见性");
+        BufferedImage none = SvgRenderer.render(SvgParser.parse(label.formatted(" display='none'", visible)), 100, 50);
+        check(maxAlpha(none, 0, 0, 100, 50) == 0, "display:none 仍应隐藏整段文字");
+
+        String animated = label.formatted(hidden, "<tspan visibility='visible'>Hi"
+                + "<animate attributeName='x' from='5' to='55' dur='1s'/></tspan>")
+                .replace("</svg>", "<rect width='2' height='2'/></svg>");
+        var doc = SvgParser.parse(animated);
+        check(SvgScene.compile(doc, 100, 50) == null, "不能在分层编译时丢弃隐藏文字的可见动画子段");
+        BufferedImage frame = SvgRenderer.render(doc, 100, 50, 500, false, false);
+        check(maxAlpha(frame, 30, 10, 75, 45) > 0, "可见子段保留动画定位");
+    }
+
+    private static void textPaintBounds() {
+        String template = """
+                <svg viewBox="0 0 100 50">
+                  <linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+                  <text x="50" y="38" text-anchor="middle" font-size="40" %s>%s</text>
+                </svg>""";
+        for (String paint : new String[]{"fill='url(#g)'", "fill='none' stroke='url(#g)' stroke-width='2'"}) {
+            samePixels(template.formatted(paint, "HH"), template.formatted(paint, "H<tspan>H</tspan>"),
+                    "无样式的 tspan 不应重启文字渐变 " + paint);
+        }
+        String spaced = template.formatted("fill='url(#g)'", "<tspan x='20'>H</tspan><tspan x='80'>H</tspan>");
+        BufferedImage frame = SvgRenderer.render(SvgParser.parse(spaced), 100, 50);
+        int left = 0, right = 0;
+        for (int y = 0; y < 50; y++) {
+            for (int x = 0; x < 100; x++) {
+                int pixel = frame.getRGB(x, y);
+                if ((pixel >>> 24) < 200) continue;
+                int red = (pixel >>> 16) & 255, blue = pixel & 255;
+                if (x < 50) left++;
+                else right++;
+                check(x < 50 ? red > blue : blue > red, "独立定位和居中的文字段共享完整包围盒");
+            }
+        }
+        check(left > 0 && right > 0, "两个文字段均应可见");
     }
 
     private static void positionedTextAnchors() {

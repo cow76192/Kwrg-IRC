@@ -517,10 +517,18 @@ public final class SvgRenderer {
         g.setComposite(savedComposite);
     }
 
+    /** visibility 可由后代覆盖，display:none 才会隐藏整个子树。 */
+    static boolean mayDraw(SvgNode node, SvgStyle style) {
+        String tag = node.tag();
+        return style.displayed() && (style.visible() || CONTAINERS.contains(tag)
+                || "use".equals(tag) || "text".equals(tag));
+    }
+
     /** 统一处理节点（含根 <svg>）的 clip-path、opacity、mask 与 filter 合成效果。 */
     private static void drawEffected(Graphics2D g, SvgParser.Document document, SvgNode node, String tag,
                                      SvgStyle style, long timeMs, int depth, Viewport viewport,
                                      Playback playback, boolean rootNode, float groupOpacity) {
+        if (!mayDraw(node, style)) return;
         Shape clip = clipShape(document, node, style, viewport, timeMs);
         Shape savedClip = clip == null ? null : g.getClip();
         if (clip != null) {
@@ -531,10 +539,6 @@ public final class SvgRenderer {
         Composite savedComposite = g.getComposite();
         try {
             boolean containerOrUse = CONTAINERS.contains(tag) || "use".equals(tag);
-            // 叶节点 visibility:hidden 不绘制自身；容器仍需遍历子节点，以支持子元素 visibility:visible 显式覆盖。
-            if (!containerOrUse && !style.visible()) {
-                return;
-            }
             float opacity = groupOpacity * style.opacity("opacity", 1.0f);
             if (opacity == 0) {
                 return;
@@ -1378,7 +1382,11 @@ public final class SvgRenderer {
         }
     }
 
-    private record TextPart(SvgStyle style, Font font, float opacity, String text, float x, float y, float width) {}
+    private record TextPart(SvgStyle style, Font font, float opacity, String text, float x, float y, float width) {
+        TextPart shifted(float dx) {
+            return new TextPart(style, font, opacity, text, x + dx, y, width);
+        }
+    }
 
     private static final class TextRuns {
         private final Graphics2D g;
@@ -1390,6 +1398,7 @@ public final class SvgRenderer {
         private final FontRenderContext metrics;
         private final Path2D.Double outline;
         private Rectangle2D bounds;
+        private int chunkStart;
         private float cursorX, cursorY, left, right;
         private boolean hasText;
         private boolean pendingSpace;
@@ -1407,7 +1416,15 @@ public final class SvgRenderer {
 
         void layout(SvgNode node, SvgStyle style, float opacity) {
             collect(node, style, opacity, 0);
-            flush();
+            finishChunk();
+            // 全部绝对定位段都对齐后，填充和描边才有完整的 text 包围盒。
+            if (g != null) {
+                for (TextPart part : parts) {
+                    if (!part.style().visible()) continue;
+                    paintTextPart(g, document, part.style(), part.font(), part.text(), part.x(), part.y(),
+                            bounds, viewport, part.opacity(), timeMs);
+                }
+            }
         }
 
         private void append(SvgStyle style, Font font, float opacity, String raw) {
@@ -1432,13 +1449,13 @@ public final class SvgRenderer {
             String content = text.toString();
             float width = g == null ? (float) font.getStringBounds(content, metrics).getWidth()
                     : g.getFontMetrics(font).stringWidth(content);
-            left = parts.isEmpty() ? cursorX : Math.min(left, cursorX);
-            right = parts.isEmpty() ? cursorX + width : Math.max(right, cursorX + width);
+            left = parts.size() == chunkStart ? cursorX : Math.min(left, cursorX);
+            right = parts.size() == chunkStart ? cursorX + width : Math.max(right, cursorX + width);
             parts.add(new TextPart(style, font, opacity, content, cursorX, cursorY, width));
             cursorX += width;
         }
 
-        void collect(SvgNode node, SvgStyle style, float opacity, int depth) {
+        private void collect(SvgNode node, SvgStyle style, float opacity, int depth) {
             if (depth > 8 || !style.displayed()) return;
             Font font = textFont(style);
             if (font == null) return;
@@ -1447,7 +1464,7 @@ public final class SvgRenderer {
             float x = viewport.length(node, style, "x", Double.NaN);
             float y = viewport.length(node, style, "y", Double.NaN);
             if (Float.isFinite(x) || Float.isFinite(y)) {
-                flush();
+                finishChunk();
                 if (Float.isFinite(x)) cursorX = x;
                 if (Float.isFinite(y)) cursorY = y;
             }
@@ -1464,34 +1481,34 @@ public final class SvgRenderer {
             }
         }
 
-        void flush() {
-            if (parts.isEmpty()) return;
+        private void finishChunk() {
+            if (chunkStart == parts.size()) return;
             // 段首字符决定锚点。对齐只改变本段的绘制和测量位置，不改变后续定位使用的光标。
-            TextPart first = parts.getFirst();
+            TextPart first = parts.get(chunkStart);
             float shift = first.x() - switch (first.style().get("text-anchor", "start")) {
                 case "middle" -> (left + right) / 2;
                 case "end" -> right;
                 default -> left;
             };
-            for (TextPart part : parts) {
-                float x = part.x() + shift;
+            for (int i = chunkStart; i < parts.size(); i++) {
+                TextPart part = parts.get(i);
+                if (shift != 0) {
+                    part = part.shifted(shift);
+                    parts.set(i, part);
+                }
                 if (outline != null) {
                     // 裁剪只取可见字形的几何轮廓，与填充、描边和透明度无关。
                     if (part.style().visible()) {
-                        outline.append(textOutline(part.text(), part.font(), metrics, x, part.y()), false);
+                        outline.append(textOutline(part.text(), part.font(), metrics, part.x(), part.y()), false);
                     }
                     continue;
                 }
                 float size = part.style().number("font-size", 12);
-                Rectangle2D box = new Rectangle2D.Float(x, part.y() - size, part.width(), size);
-                if (g == null) {
-                    if (bounds == null) bounds = box;
-                    else bounds.add(box);
-                } else if (part.style().visible()) {
-                    paintTextPart(g, document, part.style(), part.font(), part.text(), x, part.y(), box, viewport, part.opacity(), timeMs);
-                }
+                Rectangle2D box = new Rectangle2D.Float(part.x(), part.y() - size, part.width(), size);
+                if (bounds == null) bounds = box;
+                else bounds.add(box);
             }
-            parts.clear();
+            chunkStart = parts.size();
         }
     }
 
@@ -1764,8 +1781,7 @@ public final class SvgRenderer {
             if (SvgAnimation.isAnimation(child.tag())) continue;
 
             SvgStyle childStyle = sample(document, style, child, timeMs, viewport);
-            if (!childStyle.displayed() || (!childStyle.visible() && !CONTAINERS.contains(child.tag())
-                    && !"use".equals(child.tag()))) continue;
+            if (!mayDraw(child, childStyle)) continue;
 
             AffineTransform local = localTransform(document, child, childStyle, timeMs, viewport);
             InstanceViewport instance = null;

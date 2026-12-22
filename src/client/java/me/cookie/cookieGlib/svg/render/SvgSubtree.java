@@ -351,7 +351,7 @@ final class SvgSubtree {
     private boolean splitMoving(SvgNode node, SvgStyle parent, Transform ancestor, SvgScene.Clip clip, int depth) {
         SvgStyle style = styleOf(parent, node);
         boolean container = "g".equals(node.tag()) || "a".equals(node.tag());
-        if (!style.displayed() || (!container && !style.visible())) return true;
+        if (!SvgRenderer.mayDraw(node, style)) return true;
 
         SvgCssAnimation css = layerAnimation(style);
         if (container && css != null && css.changesPaint()) return false;
@@ -434,7 +434,7 @@ final class SvgSubtree {
             if ("g".equals(child.tag()) || "a".equals(child.tag())) return false;
 
             SvgStyle childStyle = styleOf(groupStyle, child);
-            if (!childStyle.visible()) continue;
+            if (!SvgRenderer.mayDraw(child, childStyle)) continue;
 
             SvgCssAnimation css = layerAnimation(childStyle);
             LeafAnim anim = parseAnimations(child, childStyle, false, css);
@@ -733,7 +733,7 @@ final class SvgSubtree {
                 SvgNode target = SvgRenderer.resolve(document, node.href());
                 if (target == null || moving.contains(target) || hasRef(style.get("filter"))) return null;
                 SvgStyle targetStyle = SvgStyle.of(style, target, document.rules(), Map.of());
-                if (!targetStyle.visible()) return new Rectangle2D.Double();
+                if (!SvgRenderer.mayDraw(target, targetStyle)) return new Rectangle2D.Double();
                 if (targetStyle.readTransform(target) != null) return null;
                 result = shapeBounds(target, targetStyle);
                 if (result == null) return null;
