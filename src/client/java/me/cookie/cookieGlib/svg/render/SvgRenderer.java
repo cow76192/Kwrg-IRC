@@ -1054,6 +1054,8 @@ public final class SvgRenderer {
         double w = outerViewport.length(pattern, parent, "width", 0);
         double h = outerViewport.length(pattern, parent, "height", 0);
         if (w < 0.01 || h < 0.01 || w > MAX_BOX || h > MAX_BOX) return null;
+        SvgViewBox box = pattern.viewBox();
+        if (box != null && (box.width() <= 0 || box.height() <= 0)) return null;
 
         double x = outerViewport.length(pattern, parent, "x", 0);
         double y = outerViewport.length(pattern, parent, "y", 0);
@@ -1066,12 +1068,19 @@ public final class SvgRenderer {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
-            g.scale(width / w, height / h);
+            double sx = width / w, sy = height / h;
+            g.scale(sx, sy);
 
-            // 无独立 viewBox 的用户空间图案沿用引用处的 SVG 视口，图块尺寸只控制光栅化和裁剪。
-            Viewport contentViewport = pattern.viewBox() == null
-                    && !"objectBoundingBox".equals(pattern.attribute("patternContentUnits"))
-                    ? outerViewport : new Viewport(w, h, 1);
+            Viewport contentViewport = outerViewport;
+            if (box != null) {
+                // 按图块的逻辑尺寸对齐 viewBox，避免纹理分辨率上限改变宽高比和裁剪位置。
+                AffineTransform mapping = box.transform(w, h);
+                g.transform(mapping);
+                float scale = (float) Math.min(sx * mapping.getScaleX(), sy * mapping.getScaleY());
+                contentViewport = new Viewport(box.width(), box.height(), scale);
+            } else if ("objectBoundingBox".equals(pattern.attribute("patternContentUnits"))) {
+                contentViewport = new Viewport(w, h, 1);
+            }
             int[] remaining = {64};
             for (SvgNode child : pattern.children()) {
                 drawPatternNode(g, document, child, parent, rules, timeMs, contentViewport, width, height, 0, remaining);

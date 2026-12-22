@@ -37,6 +37,7 @@ public final class SvgCheck {
         gradientReferences();
         gradientPercentages();
         patternPercentages();
+        patternViewBox();
         animatedGradientStops();
         objectBoxClips();
         nestedClips();
@@ -1297,6 +1298,41 @@ public final class SvgCheck {
         pixel(frame, 33, 1, 0xffff0000);
         pixel(frame, 34, 1, 0);
         pixel(frame, 33, 2, 0);
+    }
+
+    private static void patternViewBox() {
+        String square = """
+                <svg viewBox="0 0 20 20">
+                  <pattern id="p" patternUnits="userSpaceOnUse" width="20" height="20" viewBox="0 0 10 10">
+                    <rect width="10" height="10" fill="red"/>
+                  </pattern>
+                  <rect width="20" height="20" fill="url(#p)"/>
+                </svg>""";
+        pixel(SvgRenderer.render(SvgParser.parse(square), 20, 20), 15, 15, 0xffff0000);
+        pixel(SvgRenderer.render(SvgParser.parse(square.replace("0 0 10 10", "0 0 0 10")), 20, 20), 5, 5, 0);
+
+        // 宽度超过纹理上限时，居中的正方形仍应占用 20 个用户单位。
+        String large = square.replace("0 0 20 20", "0 0 512 20").replace("width=\"20\"", "width=\"512\"");
+        BufferedImage capped = SvgRenderer.render(SvgParser.parse(large), 512, 20);
+        pixel(capped, 240, 10, 0);
+        pixel(capped, 256, 10, 0xffff0000);
+
+        // 非零原点的正方形 viewBox 映射到宽图块，子元素百分比仍以 viewBox 为基准。
+        String wide = """
+                <svg viewBox="0 0 20 10">
+                  <pattern id="p" patternUnits="userSpaceOnUse" width="20" height="10" viewBox="5 3 10 10" %s>
+                    <rect x="5" y="3" width="50%%" height="50%%" fill="red"/>
+                    <rect x="5" y="8" width="50%%" height="50%%" fill="blue"/>
+                  </pattern>
+                  <rect width="20" height="10" fill="url(#p)"/>
+                </svg>""";
+        BufferedImage meet = render(wide.formatted(""));
+        pixel(meet, 4, 2, 0);
+        pixel(meet, 6, 2, 0xffff0000);
+        pixel(meet, 11, 2, 0);
+        pixel(render(wide.formatted("preserveAspectRatio='xMaxYMin meet'")), 12, 2, 0xffff0000);
+        pixel(render(wide.formatted("preserveAspectRatio='none'")), 2, 2, 0xffff0000);
+        pixel(render(wide.formatted("preserveAspectRatio='xMinYMax slice'")), 2, 2, 0xff0000ff);
     }
 
     private static void samePixels(String first, String second, String message) {
