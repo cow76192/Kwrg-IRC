@@ -54,6 +54,14 @@ public class ModelScaleModule extends Module {
     @Override
     public void onExecute() {}
 
+    // The server already broadcast this change to peers.
+    public static void applyConsoleSettings(float scale, boolean upsideDown) {
+        CONFIG.update(settings -> {
+            settings.myScale = scale;
+            settings.upsideDown = upsideDown;
+        });
+    }
+
     public static void setMyScale(float scale) {
         CONFIG.update(settings -> settings.myScale = scale);
         IrcClient.sendScaleSync();
