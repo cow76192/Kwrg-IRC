@@ -59,7 +59,6 @@ public class PlayerCustomizationManager {
     private static final Map<String, Float> IRC_PLAYER_SCALES = new ConcurrentHashMap<>();
     private static final Map<String, Set<String>> CAPE_ACTIVE_USERS = new ConcurrentHashMap<>();
     private static final Map<String, ModelAppearance> REMOTE_MODEL_APPEARANCES = new ConcurrentHashMap<>();
-    private static final ModelAppearance DEFAULT_MODEL_APPEARANCE = new ModelAppearance(1.0f, false);
     // 记录对应披风是否具备合法鞘翅贴图
     private static final Map<String, Boolean> CAPE_HAS_ELYTRA = new ConcurrentHashMap<>();
     private static final Map<String, RenderType> ELYTRA_TYPE_CACHE = new ConcurrentHashMap<>();
@@ -71,7 +70,10 @@ public class PlayerCustomizationManager {
     public static final int CAPE_PREVIEW_H = 64;
 
     private record CapePreview(Identifier id, long lastModified) {}
-    private record ModelAppearance(float scale, boolean upsideDown) {}
+    public record ModelAppearance(float scale, boolean upsideDown, ModelScaleModule.Spin spin, boolean wine) {
+        public static final ModelAppearance DEFAULT = new ModelAppearance(1.0f, false,
+                new ModelScaleModule.Spin(false, 0, 0, 0), false);
+    }
 
     private static final Map<String, CapePreview> CAPE_PREVIEW_CACHE = new ConcurrentHashMap<>();
     private static final Set<String> CAPE_PREVIEW_LOADING = ConcurrentHashMap.newKeySet();
@@ -237,29 +239,24 @@ public class PlayerCustomizationManager {
         CAPE_PREVIEW_CACHE.clear();
     }
 
-    public static void setRemoteModelAppearance(String username, float scale, boolean upsideDown) {
+    public static void setRemoteModelAppearance(String username, ModelAppearance appearance) {
         if (username == null || username.isBlank()) return;
         String key = username.toLowerCase(Locale.ROOT);
-        if (upsideDown || Math.abs(scale - 1.0f) > 0.001f) {
-            REMOTE_MODEL_APPEARANCES.put(key, new ModelAppearance(scale, upsideDown));
+        if (appearance.upsideDown() || Math.abs(appearance.scale() - 1.0f) > 0.001f
+                || appearance.spin().enabled() || appearance.wine()) {
+            REMOTE_MODEL_APPEARANCES.put(key, appearance);
         } else {
             REMOTE_MODEL_APPEARANCES.remove(key);
         }
     }
 
-    public static float getPlayerScale(Player player) {
-        return player == Minecraft.getInstance().player ? getMyScale() : getRemoteModelAppearance(player).scale();
-    }
-
-    public static boolean isPlayerUpsideDown(Player player) {
-        return player == Minecraft.getInstance().player
-                ? IrcConfig.get(ModelScaleModule.Settings.class).upsideDown
-                : getRemoteModelAppearance(player).upsideDown();
-    }
-
-    private static ModelAppearance getRemoteModelAppearance(Player player) {
+    public static ModelAppearance resolveAppearance(Player player) {
+        if (player == Minecraft.getInstance().player) {
+            ModelScaleModule.Settings settings = IrcConfig.get(ModelScaleModule.Settings.class);
+            return new ModelAppearance(settings.myScale, settings.upsideDown, settings.spin(), settings.wineEnabled);
+        }
         String name = player.getGameProfile().name().toLowerCase(Locale.ROOT);
-        return REMOTE_MODEL_APPEARANCES.getOrDefault(name, DEFAULT_MODEL_APPEARANCE);
+        return REMOTE_MODEL_APPEARANCES.getOrDefault(name, ModelAppearance.DEFAULT);
     }
 
     public static void clearRemoteModelAppearances() {

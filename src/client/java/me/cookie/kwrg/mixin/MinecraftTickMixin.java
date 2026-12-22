@@ -7,6 +7,7 @@ import com.mojang.blaze3d.systems.GpuSurface;
 import com.mojang.blaze3d.textures.GpuTexture;
 import me.cookie.kwrg.CookieMain;
 import me.cookie.kwrg.irc.manager.DanceRoomManager;
+import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
 import me.cookie.kwrg.render.utils.LoadingAtlasUpload;
 import me.cookie.kwrg.render.utils.LoadingAudio;
 import me.cookie.kwrg.render.utils.LoadingFontSets;
@@ -152,5 +153,6 @@ public abstract class MinecraftTickMixin extends ReentrantBlockableEventLoop<Run
     @Inject(method = "tick", at = @At("HEAD"))
     private void onClientTick(CallbackInfo ci) {
         DanceRoomManager.onClientTick();
+        ModelScaleModule.onClientTick();
     }
 }
