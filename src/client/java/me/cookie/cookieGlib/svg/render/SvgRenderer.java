@@ -549,7 +549,10 @@ public final class SvgRenderer {
             }
             // 同时存在填充与描边的半透明图形必须先合成为单层再应用元素 opacity，避免重叠区域透明度翻倍并混色。
             boolean shapeOpacityLayer = !containerOrUse && opacity < 0.999f && hasFillAndStroke(tag, style, viewport);
-            boolean needsOpacityLayer = (containerOrUse && opacity < 0.999f) || shapeOpacityLayer;
+            // 文字片段可能重叠，先合成所有片段再应用 text 的透明度。单段纯文字仍直接绘制。
+            boolean textOpacityLayer = opacity < 0.999f && "text".equals(tag)
+                    && node.children().stream().anyMatch(child -> child.isTextElement() || child.tail() != null);
+            boolean needsOpacityLayer = (containerOrUse && opacity < 0.999f) || shapeOpacityLayer || textOpacityLayer;
             boolean needsLayer = hasFilter || hasMask || needsOpacityLayer;
 
             if (!needsLayer) {

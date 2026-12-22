@@ -2012,6 +2012,20 @@ public final class SvgCheck {
         check(maxOp >= 120 && maxOp <= 132, "text opacity='.5' 字形透明度约 128，实测 " + maxOp);
         pixel(textOpImg, 10, 80, 0xff0000ff);
 
+        var overlap = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <text x="5" y="60" font-size="50" opacity=".5">A<tspan x="5" y="60">A</tspan></text>
+                </svg>""");
+        int maxOverlap = maxAlpha(SvgRenderer.render(overlap, 100, 100), 0, 0, 100, 100);
+        check(maxOverlap == 128, "重叠文字只应用一次 text 透明度，实测 " + maxOverlap);
+
+        String runs = "<text x='5' y='35' font-size='30' fill='red'%s>A"
+                + "<tspan x='5' y='35' fill='blue' opacity='.5'>A</tspan>B</text>";
+        String svg = "<svg viewBox='0 0 100 50'>%s</svg>";
+        samePixels(svg.formatted(runs.formatted(" opacity='.5'")),
+                svg.formatted("<g opacity='.5'>" + runs.formatted("") + "</g>"),
+                "先按顺序合成文字、半透明 tspan 和尾文本，再应用 text 透明度");
+
         var fillOp = SvgParser.parse("""
                 <svg viewBox="0 0 120 70">
                   <text x="10" y="50" font-size="30" fill-opacity=".5" fill="red">Hello</text>
