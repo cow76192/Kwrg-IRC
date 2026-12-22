@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.Collection;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,25 +26,25 @@ public class IrcGlowManager {
 
     public static void addPlayer(String username) {
         if (username != null && !username.isBlank()) {
-            ONLINE_IRC_PLAYERS.add(username.toLowerCase());
+            ONLINE_IRC_PLAYERS.add(username.toLowerCase(Locale.ROOT));
         }
     }
 
     public static void removePlayer(String username) {
         if (username != null && !username.isBlank()) {
-            ONLINE_IRC_PLAYERS.remove(username.toLowerCase());
+            ONLINE_IRC_PLAYERS.remove(username.toLowerCase(Locale.ROOT));
         }
     }
 
     public static void setOnlinePlayers(Collection<String> players) {
         ONLINE_IRC_PLAYERS.clear();
         if (players != null) {
-            for (String p : players) {
-                if (p != null && !p.isBlank()) {
-                    ONLINE_IRC_PLAYERS.add(p.toLowerCase());
-                }
-            }
+            players.forEach(IrcGlowManager::addPlayer);
         }
+    }
+
+    public static boolean isOnline(String username) {
+        return username != null && ONLINE_IRC_PLAYERS.contains(username.toLowerCase(Locale.ROOT));
     }
 
     public static boolean isIrcPlayerGlowing(Player player) {
@@ -57,7 +58,7 @@ public class IrcGlowManager {
             return false;
         }
 
-        return ONLINE_IRC_PLAYERS.contains(name.toLowerCase());
+        return isOnline(name);
     }
 
     public static int getGlowColorRgb() {

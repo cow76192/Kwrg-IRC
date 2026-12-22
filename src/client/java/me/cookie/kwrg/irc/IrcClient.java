@@ -337,6 +337,19 @@ public class IrcClient {
         }
     }
 
+    public static boolean trySendPrivateCommand(String command) {
+        if (!isRunning || !command.regionMatches(true, 0, "msg ", 0, 4)) return false;
+        String[] parts = command.split(" +", 3);
+        if (parts.length != 3 || parts[2].isBlank() || !IrcGlowManager.isOnline(parts[1])) return false;
+
+        String body = ChatNotifier.expandCoordsShortcut(EmojiUtil.replaceShortcodes(parts[2]));
+        ChatSuffixModule.IrcDecoration decoration = ChatSuffixModule.decorateIrcSafely(body);
+        String content = decoration.prefix() + decoration.content() + decoration.suffix();
+        sendMessageTo(parts[1], content);
+        ChatNotifier.sendInChatScreen("§d[IRC 私信] §7我 → §f" + parts[1] + " §7» §r" + content);
+        return true;
+    }
+
     /** 按在线玩家名私发原文，不应用频道、聊天装饰或快捷替换。 */
     public static void sendMessageTo(String targetPlayer, String content) {
         if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return;
