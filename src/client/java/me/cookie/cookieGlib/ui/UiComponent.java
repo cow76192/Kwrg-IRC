@@ -194,6 +194,16 @@ public abstract class UiComponent {
         return false;
     }
 
+    /** 判断本组件获得焦点时是否需要开启系统文本输入（SDL TextInput / IME）。 */
+    public boolean acceptsTextInput() {
+        return false;
+    }
+
+    /** 返回输入法候选框应跟随的逻辑坐标区域，默认使用组件自身边界。 */
+    public @Nullable ScreenRectangle textInputArea() {
+        return getRectangle();
+    }
+
     /** 在焦点进入时准备编辑状态。 */
     public void onFocusGained(FocusSource source) {
     }

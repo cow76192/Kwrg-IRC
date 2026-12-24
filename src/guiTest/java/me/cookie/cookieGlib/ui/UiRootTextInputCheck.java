@@ -1,0 +1,389 @@
+package me.cookie.cookieGlib.ui;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
+
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * CookieGLib UiRoot 统一管理 26.3 SDL 文本输入焦点与 SlotInputPaneComponent / TextInputPaneComponent 的回归测试。
+ */
+public final class UiRootTextInputCheck {
+
+    private UiRootTextInputCheck() {}
+
+    public static void main(String[] args) {
+        slotClickFocusEnablesSdlTextInputAndEdits();
+        slotTabCycleAndMultiSlotEditing();
+        slotLeftEditableUnicodeAndPreedit();
+        textInputPaneAndReadOnlyButtonMode();
+        nonTextFocusableDoesNotEnableTextInput();
+        focusTransferResetDetachAndSubmitRebuild();
+        scaledCoordinateRoundTrip();
+        defaultHostIsNullSafeWithoutMinecraftClient();
+        System.out.println("UiRootTextInputCheck passed.");
+    }
+
+    private static void slotClickFocusEnablesSdlTextInputAndEdits() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(240, 160);
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent pane = new SlotInputPaneComponent(
+                "速度",
+                new String[]{"1.00"},
+                new String[]{"x"},
+                null,
+                null
+        ).bounds(new double[][]{{-10.0, 10.0}}).precision(2);
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        // 未聚焦时 SDL 未开启文本输入，字符不会送达。
+        sdl.typeText(root, "5");
+        check(!sdl.enabled, "聚焦前不应开启文本输入");
+        check("1.00".equals(pane.getSlotValues()[0]), "未聚焦时不应修改槽位值");
+
+        // 点击槽位区域应由 UiRoot 开启 SDL 文本输入并上报输入区域。
+        check(leftClick(root, pane.x() + 140, pane.y() + 12), "左键点击应命中 SlotInputPaneComponent");
+        check(sdl.enabled && sdl.owner != null && sdl.owner.isFocused(), "26.3 点击聚焦后 UiRoot 必须开启文本输入");
+        check(sdl.areaUpdates > 0 && sdl.lastX1 > sdl.lastX0 && sdl.lastY1 > sdl.lastY0, "聚焦后应更新文本输入区域");
+
+        // 有数值边界时，非法字母不应破坏选区或修改内容。
+        sdl.typeText(root, "a");
+        check("1.00".equals(pane.getSlotValues()[0]), "数值槽位应忽略非法字符");
+
+        // 合法字符替换全选内容并支持负号与小数点。
+        sdl.typeText(root, "-2.5");
+        check("-2.5".equals(pane.getSlotValues()[0]), "开启文本输入后应能正常输入负号、数字与小数点: " + pane.getSlotValues()[0]);
+
+        // 退格后继续输入。
+        check(root.keyPressed(key(InputConstants.KEY_BACKSPACE)), "退格键应生效");
+        sdl.typeText(root, "75");
+        check("-2.75".equals(pane.getSlotValues()[0]), "退格并续输后值应为 -2.75: " + pane.getSlotValues()[0]);
+
+        // Ctrl+A 后输入超上限数值应钳制到最大值。
+        check(root.keyPressed(shortcut(InputConstants.KEYCODE_A)), "Ctrl+A 应生效");
+        sdl.typeText(root, "50");
+        check("10.00".equals(pane.getSlotValues()[0]), "超上限输入应钳制为 10.00: " + pane.getSlotValues()[0]);
+
+        // 点击空白处失焦，必须停止文本输入且后续字符不再进入。
+        leftClick(root, 230, 150);
+        check(!sdl.enabled && sdl.owner == null, "失焦后 UiRoot 必须停止文本输入");
+        sdl.typeText(root, "1");
+        check("10.00".equals(pane.getSlotValues()[0]), "失焦后不应再接收字符输入");
+    }
+
+    private static void slotTabCycleAndMultiSlotEditing() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(240, 160);
+
+        AtomicInteger submits = new AtomicInteger();
+        AtomicReference<String[]> lastSubmit = new AtomicReference<>();
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent pane = new SlotInputPaneComponent(
+                "#RRGGBB",
+                new String[]{"10", "20", "30"},
+                new String[]{"", "", ""},
+                values -> {
+                    submits.incrementAndGet();
+                    lastSubmit.set(values.clone());
+                },
+                null
+        ).bounds(new int[][]{{0, 255}, {0, 255}, {0, 255}});
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        // 通过 Tab 键盘导航聚焦时同样必须开启文本输入。
+        check(root.keyPressed(key(InputConstants.KEY_TAB)), "Tab 应聚焦到 SlotInputPaneComponent");
+        check(sdl.enabled && sdl.owner != null, "键盘 Tab 聚焦后 UiRoot 必须开启文本输入");
+
+        sdl.typeText(root, "128");
+        check(root.keyPressed(key(InputConstants.KEY_TAB)), "组件内 Tab 应切换到第 2 槽");
+        check(sdl.enabled, "跨槽切换应保持文本输入开启");
+        sdl.typeText(root, "64");
+
+        check(root.keyPressed(key(InputConstants.KEY_TAB)), "组件内 Tab 应切换到第 3 槽");
+        sdl.typeText(root, "300");
+        check(Arrays.equals(pane.getSlotValues(), new String[]{"128", "64", "255"}),
+                "三槽输入与上限钳制结果不符: " + Arrays.toString(pane.getSlotValues()));
+
+        // Shift+Tab 回到第 2 槽，左移取消全选后 Delete 删除首字符再输入。
+        check(root.keyPressed(new KeyEvent(InputConstants.KEY_TAB, 0, InputConstants.MOD_SHIFT)), "Shift+Tab 应回到第 2 槽");
+        check(root.keyPressed(key(InputConstants.KEY_LEFT)), "Left 应将光标移至槽位开头");
+        check(root.keyPressed(key(InputConstants.KEY_DELETE)), "Delete 应删除光标后字符");
+        sdl.typeText(root, "9");
+        check("94".equals(pane.getSlotValues()[1]), "光标编辑后第 2 槽应为 94: " + pane.getSlotValues()[1]);
+
+        // 回车与小键盘回车提交。
+        check(root.keyPressed(key(InputConstants.KEY_RETURN)), "Enter 应触发提交");
+        check(root.keyPressed(key(InputConstants.KEY_NUMPADENTER)), "Numpad Enter 应触发提交");
+        check(submits.get() == 2 && Arrays.equals(lastSubmit.get(), new String[]{"128", "94", "255"}),
+                "提交回调应收到最新槽位值");
+    }
+
+    private static void slotLeftEditableUnicodeAndPreedit() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(260, 160);
+
+        AtomicReference<String> lastLeft = new AtomicReference<>();
+        UiContainer panel = new UiContainer(200, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent pane = new SlotInputPaneComponent(
+                "名字",
+                new String[]{"10", "64", "-20"},
+                null,
+                null,
+                null
+        ).leftEditable("名字", "旧名").onLeftChanged(lastLeft::set);
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        // 点击左侧可编辑区域，输入中文与增补平面 Emoji。
+        check(leftClick(root, pane.x() + 18, pane.y() + 12), "点击左侧编辑区应命中组件");
+        check(sdl.enabled && sdl.owner != null, "左侧编辑区聚焦后必须开启文本输入");
+        check(sdl.owner.preeditUpdated(null), "UiRoot 的 GuiEventListener 句柄应将 preeditUpdated 转发到组件");
+
+        sdl.typeText(root, "基地\uD83D\uDE00");
+        check("基地\uD83D\uDE00".equals(pane.getLeftValue()), "左侧编辑区应支持中文与增补平面字符: " + pane.getLeftValue());
+        check("基地\uD83D\uDE00".equals(lastLeft.get()), "左侧变更回调应同步触发");
+
+        // Tab 从左侧切到右侧槽位 0 后继续输入。
+        check(root.keyPressed(key(InputConstants.KEY_TAB)), "Tab 应从左侧切到首个数值槽");
+        check(sdl.enabled, "切到数值槽后应保持文本输入开启");
+        sdl.typeText(root, "100");
+        check("100".equals(pane.getSlotValues()[0]), "切到数值槽后应能正常输入: " + pane.getSlotValues()[0]);
+
+        // 再次点击左侧，测试 Home/Delete 编辑。
+        check(leftClick(root, pane.x() + 18, pane.y() + 12), "再次点击左侧应切回左侧编辑");
+        check(root.keyPressed(key(InputConstants.KEY_HOME)), "Home 应回到开头");
+        check(root.keyPressed(key(InputConstants.KEY_DELETE)), "Delete 应删除首个字符");
+        sdl.typeText(root, "主");
+        check("主地\uD83D\uDE00".equals(pane.getLeftValue()), "Home+Delete+输入结果不符: " + pane.getLeftValue());
+
+        root.resetInput();
+        check(!pane.preeditUpdated(null), "失焦后 preeditUpdated 应返回 false");
+    }
+
+    private static void textInputPaneAndReadOnlyButtonMode() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(240, 160);
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        TextInputPaneComponent textPane = new TextInputPaneComponent("输入...", null);
+        AtomicInteger buttonClicks = new AtomicInteger();
+        TextInputPaneComponent buttonPane = new TextInputPaneComponent("按钮", null)
+                .asButton("点我", buttonClicks::incrementAndGet);
+        panel.child(textPane);
+        panel.child(buttonPane);
+        root.child(panel);
+        layout(root);
+
+        check(leftClick(root, textPane.x() + 20, textPane.y() + 12), "点击 TextInputPaneComponent 应命中");
+        check(sdl.enabled && sdl.owner != null, "TextInputPaneComponent 聚焦应由 UiRoot 开启文本输入");
+        sdl.typeText(root, "Hello世界");
+        check("Hello世界".equals(textPane.getText()), "TextInputPaneComponent 应正常接收字符输入: " + textPane.getText());
+
+        // 点击只读按钮模式组件时，不得开启文本输入，并应关闭先前的文本输入。
+        check(leftClick(root, buttonPane.x() + 20, buttonPane.y() + 12), "点击只读按钮应命中");
+        check(buttonClicks.get() == 1, "只读按钮回调应执行");
+        check(!sdl.enabled && sdl.owner == null, "点击只读按钮后必须关闭文本输入");
+    }
+
+    private static void nonTextFocusableDoesNotEnableTextInput() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(240, 160);
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent slotPane = new SlotInputPaneComponent("数值", new String[]{"1"}, new String[]{""}, null, null);
+        FocusableNonTextComponent sliderLike = new FocusableNonTextComponent();
+        panel.child(slotPane);
+        panel.child(sliderLike);
+        root.child(panel);
+        layout(root);
+
+        // 先聚焦文本输入，再聚焦可聚焦但非文本组件（类似 SliderPaneComponent）：必须关闭文本输入。
+        check(leftClick(root, slotPane.x() + 140, slotPane.y() + 12), "点击槽位组件应命中");
+        check(sdl.enabled, "槽位组件聚焦后应开启文本输入");
+
+        leftClick(root, sliderLike.x() + 20, sliderLike.y() + 10);
+        check(sliderLike.focused, "非文本组件应能正常获得焦点");
+        check(!sdl.enabled && sdl.owner == null, "非文本可聚焦组件不得开启或残留 SDL 文本输入");
+    }
+
+    private static void focusTransferResetDetachAndSubmitRebuild() {
+        FakeSdlTextInput sdl = new FakeSdlTextInput();
+        UiRoot root = new UiRoot(sdl);
+        root.resize(240, 200);
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent paneA = new SlotInputPaneComponent("A", new String[]{"1"}, new String[]{""},
+                values -> panel.clearChildren(), null);
+        SlotInputPaneComponent paneB = new SlotInputPaneComponent("B", new String[]{"2"}, new String[]{""}, null, null);
+        panel.child(paneA);
+        panel.child(paneB);
+        root.child(panel);
+        layout(root);
+
+        // 先聚焦 A，再切换到 B：UiRoot 应先停止旧句柄再启动新句柄。
+        check(leftClick(root, paneA.x() + 140, paneA.y() + 12), "点击 A 应命中");
+        GuiEventListener ownerA = sdl.owner;
+        check(sdl.enabled && ownerA != null, "聚焦 A 后应开启文本输入");
+
+        check(leftClick(root, paneB.x() + 140, paneB.y() + 12), "点击 B 应命中");
+        GuiEventListener ownerB = sdl.owner;
+        check(sdl.enabled && ownerB != null && ownerB != ownerA && !ownerA.isFocused(),
+                "切换到 B 后应切换到新句柄并释放旧句柄");
+
+        sdl.typeText(root, "9");
+        check("1".equals(paneA.getSlotValues()[0]) && "9".equals(paneB.getSlotValues()[0]),
+                "输入应仅作用于当前聚焦的 B");
+
+        // 关闭界面 / 打开浮层触发 resetInput() 时必须停止文本输入。
+        root.resetInput();
+        check(!sdl.enabled && sdl.owner == null, "resetInput 必须停止文本输入");
+
+        // 回车提交回调重建面板（clearChildren 卸载正在聚焦的组件，模拟 WaypointModule）时必须停止文本输入。
+        check(leftClick(root, paneA.x() + 140, paneA.y() + 12), "重新点击 A 应命中");
+        check(sdl.enabled, "重新聚焦 A 后应开启文本输入");
+        check(root.keyPressed(key(InputConstants.KEY_RETURN)), "Enter 提交应生效");
+        check(!sdl.enabled && sdl.owner == null, "提交时卸载聚焦组件后必须停止文本输入");
+    }
+
+    private static void scaledCoordinateRoundTrip() {
+        UiRoot root = new UiRoot(new FakeSdlTextInput());
+        root.resize(400, 300);
+        for (float scale : new float[]{0.75f, 1.0f, 1.25f, 1.5f}) {
+            double sx = root.toScreenX(140.0, scale);
+            double sy = root.toScreenY(90.0, scale);
+            check(Math.abs(root.toLogicalX(sx, scale) - 140.0) < 1e-6, "X 坐标缩放往返应一致: " + scale);
+            check(Math.abs(root.toLogicalY(sy, scale) - 90.0) < 1e-6, "Y 坐标缩放往返应一致: " + scale);
+        }
+    }
+
+    private static void defaultHostIsNullSafeWithoutMinecraftClient() {
+        UiRoot root = new UiRoot();
+        root.resize(240, 160);
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent pane = new SlotInputPaneComponent("空客户端", new String[]{"0"}, new String[]{""}, null, null);
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        check(leftClick(root, pane.x() + 140, pane.y() + 12), "默认 UiRoot 在无 Minecraft 客户端下点击不应抛异常");
+        root.resetInput();
+    }
+
+    private static void layout(UiRoot root) {
+        leftClick(root, -1, -1);
+    }
+
+    private static boolean leftClick(UiRoot root, double x, double y) {
+        return root.mouseClicked(new MouseButtonEvent(x, y, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
+    }
+
+    private static KeyEvent key(int scancode) {
+        return new KeyEvent(scancode, 0, 0);
+    }
+
+    private static KeyEvent shortcut(int keycode) {
+        return new KeyEvent(0, keycode, InputConstants.MOD_CONTROL);
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) {
+            throw new AssertionError(message);
+        }
+    }
+
+    private static final class FocusableNonTextComponent extends UiComponent {
+        boolean focused;
+
+        private FocusableNonTextComponent() {
+            sizing(FILL, 20);
+        }
+
+        @Override
+        public boolean canFocus(FocusSource source) {
+            return true;
+        }
+
+        @Override
+        public void onFocusGained(FocusSource source) {
+            focused = true;
+        }
+
+        @Override
+        public void onFocusLost() {
+            focused = false;
+        }
+
+        @Override
+        public void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float delta) {
+        }
+    }
+
+    /** 模拟 Minecraft 26.3 TextInputManager：只有 owner 开启文本输入后 SDL 才会发送 CharacterEvent。 */
+    private static final class FakeSdlTextInput implements UiRoot.TextInputHost {
+        boolean enabled;
+        GuiEventListener owner;
+        int areaUpdates;
+        int lastX0;
+        int lastY0;
+        int lastX1;
+        int lastY1;
+
+        @Override
+        public void onFocusChange(GuiEventListener listener, boolean focused) {
+            if (focused) {
+                this.owner = listener;
+                this.enabled = true;
+            } else if (this.owner == listener) {
+                this.owner = null;
+                this.enabled = false;
+            }
+        }
+
+        @Override
+        public void setInputArea(int x0, int y0, int x1, int y1) {
+            this.lastX0 = x0;
+            this.lastY0 = y0;
+            this.lastX1 = x1;
+            this.lastY1 = y1;
+            if (x1 > x0 && y1 > y0) {
+                this.areaUpdates++;
+            }
+        }
+
+        void typeText(UiRoot root, String text) {
+            if (!this.enabled) {
+                return;
+            }
+            text.codePoints().forEach(cp -> root.charTyped(new CharacterEvent(cp)));
+        }
+    }
+}

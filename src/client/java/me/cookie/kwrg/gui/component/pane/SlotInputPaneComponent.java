@@ -11,11 +11,15 @@ import me.cookie.kwrg.gui.util.RenderUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.IMEPreeditOverlay;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +66,11 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     private boolean isMultiplicative = false;
     private double dragMultiplier = 1.1;
     private final List<String>[] slotPresets;
+    private IMEPreeditOverlay preeditOverlay = null;
+    private boolean hasCursorInputArea = false;
+    private int cursorInputX = 0;
+    private int cursorInputY = 0;
+    private int cursorInputHeight = BASE_HEIGHT;
 
     @SuppressWarnings("unchecked")
     public SlotInputPaneComponent(String leftLabel, String[] initialValues, String[] suffixes,
@@ -281,6 +290,30 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     }
 
     @Override
+    public boolean preeditUpdated(@Nullable PreeditEvent event) {
+        if (!this.focused) return false;
+        Minecraft client = Minecraft.getInstance();
+        Font font = client != null ? client.font : null;
+        this.preeditOverlay = (event != null && font != null)
+                ? new IMEPreeditOverlay(event, font, font.lineHeight + 1)
+                : null;
+        return true;
+    }
+
+    @Override
+    public boolean acceptsTextInput() {
+        return true;
+    }
+
+    @Override
+    public ScreenRectangle textInputArea() {
+        if (this.hasCursorInputArea) {
+            return new ScreenRectangle(this.cursorInputX, this.cursorInputY, 2, this.cursorInputHeight);
+        }
+        return new ScreenRectangle(this.x() + 8, this.y() + 7, 2, BASE_HEIGHT);
+    }
+
+    @Override
     public boolean canFocus(FocusSource source) {
         return true;
     }
@@ -289,20 +322,20 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     public void onFocusGained(FocusSource source) {
         super.onFocusGained(source);
         this.focused = true;
+        this.hasCursorInputArea = false;
         if (this.leftEditable && this.activeSlot == -1) {
             this.leftFocused = true;
             this.leftCursor = this.leftValue.length();
             this.leftSelectAll = !this.leftValue.isEmpty();
             clampLeftCursor();
-            resetCursorBlink();
-            return;
+        } else {
+            if (this.activeSlot == -1) {
+                this.activeSlot = 0;
+                this.cursorPos = this.slotValues[0].length();
+                this.selectAll = !this.slotValues[0].isEmpty();
+            }
+            clampCursor();
         }
-        if (this.activeSlot == -1) {
-            this.activeSlot = 0;
-            this.cursorPos = this.slotValues[0].length();
-            this.selectAll = !this.slotValues[0].isEmpty();
-        }
-        clampCursor();
         resetCursorBlink();
     }
 
@@ -313,6 +346,8 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         this.selectAll = false;
         this.leftFocused = false;
         this.leftSelectAll = false;
+        this.preeditOverlay = null;
+        this.hasCursorInputArea = false;
 
         boolean actualChanged = false;
         if (this.slotBounds != null) {
@@ -375,6 +410,8 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
         float startX = rightEdge - totalSlotsW;
         boolean blink = (System.currentTimeMillis() - this.lastActionTime < 300) || (System.currentTimeMillis() % 1000 < 500);
+        int cursorAbsX = this.x() + 8;
+        int cursorAbsY = this.y() + 7;
 
         if (this.leftEditable) {
             String text = this.leftValue.isEmpty() ? this.leftPlaceholder : this.leftValue;
@@ -399,10 +436,11 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             }
             RenderUtil.drawText(graphics, styled, 0, 0, 1.0f, textColor);
 
-            if (this.focused && this.leftFocused && blink && !this.leftSelectAll) {
+            if (this.focused && this.leftFocused) {
                 String prefix = this.leftValue.substring(0, Math.min(this.leftCursor, this.leftValue.length()));
                 int prefixW = prefix.isEmpty() ? 0 : font.width(FontManagerHelper.apply(prefix));
-                if (prefixW <= maxFontWidth) {
+                cursorAbsX = this.x() + 8 + (int) (Math.min(prefixW, maxFontWidth) * textScale);
+                if (blink && !this.leftSelectAll && prefixW <= maxFontWidth) {
                     graphics.fill(prefixW, -1, prefixW + 1, font.lineHeight, AnimationUtil.opaqueArgb(GuiThemeService.textStrong()));
                 }
             }
@@ -464,12 +502,15 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                 RenderUtil.drawText(graphics, styledVal, textDrawX, localTextY, 1.0f, valTextColor);
             }
 
-            if (isCurFocused && blink && !this.selectAll) {
+            if (isCurFocused) {
                 float prefixW = val.isEmpty() ? 0.0f : font.width(FontManagerHelper.apply(val.substring(0, Math.min(this.cursorPos, val.length()))));
                 float totalW = val.isEmpty() ? 0.0f : font.width(FontManagerHelper.apply(val));
                 float cursorDrawX = (lineX1 + slotLineWidth / 2.0f) / textScale - totalW / 2.0f + prefixW;
+                cursorAbsX = this.x() + (int) (halfW + cursorDrawX * textScale);
 
-                graphics.fill((int) cursorDrawX, (int) localTextY - 1, (int) cursorDrawX + 1, (int) (localTextY + font.lineHeight), AnimationUtil.opaqueArgb(GuiThemeService.textStrong()));
+                if (blink && !this.selectAll) {
+                    graphics.fill((int) cursorDrawX, (int) localTextY - 1, (int) cursorDrawX + 1, (int) (localTextY + font.lineHeight), AnimationUtil.opaqueArgb(GuiThemeService.textStrong()));
+                }
             }
 
             graphics.pose().popMatrix();
@@ -483,6 +524,17 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             }
 
             curX += slotOccupiedW[i] + slotGap;
+        }
+
+        if (this.focused) {
+            this.cursorInputX = cursorAbsX;
+            this.cursorInputY = cursorAbsY;
+            this.cursorInputHeight = font.lineHeight;
+            this.hasCursorInputArea = true;
+            if (this.preeditOverlay != null) {
+                this.preeditOverlay.updateInputPosition(cursorAbsX, cursorAbsY);
+                graphics.setPreeditOverlay(this.preeditOverlay);
+            }
         }
     }
 
@@ -583,11 +635,13 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
         if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             this.focused = true;
+            this.preeditOverlay = null;
             resetCursorBlink();
 
             double localX = click.x() - this.x();
 
-            var font = Minecraft.getInstance().font;
+            Minecraft client = Minecraft.getInstance();
+            Font font = client != null ? client.font : null;
             float textScale = DEFAULT_TEXT_SCALE;
             float slotLineWidth = this.slotCount == 1 ? (this.decimalPrecision > 0 ? 38.0f : 32.0f) : (this.decimalPrecision > 0 ? 30.0f : 26.0f);
             float slotGap = 8.0f;
@@ -596,7 +650,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             float[] slotOccupiedW = new float[this.slotCount];
             float totalSlotsW = 0.0f;
             for (int i = 0; i < this.slotCount; i++) {
-                float suffixW = (this.styledSlotSuffixes[i] != null && !this.slotSuffixes[i].isEmpty())
+                float suffixW = (font != null && this.styledSlotSuffixes[i] != null && !this.slotSuffixes[i].isEmpty())
                         ? (font.width(this.styledSlotSuffixes[i]) * textScale + 2.0f) : 0.0f;
                 slotOccupiedW[i] = slotLineWidth + suffixW;
                 totalSlotsW += slotOccupiedW[i];
@@ -613,6 +667,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                 this.leftSelectAll = !this.leftValue.isEmpty();
                 this.selectAll = false;
                 this.isDraggingSlot = false;
+                this.hasCursorInputArea = false;
                 resetCursorBlink();
                 return true;
             }
@@ -640,6 +695,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
             this.cursorPos = this.slotValues[this.activeSlot].length();
             this.selectAll = !this.slotValues[this.activeSlot].isEmpty();
+            this.hasCursorInputArea = false;
             clampCursor();
             return true;
         }
@@ -649,6 +705,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
     @Override
     public boolean onCharTyped(CharacterEvent input) {
         if (this.leftEditable && this.focused && this.leftFocused) {
+            this.preeditOverlay = null;
             int codepoint = input.codepoint();
             if (codepoint >= 32 && codepoint != 127) {
                 if (this.leftSelectAll) {
@@ -670,24 +727,23 @@ public class SlotInputPaneComponent extends BasePaneComponent {
         }
 
         if (!this.focused || this.activeSlot < 0 || this.activeSlot >= this.slotCount) return false;
-        char c = (char) input.codepoint();
-        if (c >= 32 && c != 127) {
+        this.preeditOverlay = null;
+        int codepoint = input.codepoint();
+        if (codepoint >= 32 && codepoint != 127) {
             String curVal = this.selectAll ? "" : this.slotValues[this.activeSlot];
-            if (this.selectAll) {
-                this.cursorPos = 0;
-                this.selectAll = false;
-            }
-            clampCursor();
+            int insertPos = this.selectAll ? 0 : Mth.clamp(this.cursorPos, 0, curVal.length());
 
             if (this.slotBounds != null) {
-                boolean isDigit = c >= '0' && c <= '9';
-                boolean isDot = (c == '.' && this.decimalPrecision > 0 && !curVal.contains("."));
-                boolean isMinus = (c == '-' && this.cursorPos == 0 && !curVal.contains("-") && this.slotBounds[this.activeSlot][0] < 0);
+                boolean isDigit = codepoint >= '0' && codepoint <= '9';
+                boolean isDot = (codepoint == '.' && this.decimalPrecision > 0 && !curVal.contains("."));
+                boolean isMinus = (codepoint == '-' && insertPos == 0 && !curVal.contains("-") && this.slotBounds[this.activeSlot][0] < 0);
 
                 if (!isDigit && !isDot && !isMinus) return false;
             }
 
-            String candidate = curVal.substring(0, this.cursorPos) + c + curVal.substring(this.cursorPos);
+            String inserted = new String(Character.toChars(codepoint));
+            String candidate = curVal.substring(0, insertPos) + inserted + curVal.substring(insertPos);
+            int nextCursor = insertPos + inserted.length();
 
             if (this.slotBounds != null) {
                 if (!candidate.equals("-") && !candidate.equals(".") && !candidate.equals("-.")) {
@@ -696,20 +752,16 @@ public class SlotInputPaneComponent extends BasePaneComponent {
                         double max = this.slotBounds[this.activeSlot][1];
                         if (num > max) {
                             candidate = formatSlotValue(max);
-                            this.cursorPos = candidate.length();
-                        } else {
-                            this.cursorPos++;
+                            nextCursor = candidate.length();
                         }
                     } catch (NumberFormatException ignored) {
                         return false;
                     }
-                } else {
-                    this.cursorPos++;
                 }
-            } else {
-                this.cursorPos++;
             }
 
+            this.selectAll = false;
+            this.cursorPos = nextCursor;
             this.slotValues[this.activeSlot] = candidate;
             notifyValuesChanged();
             resetCursorBlink();
@@ -731,6 +783,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
 
         if (input.key() == InputConstants.KEY_TAB) {
             this.leftFocused = false;
+            this.preeditOverlay = null;
             this.activeSlot = input.hasShiftDown() ? this.slotCount - 1 : 0;
             this.cursorPos = this.slotValues[this.activeSlot].length();
             this.selectAll = !this.slotValues[this.activeSlot].isEmpty();
@@ -854,6 +907,7 @@ public class SlotInputPaneComponent extends BasePaneComponent {
             } else {
                 this.activeSlot = (this.activeSlot + 1) % this.slotCount;
             }
+            this.preeditOverlay = null;
             this.cursorPos = this.slotValues[this.activeSlot].length();
             this.selectAll = !this.slotValues[this.activeSlot].isEmpty();
             resetCursorBlink();
