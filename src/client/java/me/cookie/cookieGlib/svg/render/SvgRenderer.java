@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -60,6 +61,14 @@ public final class SvgRenderer {
     );
 
     private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg", "symbol");
+    private static final String SVG11_FEATURE_PREFIX = "http://www.w3.org/TR/SVG11/feature#";
+    private static final Set<String> SUPPORTED_SVG11_FEATURES = Set.of(
+            "SVG", "SVG-static", "CoreAttribute", "Structure", "BasicStructure",
+            "ConditionalProcessing", "Image", "Style", "ViewportAttribute", "Shape",
+            "Text", "BasicText", "PaintAttribute", "BasicPaintAttribute", "OpacityAttribute",
+            "GraphicsAttribute", "BasicGraphicsAttribute", "Clip", "BasicClip", "Mask",
+            "Filter", "BasicFilter", "Gradient", "Pattern", "Animation", "XlinkAttribute"
+    );
     private static final float MAX_BOX = 8192.0f;
     private static final int MAX_NESTING = 40;
     private static final int MAX_IMAGE_SIDE = 1024;
@@ -418,7 +427,7 @@ public final class SvgRenderer {
         }
 
         SvgStyle style = SvgStyle.of(parentStyle, node, parentStyle.rules(), Map.of());
-        if (!style.displayed()) return;
+        if (!style.displayed() || !passesConditions(node)) return;
         AffineTransform current = parent;
         AffineTransform local = style.readTransform(node);
         if (local != null) {
@@ -437,7 +446,8 @@ public final class SvgRenderer {
             return;
         }
 
-        for (SvgNode child : node.children()) {
+        List<SvgNode> children = "switch".equals(tag) ? switchChildren(node) : node.children();
+        for (SvgNode child : children) {
             measureNode(child, style, current, accumulator, depth + 1, viewport);
         }
     }
@@ -489,7 +499,7 @@ public final class SvgRenderer {
         SvgStyle style = SvgStyle.sampled(parentStyle, node, document.rules(), timeMs,
                 animated ? viewport::lengthBasis : null);
 
-        if (!style.displayed()) {
+        if (!style.displayed() || !passesConditions(node)) {
             return;
         }
 
@@ -521,10 +531,80 @@ public final class SvgRenderer {
         g.setComposite(savedComposite);
     }
 
-    /** visibility 可由后代覆盖，display:none 才会隐藏整个子树。 */
+    /** 判断元素是否满足 SVG 条件处理属性（requiredExtensions / requiredFeatures / systemLanguage）。 */
+    static boolean passesConditions(SvgNode node) {
+        if (node == null) return false;
+        // 当前独立渲染器不支持外部 XML 扩展，只要声明了 requiredExtensions 均按不满足处理。
+        if (node.attribute("requiredExtensions") != null) {
+            return false;
+        }
+        String features = node.attribute("requiredFeatures");
+        if (features != null && !supportsFeatures(features)) {
+            return false;
+        }
+        String languages = node.attribute("systemLanguage");
+        if (languages != null && !matchesSystemLanguage(languages)) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean supportsFeatures(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return false;
+        for (String token : trimmed.split("\\s+")) {
+            if (token.startsWith(SVG11_FEATURE_PREFIX)) {
+                if (!SUPPORTED_SVG11_FEATURES.contains(token.substring(SVG11_FEATURE_PREFIX.length()))) {
+                    return false;
+                }
+            } else if (!"org.w3c.svg".equals(token) && !"org.w3c.svg.static".equals(token)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matchesSystemLanguage(String raw) {
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return false;
+        Locale locale = Locale.getDefault();
+        String fullTag = locale.toLanguageTag().toLowerCase(Locale.ROOT);
+        String lang = locale.getLanguage().toLowerCase(Locale.ROOT);
+        String country = locale.getCountry().toLowerCase(Locale.ROOT);
+        String langCountry = !lang.isEmpty() && !country.isEmpty() ? lang + "-" + country : fullTag;
+        for (String part : trimmed.split(",")) {
+            String tag = part.trim().toLowerCase(Locale.ROOT);
+            if (tag.isEmpty()) continue;
+            if (languageMatches(fullTag, tag) || languageMatches(langCountry, tag)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean languageMatches(String current, String requested) {
+        return current.equals(requested) || current.startsWith(requested + "-");
+    }
+
+    /** 按文档顺序选择 <switch> 中第一个满足条件处理属性的可渲染子元素；display/visibility 不影响选择结果。 */
+    static SvgNode selectSwitchChild(SvgNode node) {
+        for (SvgNode child : node.children()) {
+            if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
+            if (passesConditions(child)) return child;
+        }
+        return null;
+    }
+
+    static List<SvgNode> switchChildren(SvgNode node) {
+        SvgNode selected = selectSwitchChild(node);
+        return selected == null ? List.of() : List.of(selected);
+    }
+
+    /** visibility 可由后代覆盖，display:none 或条件处理属性不满足才会隐藏整棵子树。 */
     static boolean mayDraw(SvgNode node, SvgStyle style) {
         String tag = node.tag();
-        return style.displayed() && (style.visible() || CONTAINERS.contains(tag)
+        return style.displayed() && passesConditions(node)
+                && (style.visible() || CONTAINERS.contains(tag)
                 || "use".equals(tag) || "text".equals(tag));
     }
 
@@ -955,6 +1035,14 @@ public final class SvgRenderer {
     private static void paintNode(Graphics2D g, SvgParser.Document document, SvgNode node, String tag, SvgStyle style,
                                   long timeMs, int depth, Viewport viewport,
                                   float elementOpacity, Playback playback) {
+        if ("switch".equals(tag)) {
+            SvgNode selected = selectSwitchChild(node);
+            if (selected != null) {
+                draw(g, document, selected, style, timeMs, depth + 1, viewport, playback);
+            }
+            return;
+        }
+
         if (CONTAINERS.contains(tag)) {
             for (SvgNode child : node.children()) {
                 draw(g, document, child, style, timeMs, depth + 1, viewport, playback);
@@ -1240,7 +1328,8 @@ public final class SvgRenderer {
                                         List<SvgStyle.Rule> rules, long timeMs, Viewport viewport,
                                         int width, int height, int depth, int[] remaining) {
         if (depth > 16 || remaining[0] <= 0
-                || SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) {
+                || SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())
+                || !passesConditions(child)) {
             return;
         }
         remaining[0]--;
@@ -1250,7 +1339,8 @@ public final class SvgRenderer {
                 : SvgStyle.of(parent, child, rules, Map.of());
         if (!style.displayed()) return;
 
-        boolean container = "g".equals(child.tag()) || "a".equals(child.tag());
+        boolean isSwitch = "switch".equals(child.tag());
+        boolean container = "g".equals(child.tag()) || "a".equals(child.tag()) || isSwitch;
         if (!container && !style.visible()) return;
 
         AffineTransform transform = document != null
@@ -1261,6 +1351,7 @@ public final class SvgRenderer {
         if (childOpacity <= 0.0f) return;
 
         if (container) {
+            List<SvgNode> children = isSwitch ? switchChildren(child) : child.children();
             Graphics2D part = (Graphics2D) g.create();
             try {
                 if (transform != null) part.transform(transform);
@@ -1270,7 +1361,7 @@ public final class SvgRenderer {
                     try {
                         ig.setRenderingHints(part.getRenderingHints());
                         ig.setTransform(part.getTransform());
-                        for (SvgNode grand : child.children()) {
+                        for (SvgNode grand : children) {
                             drawPatternNode(ig, document, grand, style, rules, timeMs, viewport, width, height, depth + 1, remaining);
                         }
                     } finally {
@@ -1280,7 +1371,7 @@ public final class SvgRenderer {
                     part.setComposite(AlphaComposite.SrcOver.derive(childOpacity));
                     part.drawImage(isolated, 0, 0, null);
                 } else {
-                    for (SvgNode grand : child.children()) {
+                    for (SvgNode grand : children) {
                         drawPatternNode(part, document, grand, style, rules, timeMs, viewport, width, height, depth + 1, remaining);
                     }
                 }
@@ -1889,7 +1980,8 @@ public final class SvgRenderer {
         if (target == null) return null;
 
         // 当前节点的视口变换已由外层应用，只在进入子视口时映射一次。
-        List<SvgNode> children = use ? List.of(target) : target.children();
+        List<SvgNode> children = use ? List.of(target)
+                : "switch".equals(target.tag()) ? switchChildren(target) : target.children();
         Rectangle2D result = null;
         for (SvgNode child : children) {
             if (remaining[0] <= 0) break;
@@ -1966,7 +2058,7 @@ public final class SvgRenderer {
             remaining--;
 
             SvgStyle style = sample(document, parentStyle, node, timeMs, viewport);
-            if (!style.displayed()) return;
+            if (!style.displayed() || !passesConditions(node)) return;
 
             AffineTransform current = parent;
             AffineTransform local = localTransform(document, node, style, timeMs, viewport);
@@ -2004,7 +2096,8 @@ public final class SvgRenderer {
                 }
                 // use 只展开直接引用的几何图形，文字的子段已由排版器处理。
                 if (!viaUse && !text) {
-                    for (SvgNode child : node.children()) {
+                    List<SvgNode> children = "switch".equals(node.tag()) ? switchChildren(node) : node.children();
+                    for (SvgNode child : children) {
                         if (remaining <= 0) break;
                         if (SKIP.contains(child.tag()) || SvgAnimation.isAnimation(child.tag())) continue;
                         collect(child, style, area, current, viewport, depth + 1, false);

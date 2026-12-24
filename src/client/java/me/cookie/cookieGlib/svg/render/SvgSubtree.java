@@ -279,9 +279,21 @@ final class SvgSubtree {
             if (cssAnimation(style) != null) dynamic = true;
         }
 
-        for (SvgNode child : node.children()) {
-            dynamic |= mark(child, style != null ? style : parentStyle);
-            if (text.contains(child)) text.add(node);
+        if ("switch".equals(node.tag())) {
+            SvgNode selected = SvgRenderer.selectSwitchChild(node);
+            for (SvgNode child : node.children()) {
+                boolean childDynamic = mark(child, style != null ? style : parentStyle);
+                // 仅 <switch> 自身动画与选中分支影响当前节点动态性；未选中分支仍扫描以识别内部隐藏资源定义。
+                if (SvgAnimation.isAnimation(child.tag()) || child == selected) {
+                    dynamic |= childDynamic;
+                    if (text.contains(child)) text.add(node);
+                }
+            }
+        } else {
+            for (SvgNode child : node.children()) {
+                dynamic |= mark(child, style != null ? style : parentStyle);
+                if (text.contains(child)) text.add(node);
+            }
         }
 
         if (dynamic) moving.add(node);
@@ -291,12 +303,15 @@ final class SvgSubtree {
     private boolean split(SvgNode group, SvgStyle style, Transform transform, SvgScene.Clip clip, int depth) {
         if (depth > 40) return false;
         List<SvgNode> run = new ArrayList<>();
-        for (SvgNode node : group.children()) {
+        List<SvgNode> children = "switch".equals(group.tag())
+                ? SvgRenderer.switchChildren(group) : group.children();
+        for (SvgNode node : children) {
             if (SvgAnimation.isAnimation(node.tag())) continue;
             if (SvgRenderer.SKIP.contains(node.tag())) {
                 if (moving.contains(node)) return false;
                 continue;
             }
+            if (!SvgRenderer.passesConditions(node)) continue;
 
             if (!moving.contains(node)) {
                 run.add(node);
@@ -350,7 +365,7 @@ final class SvgSubtree {
 
     private boolean splitMoving(SvgNode node, SvgStyle parent, Transform ancestor, SvgScene.Clip clip, int depth) {
         SvgStyle style = styleOf(parent, node);
-        boolean container = "g".equals(node.tag()) || "a".equals(node.tag());
+        boolean container = "g".equals(node.tag()) || "a".equals(node.tag()) || "switch".equals(node.tag());
         if (!SvgRenderer.mayDraw(node, style)) return true;
 
         SvgCssAnimation css = layerAnimation(style);
@@ -404,7 +419,9 @@ final class SvgSubtree {
 
         if (hasRef(style.get("clip-path"))) {
             // 子图形运动时，组的包围盒可能逐帧变化，不能把相对裁剪固化成首帧的 GPU 蒙版。
-            boolean movingChildren = node.children().stream()
+            List<SvgNode> children = "switch".equals(node.tag())
+                    ? SvgRenderer.switchChildren(node) : node.children();
+            boolean movingChildren = children.stream()
                     .anyMatch(child -> !SvgAnimation.isAnimation(child.tag()) && moving.contains(child));
             Shape shape = SvgRenderer.clipShape(document, movingChildren ? null : node, style, viewport, 0);
             if (shape == null || shape.getBounds2D().isEmpty()) return false;
@@ -428,10 +445,12 @@ final class SvgSubtree {
 
     private boolean tryMaskedClipGroup(SvgNode group, SvgStyle groupStyle, Transform groupTransform, Shape clipShape) {
         List<Batch> candidates = new ArrayList<>();
-        for (SvgNode child : group.children()) {
+        List<SvgNode> children = "switch".equals(group.tag())
+                ? SvgRenderer.switchChildren(group) : group.children();
+        for (SvgNode child : children) {
             if (SvgAnimation.isAnimation(child.tag()) || SvgRenderer.SKIP.contains(child.tag())) continue;
 
-            if ("g".equals(child.tag()) || "a".equals(child.tag())) return false;
+            if ("g".equals(child.tag()) || "a".equals(child.tag()) || "switch".equals(child.tag())) return false;
 
             SvgStyle childStyle = styleOf(groupStyle, child);
             if (!SvgRenderer.mayDraw(child, childStyle)) continue;
@@ -716,12 +735,14 @@ final class SvgSubtree {
         if (depth > 40) return null;
         SvgStyle style = styleOf(parent, node);
 
-        if (!style.displayed()) return new Rectangle2D.Double();
+        if (!style.displayed() || !SvgRenderer.passesConditions(node)) return new Rectangle2D.Double();
         Rectangle2D result = null;
         switch (node.tag()) {
-            case "g", "a" -> {
+            case "g", "a", "switch" -> {
                 if (hasRef(style.get("filter"))) return null;
-                for (SvgNode child : node.children()) {
+                List<SvgNode> children = "switch".equals(node.tag())
+                        ? SvgRenderer.switchChildren(node) : node.children();
+                for (SvgNode child : children) {
                     if (SvgRenderer.SKIP.contains(child.tag())) continue;
                     Rectangle2D box = bounds(child, style, depth + 1);
                     if (box == null) return null;

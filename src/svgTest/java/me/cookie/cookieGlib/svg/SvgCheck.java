@@ -78,6 +78,7 @@ public final class SvgCheck {
         filterClipAndTransformSpace();
         textStrokes();
         percentageStrokeAndAnimatedPatterns();
+        switchConditionalSelection();
         filterShadowAndSmilEdges();
         layers();
         gpuSubtrees();
@@ -3511,6 +3512,116 @@ public final class SvgCheck {
         check(((inhF0 >> 16) & 255) > 200 && (inhF0 & 255) < 20, "继承动画图案首帧左半应为红色");
         check((inhF1Left >>> 24) == 0, "继承动画图案末帧 x 平移 +10 后左半应透明");
         check((inhF1Right & 255) > 200 && ((inhF1Right >> 16) & 255) < 20, "Playback 不得缓存并冻结通过 href 引用的动画图案");
+    }
+
+    private static void switchConditionalSelection() {
+        // 无条件属性时，<switch> 仅绘制第一个可渲染子元素，后续备选分支不能覆盖它。
+        var basic = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <switch>
+                    <title>ignored metadata</title>
+                    <rect width="20" height="20" fill="red"/>
+                    <rect width="20" height="20" fill="blue"/>
+                  </switch>
+                </svg>""");
+        pixel(SvgRenderer.render(basic, 20, 20), 10, 10, 0xffff0000);
+
+        // 条件处理属性（requiredExtensions / requiredFeatures / systemLanguage）不满足时跳过该分支，并同样过滤独立节点。
+        String currentLang = java.util.Locale.getDefault().getLanguage();
+        var conditional = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <switch>
+                    <rect x="0" width="20" height="20" fill="blue" requiredExtensions="http://example.com/ext"/>
+                    <rect x="0" width="10" height="20" fill="red"/>
+                  </switch>
+                  <switch>
+                    <rect x="20" width="20" height="20" fill="blue" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"/>
+                    <rect x="20" width="10" height="20" fill="lime"/>
+                  </switch>
+                  <switch>
+                    <rect x="40" width="20" height="20" fill="blue" systemLanguage="zz-INVALID"/>
+                    <rect x="40" width="10" height="20" fill="yellow"/>
+                  </switch>
+                  <switch>
+                    <rect x="60" width="20" height="20" fill="cyan" systemLanguage="%s"/>
+                    <rect x="60" width="20" height="20" fill="blue"/>
+                  </switch>
+                  <rect x="80" width="20" height="20" fill="red" requiredExtensions="http://example.com/ext"/>
+                </svg>""".formatted(currentLang));
+        BufferedImage condImg = SvgRenderer.render(conditional, 100, 20);
+        pixel(condImg, 5, 10, 0xffff0000);
+        pixel(condImg, 15, 10, 0);
+        pixel(condImg, 25, 10, 0xff00ff00);
+        pixel(condImg, 35, 10, 0);
+        pixel(condImg, 45, 10, 0xffffff00);
+        pixel(condImg, 55, 10, 0);
+        pixel(condImg, 70, 10, 0xff00ffff);
+        pixel(condImg, 90, 10, 0);
+
+        // display='none' 不影响 <switch> 选择：首个满足条件的子元素即使隐藏，也不应穿透到后续备选分支。
+        var hiddenFirst = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <switch>
+                    <rect width="20" height="20" fill="red" display="none"/>
+                    <rect width="20" height="20" fill="blue"/>
+                  </switch>
+                </svg>""");
+        pixel(SvgRenderer.render(hiddenFirst, 20, 20), 10, 10, 0);
+
+        // 测量（measure）、对象包围盒裁剪（objectBounds）与 GPU 子树编译均只计入选中的 <switch> 分支。
+        var measureDoc = SvgParser.parse("""
+                <svg>
+                  <switch>
+                    <rect x="0" y="0" width="20" height="20" fill="red"/>
+                    <rect x="0" y="0" width="200" height="200" fill="blue"/>
+                  </switch>
+                </svg>""");
+        var measured = SvgRenderer.measure(measureDoc);
+        check(measured != null && Math.abs(measured.getWidth() - 20.0) < 0.01
+                && Math.abs(measured.getHeight() - 20.0) < 0.01, "measure 应只计算 <switch> 选中分支，实测 " + measured);
+
+        var obbClipDoc = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <clipPath id="half" clipPathUnits="objectBoundingBox">
+                      <rect x="0" y="0" width="0.5" height="1"/>
+                    </clipPath>
+                  </defs>
+                  <switch clip-path="url(#half)">
+                    <rect x="0" y="0" width="40" height="40" fill="red"/>
+                    <rect x="0" y="0" width="100" height="100" fill="blue"/>
+                  </switch>
+                </svg>""");
+        BufferedImage obbImg = SvgRenderer.render(obbClipDoc, 100, 100);
+        pixel(obbImg, 10, 20, 0xffff0000);
+        pixel(obbImg, 30, 20, 0);
+
+        var gpuSwitchStatic = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g>
+                    <animateTransform attributeName="transform" type="translate" from="0 0" to="10 0" dur="1s"/>
+                    <switch>
+                      <rect x="0" y="0" width="20" height="20" fill="red"/>
+                      <rect x="0" y="0" width="80" height="80" fill="blue"/>
+                    </switch>
+                  </g>
+                </svg>""");
+        SvgScene staticScene = SvgScene.compile(gpuSwitchStatic, 100, 100);
+        check(staticScene != null && staticScene.layers().size() == 1
+                && staticScene.layers().getFirst().width() <= 30, "静态 <switch> 子树应按选中分支尺寸编译进 GPU 图层");
+
+        var gpuSwitchAnim = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <switch>
+                    <rect x="0" y="0" width="20" height="20" fill="red">
+                      <animateTransform attributeName="transform" type="translate" from="0 0" to="10 0" dur="1s"/>
+                    </rect>
+                    <rect x="0" y="0" width="80" height="80" fill="blue"/>
+                  </switch>
+                </svg>""");
+        SvgScene animScene = SvgScene.compile(gpuSwitchAnim, 100, 100);
+        check(animScene != null && animScene.layers().size() == 1
+                && animScene.layers().getFirst().width() <= 30, "含动画选中分支的 <switch> 应只编译选中分支");
     }
 
     private static void filterShadowAndSmilEdges() {
