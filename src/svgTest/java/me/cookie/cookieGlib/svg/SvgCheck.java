@@ -3453,6 +3453,64 @@ public final class SvgCheck {
                   <rect width="100" height="100" fill="red" mask="url(#m)"/>
                 </svg>""");
         check(SvgScene.compile(hiddenMask, 100, 100) == null, "隐藏组内的动画 mask 应安全回退软件渲染");
+
+        // pattern 通过 href / xlink:href 继承缺省属性与最近子内容，支持逐级覆写、循环保护与动态引用失效。
+        var inheritedPat = SvgParser.parse("""
+                <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 80 20">
+                  <defs>
+                    <pattern id="base" patternUnits="userSpaceOnUse" width="10" height="10" viewBox="0 0 10 10">
+                      <rect x="0" y="0" width="5" height="10" fill="red"/>
+                    </pattern>
+                    <pattern id="alias" href="#base"/>
+                    <pattern id="scaled" xlink:href="#base" width="20" height="20"/>
+                    <pattern id="shifted" href="#scaled" patternTransform="translate(5 0)"/>
+                    <pattern id="ownChild" href="#base">
+                      <rect x="0" y="0" width="10" height="10" fill="lime"/>
+                    </pattern>
+                    <pattern id="cycA" href="#cycB"/>
+                    <pattern id="cycB" href="#cycA"/>
+                  </defs>
+                  <rect x="0" y="0" width="20" height="20" fill="url(#alias)"/>
+                  <rect x="20" y="0" width="20" height="20" fill="url(#shifted)"/>
+                  <rect x="40" y="0" width="20" height="20" fill="url(#ownChild)"/>
+                  <rect x="60" y="0" width="20" height="20" fill="url(#cycA)"/>
+                </svg>""");
+        BufferedImage inhImg = SvgRenderer.render(inheritedPat, 80, 20);
+        // alias 完整继承 base：每 10 像素左半红、右半透明。
+        pixel(inhImg, 2, 10, 0xffff0000);
+        pixel(inhImg, 7, 10, 0);
+        // shifted 继承 viewBox 与子元素、从 scaled 继承 20×20 尺寸并叠加平移 +5：[25..35) 为红、[20..25) 透明。
+        pixel(inhImg, 22, 10, 0);
+        pixel(inhImg, 30, 10, 0xffff0000);
+        // ownChild 自带图形子元素覆盖 base 的内容，同时继承 base 的尺寸与单位。
+        pixel(inhImg, 50, 10, 0xff00ff00);
+        // 循环引用安全终止，绘制透明。
+        pixel(inhImg, 70, 10, 0);
+
+        // 继承链上基图案含动画时，Playback 缓存半透明组不得固化首帧；子图案仅含 animate 子节点时仍继承基图案图形内容。
+        var animInheritedPat = SvgParser.parse("""
+                <svg viewBox="0 0 40 40">
+                  <defs>
+                    <pattern id="base" patternUnits="userSpaceOnUse" width="20" height="20">
+                      <rect width="10" height="20" fill="red">
+                        <animate attributeName="fill" from="red" to="blue" dur="1s" fill="freeze"/>
+                      </rect>
+                    </pattern>
+                    <pattern id="p" href="#base">
+                      <animate attributeName="x" from="0" to="10" dur="1s" fill="freeze"/>
+                    </pattern>
+                  </defs>
+                  <g opacity="0.8">
+                    <rect width="40" height="40" fill="url(#p)"/>
+                  </g>
+                </svg>""");
+        var inhPlayback = new SvgRenderer.Playback(animInheritedPat, 40, 40);
+        int inhF0 = inhPlayback.frame(0).getRGB(5, 20);
+        int inhF1Left = inhPlayback.frame(1000).getRGB(5, 20);
+        int inhF1Right = inhPlayback.frame(1000).getRGB(15, 20);
+        check(((inhF0 >> 16) & 255) > 200 && (inhF0 & 255) < 20, "继承动画图案首帧左半应为红色");
+        check((inhF1Left >>> 24) == 0, "继承动画图案末帧 x 平移 +10 后左半应透明");
+        check((inhF1Right & 255) > 200 && ((inhF1Right >> 16) & 255) < 20, "Playback 不得缓存并冻结通过 href 引用的动画图案");
     }
 
     private static void filterShadowAndSmilEdges() {

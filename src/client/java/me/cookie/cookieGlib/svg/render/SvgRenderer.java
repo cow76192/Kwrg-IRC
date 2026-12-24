@@ -49,6 +49,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class SvgRenderer {
@@ -1037,14 +1038,21 @@ public final class SvgRenderer {
                     pattern == null ? null : RESOURCES.get().stops);
         }
 
-        // 记录图层对动态图案的引用（含同帧缓存命中），防止 Playback 将含动画图案的图层固化在首帧。
-        if (!SKIP_ANIMATION.get() && !Playback.fixed(pattern)) {
-            RESOURCES.get().dynamicReferences++;
+        List<SvgNode> chain = patternChain(root, pattern);
+        // 整条继承链中任意节点含动画均视为动态图案（含同帧缓存命中），防止 Playback 将图层固化在首帧。
+        if (!SKIP_ANIMATION.get()) {
+            for (SvgNode node : chain) {
+                if (!Playback.fixed(node)) {
+                    RESOURCES.get().dynamicReferences++;
+                    break;
+                }
+            }
         }
 
-        boolean tileInBox = !"userSpaceOnUse".equals(pattern.attribute("patternUnits"));
-        boolean contentInBox = pattern.viewBox() == null
-                && "objectBoundingBox".equals(pattern.attribute("patternContentUnits"));
+        SvgViewBox viewBox = patternViewBox(chain);
+        boolean tileInBox = !"userSpaceOnUse".equals(patternAttribute(chain, "patternUnits"));
+        boolean contentInBox = viewBox == null
+                && "objectBoundingBox".equals(patternAttribute(chain, "patternContentUnits"));
         boolean needsBox = tileInBox || contentInBox;
         if (needsBox && (bounds == null || bounds.isEmpty()
                 || !Double.isFinite(bounds.getX() + bounds.getY() + bounds.getWidth() + bounds.getHeight()))) return null;
@@ -1059,9 +1067,70 @@ public final class SvgRenderer {
             if (cache.size() >= MAX_PATTERNS) return null;
         }
 
-        Paint tile = patternTile(document, pattern, style.rules(), viewport, timeMs, bounds, tileInBox, contentInBox);
+        Paint tile = patternTile(document, chain, style.rules(), viewport, timeMs, bounds, viewBox, tileInBox, contentInBox);
         if (cache != null) cache.put(key, tile);
         return tile;
+    }
+
+    // 逐级展开 pattern 的 href/xlink:href 引用链，限制最大深度并截断循环引用。
+    private static List<SvgNode> patternChain(SvgNode root, SvgNode pattern) {
+        List<SvgNode> chain = new ArrayList<>();
+        for (SvgNode current = pattern; current != null && chain.size() < 32; ) {
+            if (chain.contains(current) || !"pattern".equals(current.tag())) break;
+            chain.add(current);
+            String href = current.href();
+            String trimmed = href == null ? null : href.trim();
+            current = root != null && trimmed != null && trimmed.startsWith("#")
+                    ? root.index().get(trimmed.substring(1)) : null;
+        }
+        return chain;
+    }
+
+    private static String patternAttribute(List<SvgNode> chain, String key) {
+        for (SvgNode node : chain) {
+            String value = node.attribute(key);
+            if (value != null) return value;
+        }
+        return null;
+    }
+
+    private static SvgViewBox patternViewBox(List<SvgNode> chain) {
+        SvgNode owner = null;
+        for (SvgNode node : chain) {
+            if (node.attribute("viewBox") != null) {
+                owner = node;
+                break;
+            }
+        }
+        if (owner == null) return null;
+        String aspect = patternAttribute(chain, "preserveAspectRatio");
+        return Objects.equals(aspect, owner.attribute("preserveAspectRatio"))
+                ? owner.viewBox()
+                : SvgViewBox.parse(owner.attribute("viewBox"), aspect);
+    }
+
+    private static SvgNode patternContentOwner(List<SvgNode> chain) {
+        for (SvgNode node : chain) {
+            for (SvgNode child : node.children()) {
+                if (!SKIP.contains(child.tag()) && !SvgAnimation.isAnimation(child.tag())) {
+                    return node;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static double patternLength(List<SvgNode> chain, List<SvgStyle> styles, Viewport basis, String key) {
+        for (int i = 0; i < chain.size(); i++) {
+            SvgNode node = chain.get(i);
+            SvgStyle style = styles.get(i);
+            String raw = style.get(key);
+            if (raw == null) raw = node.attribute(key);
+            if (raw != null) {
+                return basis.length(node, style, key, 0);
+            }
+        }
+        return 0;
     }
 
     // 在纹理采样时变换整个平铺坐标系，图块原点和间距随内容一起变换。
@@ -1081,22 +1150,32 @@ public final class SvgRenderer {
     }
 
     // 将简单图案绘制一次，交给 AWT 平铺，避免按整个画布逐个展开网点。
-    private static Paint patternTile(SvgParser.Document document, SvgNode pattern, List<SvgStyle.Rule> rules,
+    private static Paint patternTile(SvgParser.Document document, List<SvgNode> chain, List<SvgStyle.Rule> rules,
                                      Viewport outerViewport, long timeMs, Rectangle2D bounds,
-                                     boolean tileInBox, boolean contentInBox) {
-        if (pattern.children().size() > 64) return null;
+                                     SvgViewBox box, boolean tileInBox, boolean contentInBox) {
+        SvgNode contentOwner = patternContentOwner(chain);
+        if (contentOwner == null || contentOwner.children().size() > 64) return null;
 
         Viewport basis = tileInBox ? new Viewport(1, 1, outerViewport.scale) : outerViewport;
-        SvgStyle parent = document != null
-                ? sample(document, null, pattern, timeMs, basis)
-                : SvgStyle.definition(pattern, rules);
-        AffineTransform local = document != null
-                ? localTransform(document, pattern, parent, timeMs, basis)
-                : parent.readTransform(pattern);
-        double w = basis.length(pattern, parent, "width", 0);
-        double h = basis.length(pattern, parent, "height", 0);
-        double x = basis.length(pattern, parent, "x", 0);
-        double y = basis.length(pattern, parent, "y", 0);
+        List<SvgStyle> styles = new ArrayList<>(chain.size());
+        for (SvgNode node : chain) {
+            styles.add(document != null
+                    ? sample(document, null, node, timeMs, basis)
+                    : SvgStyle.definition(node, rules));
+        }
+        AffineTransform local = null;
+        for (int i = 0; i < chain.size(); i++) {
+            SvgNode node = chain.get(i);
+            SvgStyle nodeStyle = styles.get(i);
+            local = document != null
+                    ? localTransform(document, node, nodeStyle, timeMs, basis)
+                    : nodeStyle.readTransform(node);
+            if (local != null || nodeStyle.get("transform") != null) break;
+        }
+        double w = patternLength(chain, styles, basis, "width");
+        double h = patternLength(chain, styles, basis, "height");
+        double x = patternLength(chain, styles, basis, "x");
+        double y = patternLength(chain, styles, basis, "y");
         // 无 viewBox 时，子坐标从图块的 (x, y) 起算。锚点已定位原点，栅格化时不再减去 x/y。
         // 参见 SVG 2 图块原点示例 https://www.w3.org/TR/SVG2/pservers.html#Patterns
         Rectangle2D anchor = new Rectangle2D.Double(x, y, w, h);
@@ -1112,7 +1191,6 @@ public final class SvgRenderer {
         double determinant = mapping.getDeterminant();
         if (determinant == 0 || !Double.isFinite(determinant)
                 || !Double.isFinite(mapping.getTranslateX() + mapping.getTranslateY())) return null;
-        SvgViewBox box = pattern.viewBox();
         if (box != null && (box.width() <= 0 || box.height() <= 0)) return null;
 
         // 按变换后的两条边取样，保留逻辑图块尺寸用于内容布局。
@@ -1142,9 +1220,14 @@ public final class SvgRenderer {
                 float scale = (float) Math.min(sx * bounds.getWidth(), sy * bounds.getHeight());
                 contentViewport = new Viewport(1, 1, scale);
             }
+            // 图案内容沿用提供子元素的定义节点样式，避免跨 href 引用污染 CSS 继承链。
+            int contentIndex = chain.indexOf(contentOwner);
+            SvgStyle contentParent = document != null && hasSmilAnimation(contentOwner) && contentViewport != basis
+                    ? sample(document, null, contentOwner, timeMs, contentViewport)
+                    : styles.get(contentIndex);
             int[] remaining = {64};
-            for (SvgNode child : pattern.children()) {
-                drawPatternNode(g, document, child, parent, rules, timeMs, contentViewport, width, height, 0, remaining);
+            for (SvgNode child : contentOwner.children()) {
+                drawPatternNode(g, document, child, contentParent, rules, timeMs, contentViewport, width, height, 0, remaining);
             }
         } finally {
             g.dispose();
