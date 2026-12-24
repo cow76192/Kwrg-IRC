@@ -285,7 +285,7 @@ public final class SvgStyle {
             "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
-            "opacity", "display", "transform", "clip-path", "mask", "mask-type", "filter", "letter-spacing",
+            "opacity", "display", "overflow", "transform", "clip-path", "mask", "mask-type", "filter", "letter-spacing",
             "stop-color", "stop-opacity", "flood-color", "flood-opacity"
     );
 

@@ -267,7 +267,7 @@ public final class SvgRenderer {
             if (transform != null) g.transform(transform);
 
             g.transform(base);
-            if (root.viewBox() == null || cropWidth) {
+            if ((root.viewBox() == null && clipsViewport(style)) || cropWidth) {
                 g.clip(new Rectangle2D.Double(box.x(), box.y(), box.width(), box.height()));
             }
 
@@ -516,7 +516,7 @@ public final class SvgRenderer {
             if (instance != null) {
                 Graphics2D nested = (Graphics2D) g.create();
                 try {
-                    nested.clip(instance.clip);
+                    if (clipsViewport(style)) nested.clip(instance.clip);
                     nested.transform(instance.mapping);
                     drawEffected(nested, document, node, node.tag(), style, timeMs, depth, instance.viewport, null, false, groupOpacity);
                 } finally {
@@ -1004,6 +1004,14 @@ public final class SvgRenderer {
 
     private static boolean establishesViewport(SvgNode node) {
         return "svg".equals(node.tag()) || "symbol".equals(node.tag());
+    }
+
+    /** 视口元素默认 overflow:hidden；仅当显式解析为 visible 或 auto 时不建立初始视口裁剪。 */
+    private static boolean clipsViewport(SvgStyle style) {
+        String raw = style.get("overflow");
+        if (raw == null) return true;
+        String value = raw.trim();
+        return !"visible".equalsIgnoreCase(value) && !"auto".equalsIgnoreCase(value);
     }
 
     private record InstanceViewport(Rectangle2D clip, AffineTransform mapping, Viewport viewport) {}
@@ -1860,7 +1868,7 @@ public final class SvgRenderer {
         SvgViewBox box = SvgViewBox.image(source.getWidth(), source.getHeight(), node.attribute("preserveAspectRatio"));
         Graphics2D image = (Graphics2D) g.create();
         try {
-            image.clip(bounds);
+            if (clipsViewport(style)) image.clip(bounds);
             image.translate(bounds.getX(), bounds.getY());
             if (elementOpacity < 0.999f) image.setComposite(AlphaComposite.SrcOver.derive(elementOpacity));
             image.drawImage(source, box.transform(bounds.getWidth(), bounds.getHeight()), null);

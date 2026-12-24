@@ -1940,6 +1940,58 @@ public final class SvgCheck {
                 </svg>""");
         pixel(nested, 11, 5, 0x80ff0000);
         pixel(nested, 12, 5, 0);
+
+        // 嵌套 <svg> 与 <use> 引用的 <svg>/<symbol> 在 overflow='visible'/'auto' 或经 CSS/inherit 设为可见时不应裁掉视口外内容。
+        BufferedImage visibleNested = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <svg x="10" y="10" width="20" height="20" overflow="visible">
+                    <rect width="80" height="80" fill="red"/>
+                  </svg>
+                </svg>"""), 100, 100);
+        pixel(visibleNested, 15, 15, 0xffff0000);
+        pixel(visibleNested, 35, 15, 0xffff0000);
+
+        // 缺省或显式 overflow='hidden' 仍按视口边界裁剪。
+        BufferedImage clippedNested = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <svg x="10" y="10" width="20" height="20">
+                    <rect width="80" height="80" fill="red"/>
+                  </svg>
+                </svg>"""), 100, 100);
+        pixel(clippedNested, 15, 15, 0xffff0000);
+        pixel(clippedNested, 35, 15, 0);
+
+        // <use> 引用的 <svg>/<symbol> 均遵循自身的 overflow='visible'。
+        String visibleInstance = """
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <symbol id="s" viewBox="0 0 20 20" overflow="visible">
+                      <rect width="80" height="80" fill="lime"/>
+                    </symbol>
+                  </defs>
+                  <use href="#s" x="10" y="10" width="20" height="20"/>
+                </svg>""";
+        for (String tag : new String[]{"svg", "symbol"}) {
+            BufferedImage inst = SvgRenderer.render(SvgParser.parse(visibleInstance.replace("symbol", tag)), 100, 100);
+            pixel(inst, 35, 15, 0xff00ff00);
+        }
+
+        // CSS 规则与 overflow='inherit' 生效，且父级 overflow='visible' 不会隐式继承到未声明 inherit 的嵌套 <svg>。
+        BufferedImage cssInherit = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <style>.open { overflow: visible; }</style>
+                  <g class="open">
+                    <svg x="10" y="10" width="20" height="20" overflow="inherit">
+                      <rect width="80" height="20" fill="blue"/>
+                    </svg>
+                    <svg x="10" y="50" width="20" height="20">
+                      <rect width="80" height="20" fill="red"/>
+                    </svg>
+                  </g>
+                </svg>"""), 100, 100);
+        pixel(cssInherit, 35, 15, 0xff0000ff);
+        pixel(cssInherit, 15, 55, 0xffff0000);
+        pixel(cssInherit, 35, 55, 0);
     }
 
     private static void cyclicReferences() {
