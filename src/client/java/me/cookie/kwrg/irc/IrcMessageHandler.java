@@ -4,23 +4,26 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import me.cookie.kwrg.irc.manager.ChatWaypointManager;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
 import me.cookie.kwrg.irc.manager.IrcCapeManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.irc.manager.PlayerCustomizationManager.ModelAppearance;
 import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.config.ShareModule;
+import me.cookie.kwrg.module.modules.functions.HideArmorModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
-import me.cookie.kwrg.module.modules.style.ChatModule;
+import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
 import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
+import me.cookie.kwrg.module.modules.style.ChatModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
-import me.cookie.kwrg.util.svg.SvgMessage;
-import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 import me.cookie.kwrg.util.TotemAnimationManager;
 import me.cookie.kwrg.util.skyblock.SkyblockItemHelper;
-import me.cookie.kwrg.irc.manager.ChatWaypointManager;
+import me.cookie.kwrg.util.svg.SvgMessage;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.*;
@@ -69,6 +72,42 @@ public class IrcMessageHandler {
         return "§7";
     }
 
+    private static void handleModelAppearance(String user, JsonObject obj, boolean self) {
+        float scale = obj.has("scale") ? obj.get("scale").getAsFloat() : 1.0f;
+        if (!Float.isFinite(scale) || scale <= 0.0f) return;
+
+        JsonElement upsideDown = obj.get("upsideDown");
+        if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
+
+        if (self) {
+            ModelScaleModule.applyConsoleSettings(scale, upsideDown != null && upsideDown.getAsBoolean());
+            return;
+        }
+
+        JsonElement spin = obj.get("spin");
+        // Older clients send a boolean spin flag and top-level spinX/Y/Z.
+        boolean nested = spin != null && spin.isJsonObject();
+        JsonObject axes = nested ? spin.getAsJsonObject() : obj;
+        JsonElement enabled = nested ? axes.get("enabled") : spin;
+        if (enabled != null && (!enabled.isJsonPrimitive() || !enabled.getAsJsonPrimitive().isBoolean())) return;
+
+        JsonElement wine = obj.get("wine");
+        if (wine != null && (!wine.isJsonPrimitive() || !wine.getAsJsonPrimitive().isBoolean())) return;
+
+        var rotation = new ModelScaleModule.Spin(enabled != null && enabled.getAsBoolean(),
+                readFloatField(axes, nested ? "x" : "spinX"),
+                readFloatField(axes, nested ? "y" : "spinY"),
+                readFloatField(axes, nested ? "z" : "spinZ"));
+        PlayerCustomizationManager.setRemoteModelAppearance(user, new ModelAppearance(scale,
+                upsideDown != null && upsideDown.getAsBoolean(), rotation, wine != null && wine.getAsBoolean()));
+    }
+
+    private static float readFloatField(JsonObject obj, String key) {
+        JsonElement element = obj.get(key);
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) return 0.0f;
+        return ModelScaleModule.Settings.clampSpin(element.getAsFloat());
+    }
+
     public static String formatRankWithBrackets(String rank) {
         if (rank == null || rank.isBlank()) return "";
 
@@ -108,6 +147,18 @@ public class IrcMessageHandler {
             String type = obj.has("type") ? obj.get("type").getAsString() : "chat";
             Minecraft mc = Minecraft.getInstance();
 
+            if ("private_message".equals(type)) {
+                if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
+                            + " §7» §r" + obj.get("content").getAsString());
+                }
+                return;
+            }
+            if ("private_message_failed".equals(type)) {
+                ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
+                return;
+            }
+
             if ("typing".equalsIgnoreCase(type) || "player_typing".equalsIgnoreCase(type)) {
                 String user = obj.has("username") ? obj.get("username").getAsString() : "";
                 if (user.isBlank() || user.equalsIgnoreCase(mc.getUser().getName())) {
@@ -128,26 +179,37 @@ public class IrcMessageHandler {
             if ("function_sync".equalsIgnoreCase(type)) {
                 String function = obj.has("function") ? obj.get("function").getAsString() : "";
                 String user = obj.has("username") ? obj.get("username").getAsString() : "";
+                boolean self = user.equalsIgnoreCase(mc.getUser().getName());
+                if (self) {
+                    JsonElement local = obj.get("applyLocal");
+                    if (!"server".equals(senderId) || local == null || !local.isJsonPrimitive()
+                            || !local.getAsJsonPrimitive().isBoolean() || !local.getAsBoolean()) return;
+                }
                 if ("hideArmor".equalsIgnoreCase(function)) {
-                    if (!obj.has("parts")) {
-                        boolean enabled = !obj.has("enabled") || obj.get("enabled").getAsBoolean();
-                        HideArmorManager.setRemotePlayerHideArmor(user, enabled);
-                        return;
-                    }
-                    if (!obj.get("parts").isJsonArray()) return;
                     Set<EquipmentSlot> parts = EnumSet.noneOf(EquipmentSlot.class);
-                    for (JsonElement part : obj.getAsJsonArray("parts")) {
-                        if (!part.isJsonPrimitive() || !part.getAsJsonPrimitive().isString()) continue;
-                        EquipmentSlot slot = switch (part.getAsString().toLowerCase(Locale.ROOT)) {
-                            case "head" -> EquipmentSlot.HEAD;
-                            case "chest" -> EquipmentSlot.CHEST;
-                            case "legs" -> EquipmentSlot.LEGS;
-                            case "feet" -> EquipmentSlot.FEET;
-                            default -> null;
-                        };
-                        if (slot != null) parts.add(slot);
+                    if (!obj.has("parts")) {
+                        if (!obj.has("enabled") || obj.get("enabled").getAsBoolean()) {
+                            parts.addAll(HideArmorModule.PARTS.values());
+                        }
+                    } else {
+                        if (!obj.get("parts").isJsonArray()) return;
+                        for (JsonElement part : obj.getAsJsonArray("parts")) {
+                            if (!part.isJsonPrimitive() || !part.getAsJsonPrimitive().isString()) continue;
+                            EquipmentSlot slot = HideArmorModule.PARTS.get(part.getAsString().toLowerCase(Locale.ROOT));
+                            if (slot != null) parts.add(slot);
+                        }
                     }
-                    HideArmorManager.setRemotePlayerHideArmor(user, parts);
+                    if (self) {
+                        mc.execute(() -> HideArmorModule.CONFIG.update(settings -> {
+                            settings.hideArmor = !parts.isEmpty();
+                            settings.hideArmorHead = parts.contains(EquipmentSlot.HEAD);
+                            settings.hideArmorChest = parts.contains(EquipmentSlot.CHEST);
+                            settings.hideArmorLegs = parts.contains(EquipmentSlot.LEGS);
+                            settings.hideArmorFeet = parts.contains(EquipmentSlot.FEET);
+                        }));
+                    } else {
+                        HideArmorManager.setRemotePlayerHideArmor(user, parts);
+                    }
                 } else if ("hideArmorHead".equalsIgnoreCase(function)
                         || "hideArmorChest".equalsIgnoreCase(function)
                         || "hideArmorLegs".equalsIgnoreCase(function)
@@ -161,12 +223,9 @@ public class IrcMessageHandler {
                     boolean enabled = obj.has("enabled") && obj.get("enabled").getAsBoolean();
                     HideArmorManager.setRemotePlayerHideArmor(user, slot, enabled);
                 } else if ("modelScale".equalsIgnoreCase(function)) {
-                    if (user.equalsIgnoreCase(mc.getUser().getName())) return;
-                    float scale = obj.has("scale") ? obj.get("scale").getAsFloat() : 1.0f;
-                    if (!Float.isFinite(scale) || scale <= 0.0f) return;
-                    JsonElement upsideDown = obj.get("upsideDown");
-                    if (upsideDown != null && (!upsideDown.isJsonPrimitive() || !upsideDown.getAsJsonPrimitive().isBoolean())) return;
-                    PlayerCustomizationManager.setRemoteModelAppearance(user, scale, upsideDown != null && upsideDown.getAsBoolean());
+                    if (!user.isBlank()) {
+                        handleModelAppearance(user, obj, self);
+                    }
                 }
                 return;
             }
@@ -175,8 +234,6 @@ public class IrcMessageHandler {
                 String user = obj.has("username") ? obj.get("username").getAsString() : "Unknown";
                 String rank = obj.has("rank") ? obj.get("rank").getAsString() : "";
                 String formattedRank = formatRankWithBrackets(rank);
-                IrcClient.sendHideArmorSync();
-                if (!user.equalsIgnoreCase(mc.getUser().getName())) IrcClient.sendScaleSync();
                 IrcGlowManager.addPlayer(user);
                 ChatNotifier.sendInChatScreen("§e[IRC] " + (formattedRank.isEmpty() ? "" : formattedRank + " ") + "§f" + user + " §a加入了 IRC!");
                 return;
@@ -187,7 +244,7 @@ public class IrcMessageHandler {
                 String senderUuid = obj.has("senderId") ? obj.get("senderId").getAsString() : "";
 
                 HideArmorManager.setRemotePlayerHideArmor(user, false);
-                PlayerCustomizationManager.setRemoteModelAppearance(user, 1.0f, false);
+                PlayerCustomizationManager.setRemoteModelAppearance(user, ModelAppearance.DEFAULT);
                 IrcGlowManager.removePlayer(user);
                 IrcCapeManager.handlePlayerLeave(senderUuid, user);
 
@@ -205,11 +262,11 @@ public class IrcMessageHandler {
                     }
                 }
 
+                IrcGlowManager.setOnlinePlayers(list);
                 boolean isFromGui = ModuleManager.updateOnlinePlayers(list);
                 if (isFromGui) {
                     return;
                 }
-                IrcGlowManager.setOnlinePlayers(list);
                 ChatNotifier.sendInChatScreen("§6===== [IRC 在线玩家 (" + count + "人)] =====");
                 ChatNotifier.sendInChatScreen("§f" + (list.isEmpty() ? "§7暂无其他在线玩家" : String.join("§7, §f", list)));
                 return;

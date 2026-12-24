@@ -36,8 +36,13 @@ public abstract class ClientPacketListenerMixin {
         return ChatSuffixModule.prepareOutgoing(command, ChatSuffixModule.Destination.COMMAND).content();
     }
 
-    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true)
+    // 在默认顺序的 @ModifyVariable 添加公聊后缀之前处理 IRC 私信。
+    @Inject(method = "sendCommand", at = @At("HEAD"), cancellable = true, order = 900)
     private void onSendCommand(String command, CallbackInfo ci) {
+        if (IrcClient.trySendPrivateCommand(command)) {
+            ci.cancel();
+            return;
+        }
         PlayerFinderManager.onCommandSent(command);
 
         if (!command.regionMatches(true, 0, "chat ", 0, 5)) return;

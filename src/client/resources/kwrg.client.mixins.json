@@ -70,6 +70,7 @@
 		"skyblocker.SkyblockerUnblockMixin",
 		"skyblocker.SkyblockerElementCleanMixin",
 		"cape.PlayerScaleMixin",
+		"cape.PlayerAnimationMixin",
 		"cape.CapeLayerMixin",
 		"cape.WingsLayerMixin",
 		"cape.AvatarRenderStateMixin",
