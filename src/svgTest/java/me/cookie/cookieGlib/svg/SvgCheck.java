@@ -3856,7 +3856,27 @@ public final class SvgCheck {
         check(SvgVectorPlan.compile(cssGroupOpacity, 20, 20, 0L) != null, "CSS 分组动画在 opacity=1 帧可走 GPU 矢量光栅");
         check(SvgVectorPlan.compile(cssGroupOpacity, 20, 20, 500L) == null, "CSS 分组动画在 opacity<1 帧应回退软件孤立分组");
 
-        // 5. 静态图复用规则：允许同比例大图供预览与缩略图直接复用，拒绝放大或拉伸变形。
+        // 5. 经 <use> 实例化的 <symbol> 须参与 GPU 矢量编译，未实例化的 <symbol> 定义仍保持跳过。
+        var symbolSvg = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <defs>
+                    <symbol id="badge" viewBox="0 0 10 10">
+                      <rect width="10" height="10" fill="#ff0000"/>
+                      <symbol id="unused"><rect width="10" height="10" fill="#00ff00"/></symbol>
+                    </symbol>
+                  </defs>
+                  <symbol id="orphan" viewBox="0 0 10 10"><rect width="10" height="10" fill="#0000ff"/></symbol>
+                  <use href="#badge" x="10" y="20" width="40" height="40"/>
+                </svg>""");
+        SvgVectorPlan symbolPlan = SvgVectorPlan.compile(symbolSvg, 100, 100);
+        check(symbolPlan != null && symbolPlan.shapeCount() == 1 && symbolPlan.batches().size() == 1,
+                "<use> 实例化的 <symbol> 应生成 1 个 GPU 矢量图形并忽略未引用定义");
+        float[] cov = symbolPlan.covers();
+        check(cov[0] == 10f && cov[1] == 20f && cov[2] == 50f && cov[3] == 60f
+                && cov[8] == 1f && cov[9] == 0f && cov[10] == 0f,
+                "<use> 实例化的 <symbol> 视口映射范围与颜色应与软件渲染一致");
+
+        // 6. 静态图复用规则：允许同比例大图供预览与缩略图直接复用，拒绝放大或拉伸变形。
         check(SvgRenderer.canReuseStaticRaster(594, 333, 198, 111, 960, 540), "已烘焙的聊天大图可供同比例预览直接复用");
         check(SvgRenderer.canReuseStaticRaster(15, 8, 320, 180, 594, 333), "已烘焙的预览图可供同比例输入框缩略图直接复用");
         check(!SvgRenderer.canReuseStaticRaster(960, 540, 320, 180, 594, 333), "较小预览图不得放大复用到更大聊天图");

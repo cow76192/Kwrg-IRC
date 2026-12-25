@@ -278,7 +278,9 @@ public final class SvgVectorPlan {
                       SvgRenderer.Viewport viewport, ClipRect clip, int depth, SvgNode use) {
             if (node == null || depth > SvgRenderer.MAX_NESTING) return true;
             String tag = node.tag();
-            if (SvgRenderer.SKIP.contains(tag) || SvgAnimation.isAnimation(tag)) return true;
+            // 未被引用的 <symbol> 定义继续跳过，经 <use> 实例化的 <symbol> 须进入视口映射与子树遍历。
+            boolean instantiatedSymbol = use != null && "symbol".equals(tag);
+            if ((!instantiatedSymbol && SvgRenderer.SKIP.contains(tag)) || SvgAnimation.isAnimation(tag)) return true;
 
             boolean animated = SvgRenderer.hasSmilAnimation(node);
             SvgStyle style = SvgStyle.sampled(parentStyle, node, document.rules(), timeMs,
