@@ -2,6 +2,8 @@ package me.cookie.cookieGlib.ui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -15,13 +17,46 @@ import java.util.List;
 /** 根组件统一处理布局刷新、命中测试、指针捕获和键盘焦点。 */
 public final class UiRoot extends UiContainer {
 
+    /** 系统文本输入后端，默认接入 Minecraft 的 TextInputManager 与预编辑同步。 */
+    interface TextInputHost {
+        void onFocusChange(GuiEventListener listener, boolean focused);
+        void setInputArea(int x0, int y0, int x1, int y1);
+    }
+
+    private static final TextInputHost MINECRAFT_TEXT_INPUT = new TextInputHost() {
+        @Override
+        public void onFocusChange(GuiEventListener listener, boolean focused) {
+            Minecraft client = Minecraft.getInstance();
+            if (client != null) {
+                client.onTextInputFocusChange(listener, focused);
+            }
+        }
+
+        @Override
+        public void setInputArea(int x0, int y0, int x1, int y1) {
+            Minecraft client = Minecraft.getInstance();
+            if (client != null && client.textInputManager() != null) {
+                client.textInputManager().setTextInputArea(x0, y0, x1, y1);
+            }
+        }
+    };
+
     private @Nullable UiComponent focused;
     private @Nullable UiComponent pressed;
     private int pressedButton;
+    private @Nullable UiComponent textInputTarget;
+    private @Nullable GuiEventListener textInputOwner;
+    private float renderScale = 1.0f;
+    private final TextInputHost textInputHost;
 
     /** 创建全屏自由布局。 */
     public UiRoot() {
+        this(MINECRAFT_TEXT_INPUT);
+    }
+
+    UiRoot(@Nullable TextInputHost textInputHost) {
         super(FILL, FILL, false);
+        this.textInputHost = textInputHost != null ? textInputHost : MINECRAFT_TEXT_INPUT;
     }
 
     /** 窗口或 GUI 比例改变时重新测量，保留已有组件和动画。 */
@@ -41,6 +76,7 @@ public final class UiRoot extends UiContainer {
     /** 以界面中心为原点缩放，换算鼠标坐标并绘制当前帧。 */
     public void drawScaledFrame(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick, float scale,
                                 boolean pointerActive) {
+        this.renderScale = scale;
         int logicalX = (int) Math.round(toLogicalX(mouseX, scale));
         int logicalY = (int) Math.round(toLogicalY(mouseY, scale));
         float delta = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaTicks();
@@ -69,12 +105,30 @@ public final class UiRoot extends UiContainer {
         return toLogicalCoordinate(screenY, height / 2.0, scale);
     }
 
+    /** 将组件逻辑横坐标换算为缩放后的屏幕坐标。 */
+    public double toScreenX(double logicalX, float scale) {
+        return toScreenCoordinate(logicalX, width / 2.0, scale);
+    }
+
+    /** 将组件逻辑纵坐标换算为缩放后的屏幕坐标。 */
+    public double toScreenY(double logicalY, float scale) {
+        return toScreenCoordinate(logicalY, height / 2.0, scale);
+    }
+
     /** 以指定中心点为基准逆向换算缩放。 */
     private static double toLogicalCoordinate(double coordinate, double center, float scale) {
         if (Math.abs(scale - 1.0f) < 0.001f) {
             return coordinate;
         }
         return center + (coordinate - center) / scale;
+    }
+
+    /** 以指定中心点为基准正向换算缩放。 */
+    private static double toScreenCoordinate(double coordinate, double center, float scale) {
+        if (Math.abs(scale - 1.0f) < 0.001f) {
+            return coordinate;
+        }
+        return center + (coordinate - center) * scale;
     }
 
     /** 推进组件动画、提交界面并更新鼠标样式。 */
@@ -84,6 +138,7 @@ public final class UiRoot extends UiContainer {
         UiComponent hovered = pointerActive ? hit(this, mouseX, mouseY) : null;
         updateTree(this, hovered, delta, mouseX, mouseY);
         draw(graphics, mouseX, mouseY, partialTick, delta);
+        syncTextInput();
         if (hovered != null && belongsTo(this, hovered)) {
             graphics.requestCursor(hovered.cursorAt(mouseX, mouseY));
         }
@@ -135,6 +190,7 @@ public final class UiRoot extends UiContainer {
                     pressed = node;
                     pressedButton = click.button();
                 }
+                syncTextInput();
                 return true;
             }
         }
@@ -162,6 +218,7 @@ public final class UiRoot extends UiContainer {
             return moveFocus(input);
         }
         if (focused != null && focused.onKeyPress(input)) {
+            syncTextInput();
             return true;
         }
         if (input.key() != GLFW.GLFW_KEY_TAB) {
@@ -228,7 +285,11 @@ public final class UiRoot extends UiContainer {
 
     /** 将字符转发给焦点组件。 */
     public boolean charTyped(CharacterEvent input) {
-        return focused != null && focused.onCharTyped(input);
+        if (focused == null || !focused.onCharTyped(input)) {
+            return false;
+        }
+        syncTextInput();
+        return true;
     }
 
     /** 将输入法预编辑内容转发给焦点组件。 */
@@ -240,10 +301,12 @@ public final class UiRoot extends UiContainer {
     /** 失焦回调可能重建组件树，回调结束后再确认目标仍挂载。 */
     private void focus(@Nullable UiComponent target, FocusSource source) {
         if (focused == target) {
+            syncTextInput();
             return;
         }
         UiComponent previous = focused;
         focused = null;
+        stopTextInput();
         if (previous != null) {
             previous.onFocusLost();
         }
@@ -251,12 +314,58 @@ public final class UiRoot extends UiContainer {
             focused = target;
             target.onFocusGained(source);
         }
+        syncTextInput();
+    }
+
+    /** 同步当前焦点组件的文本输入状态和候选框区域。 */
+    void syncTextInput() {
+        UiComponent desired = (focused != null && belongsTo(this, focused) && focused.acceptsTextInput())
+                ? focused
+                : null;
+        if (textInputTarget != desired) {
+            stopTextInput();
+            if (desired != null && focused == desired && belongsTo(this, desired) && desired.acceptsTextInput()) {
+                GuiEventListener nextOwner = new ComponentTextInputHandle(desired);
+                nextOwner.setFocused(true);
+                textInputTarget = desired;
+                textInputOwner = nextOwner;
+                textInputHost.onFocusChange(nextOwner, true);
+            }
+        }
+        if (textInputTarget != null) {
+            updateTextInputArea(textInputTarget);
+        }
+    }
+
+    /** 释放当前组件持有的系统文本输入焦点。 */
+    private void stopTextInput() {
+        GuiEventListener previousOwner = textInputOwner;
+        textInputTarget = null;
+        textInputOwner = null;
+        if (previousOwner != null) {
+            previousOwner.setFocused(false);
+            textInputHost.onFocusChange(previousOwner, false);
+        }
+    }
+
+    /** 将组件提供的逻辑光标区域换算到当前缩放后的屏幕坐标。 */
+    private void updateTextInputArea(UiComponent target) {
+        ScreenRectangle area = target.textInputArea();
+        if (area == null || area.width() <= 0 || area.height() <= 0) {
+            return;
+        }
+        int x0 = (int) Math.round(toScreenX(area.left(), renderScale));
+        int y0 = (int) Math.round(toScreenY(area.top(), renderScale));
+        int x1 = Math.max(x0 + 1, (int) Math.round(toScreenX(area.right(), renderScale)));
+        int y1 = Math.max(y0 + 1, (int) Math.round(toScreenY(area.bottom(), renderScale)));
+        textInputHost.setInputArea(x0, y0, x1, y1);
     }
 
     /** 关闭或覆盖界面时释放焦点及指针。 */
     public void resetInput() {
         pressed = null;
         focus(null, FocusSource.MOUSE_CLICK);
+        stopTextInput();
     }
 
     /** 释放已卸载子树中持有的输入。 */
@@ -277,5 +386,36 @@ public final class UiRoot extends UiContainer {
             }
         }
         return false;
+    }
+
+    /** 为焦点组件向 Minecraft.onTextInputFocusChange 提供统一的 GuiEventListener 句柄。 */
+    private static final class ComponentTextInputHandle implements GuiEventListener {
+        private final UiComponent component;
+        private boolean focused;
+
+        private ComponentTextInputHandle(UiComponent component) {
+            this.component = component;
+        }
+
+        @Override
+        public boolean preeditUpdated(@Nullable PreeditEvent event) {
+            return component.preeditUpdated(event);
+        }
+
+        @Override
+        public ScreenRectangle getRectangle() {
+            ScreenRectangle area = component.textInputArea();
+            return area != null ? area : component.getRectangle();
+        }
+
+        @Override
+        public void setFocused(boolean focused) {
+            this.focused = focused;
+        }
+
+        @Override
+        public boolean isFocused() {
+            return focused;
+        }
     }
 }

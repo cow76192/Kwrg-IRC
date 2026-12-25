@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.IMEPreeditOverlay;
-import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -19,6 +18,7 @@ import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayDeque;
@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
-public class TextInputPaneComponent extends BasePaneComponent implements GuiEventListener {
+public class TextInputPaneComponent extends BasePaneComponent {
 
     private static final int BASE_HEIGHT = 26;
     private static final int MAX_UNDO_HISTORY = 64;
@@ -65,6 +65,10 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
     private final List<LineInfo> cachedLines = new ArrayList<>();
 
     private IMEPreeditOverlay preeditOverlay = null;
+    private boolean hasCursorInputArea = false;
+    private int cursorInputX = 0;
+    private int cursorInputY = 0;
+    private int cursorInputHeight = BASE_HEIGHT;
 
     private record UndoState(String text, int cursorPos, int selectionAnchor) {}
 
@@ -373,59 +377,29 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.lastActionTime = System.currentTimeMillis();
     }
 
-    private void updateImeFocus(boolean isFocused) {
-        if (this.readOnly) return;
-        try {
-            var client = Minecraft.getInstance();
-            client.onTextInputFocusChange(this, isFocused);
-
-            if (isFocused && client.textInputManager() != null) {
-                int x0 = this.x() + 8;
-                int y0 = this.y() + 7;
-                int x1 = x0 + 2;
-                int y1 = y0 + BASE_HEIGHT;
-                client.textInputManager().setTextInputArea(x0, y0, x1, y1);
-            }
-        } catch (Throwable t) {
-            t.printStackTrace();
-        }
-    }
-
     @Override
-    public boolean preeditUpdated(PreeditEvent event) {
+    public boolean preeditUpdated(@Nullable PreeditEvent event) {
         if (!this.focused || this.readOnly) return false;
-        var font = Minecraft.getInstance().font;
-        this.preeditOverlay = event != null
+        Minecraft client = Minecraft.getInstance();
+        Font font = client != null ? client.font : null;
+        this.preeditOverlay = (event != null && font != null)
                 ? new IMEPreeditOverlay(event, font, font.lineHeight + 1)
                 : null;
         return true;
     }
 
     @Override
-    public ScreenRectangle getRectangle() {
-        int x = this.x();
-        int y = this.y();
-        int w = this.width() > 0 ? this.width() : 170;
-        int h = this.height() > 0 ? this.height() : BASE_HEIGHT;
-        return new ScreenRectangle(x, y, w, h);
+    public boolean acceptsTextInput() {
+        return !this.readOnly;
     }
 
     @Override
-    public void setFocused(boolean focused) {
-        this.focused = focused;
-        if (!focused) {
-            this.isDraggingSelection = false;
-            clearTabCycle();
-            clearSelection();
-            updateImeFocus(false);
-        } else {
-            updateImeFocus(true);
+    public @Nullable ScreenRectangle textInputArea() {
+        if (this.readOnly) return null;
+        if (this.hasCursorInputArea) {
+            return new ScreenRectangle(this.cursorInputX, this.cursorInputY, 2, this.cursorInputHeight);
         }
-    }
-
-    @Override
-    public boolean isFocused() {
-        return this.focused;
+        return new ScreenRectangle(this.x() + 8, this.y() + 7, 2, BASE_HEIGHT);
     }
 
     @Override
@@ -438,9 +412,9 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         super.onFocusGained(source);
         if (!this.readOnly) {
             this.focused = true;
+            this.hasCursorInputArea = false;
             clampCursor();
             resetCursorBlink();
-            updateImeFocus(true);
         }
     }
 
@@ -450,9 +424,9 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
         this.focused = false;
         this.isDraggingSelection = false;
         this.preeditOverlay = null;
+        this.hasCursorInputArea = false;
         clearTabCycle();
         clearSelection();
-        updateImeFocus(false);
     }
 
     @Override
@@ -671,19 +645,14 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
 
             int cursorAbsX = this.x() + 8 + (int) (cursorOffsetInLineX * DEFAULT_TEXT_SCALE);
             int cursorAbsY = this.y() + 7 + (int) (curLineIdx * font.lineHeight);
+            this.cursorInputX = cursorAbsX;
+            this.cursorInputY = cursorAbsY;
+            this.cursorInputHeight = font.lineHeight;
+            this.hasCursorInputArea = true;
 
             if (this.preeditOverlay != null) {
                 this.preeditOverlay.updateInputPosition(cursorAbsX, cursorAbsY);
                 graphics.setPreeditOverlay(this.preeditOverlay);
-            }
-
-            var client = Minecraft.getInstance();
-            if (client.textInputManager() != null) {
-                int x0 = cursorAbsX;
-                int y0 = cursorAbsY;
-                int x1 = cursorAbsX + 2;
-                int y1 = cursorAbsY + font.lineHeight;
-                client.textInputManager().setTextInputArea(x0, y0, x1, y1);
             }
         }
 
@@ -731,18 +700,19 @@ public class TextInputPaneComponent extends BasePaneComponent implements GuiEven
 
         if (click.button() == 0) {
             this.focused = true;
+            this.hasCursorInputArea = false;
             clearTabCycle();
             resetCursorBlink();
-            updateImeFocus(true);
 
             double localX = click.x() - this.x();
             double localY = click.y() - this.y();
 
-            var font = Minecraft.getInstance().font;
-            int clickedIdx = getCharIndexAt(font, localX, localY);
+            Minecraft client = Minecraft.getInstance();
+            Font font = client != null ? client.font : null;
+            int clickedIdx = font != null ? getCharIndexAt(font, localX, localY) : this.text.length();
 
             this.cursorPos = clickedIdx;
-            if (!isShiftPressed()) {
+            if (!click.hasShiftDown() && (client == null || !isShiftPressed())) {
                 this.selectionAnchor = clickedIdx;
             }
 
