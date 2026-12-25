@@ -1,12 +1,16 @@
 package me.cookie.cookieGlib.svg.gpu;
 
+import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import me.cookie.cookieGlib.svg.SvgNode;
 import me.cookie.cookieGlib.svg.SvgParser;
 import me.cookie.cookieGlib.svg.render.SvgAtlas;
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import me.cookie.cookieGlib.svg.render.SvgScene;
+import me.cookie.cookieGlib.svg.render.SvgVectorPlan;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -37,15 +41,16 @@ public final class SvgCompositor implements AutoCloseable {
     private final LinkedHashMap<Key, Entry> cache = new LinkedHashMap<>(16, .75f, true);
     private final Semaphore jobs = new Semaphore(4);
     private final Executor executor;
+    private final SvgVectorRasterizer vectorRasterizer = new SvgVectorRasterizer();
     private long frameNumber;
 
     public SvgCompositor(Executor executor) {
         this.executor = executor;
     }
 
-    /** 当前是否存在缓存条目（含收起预览、后台任务或待回收资源），用于驱动每帧上传与清理。 */
+    /** 当前是否存在缓存条目或待回收的 GPU 中间缓冲，用于驱动每帧上传与清理。 */
     public boolean hasWork() {
-        return !cache.isEmpty();
+        return !cache.isEmpty() || vectorRasterizer.hasScratch();
     }
 
     /** 在提交四边形前执行分帧纹理上传并淘汰缓存，确保当前 GUI 队列引用的纹理仍然有效。 */
@@ -81,13 +86,15 @@ public final class SvgCompositor implements AutoCloseable {
         List<Key> touched = null;
         for (Entry entry : ready) {
             if (uploadedAny && (budgetPixels[0] <= 0 || budgetUploads[0] <= 0)) break;
-            if (entry.advanceUpload(budgetPixels, budgetUploads, !uploadedAny)) {
+            if (entry.advanceUpload(vectorRasterizer, frameNumber, budgetPixels, budgetUploads, !uploadedAny)) {
                 uploadedAny = true;
                 entry.lastUpload = frameNumber;
                 if (touched == null) touched = new ArrayList<>();
                 touched.add(entry.key);
             }
         }
+        // 静态图烘焙完成后若连续多帧不再使用矢量光栅化，自动释放中间浮点缓冲。
+        vectorRasterizer.trimIdle(frameNumber);
         // 将本帧推进上传的条目刷新到 LRU 尾部，避免在同一帧内刚上传就被淘汰。
         if (touched != null) {
             for (Key key : touched) cache.get(key);
@@ -112,7 +119,17 @@ public final class SvgCompositor implements AutoCloseable {
         double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
         var size = SvgRenderer.rasterSize(width, height, guiScale, displayScale);
         Key key = new Key(document.root(), size.width(), size.height());
-        Entry entry = cache.computeIfAbsent(key, Entry::new);
+        Entry entry = cache.get(key);
+        if ((entry == null || entry.sprites.isEmpty()) && !document.animated()) {
+            Entry reusable = findReusableStatic(document.root(), size.width(), size.height(), width, height);
+            if (reusable != null) {
+                // 复用同文档已烘焙的同比例大图，免去预览或缩略图重复烘焙。
+                cache.get(reusable.key);
+                entry = reusable;
+            }
+        }
+        if (entry == null) entry = cache.computeIfAbsent(key, Entry::new);
+        Key activeKey = entry.key;
         entry.lastSeen = frameNumber;
         if (entry.retireOnNextFrame) return;
         // 仅为可见图像提交任务。同一条目在后台准备或分帧上传完成前不提交下一帧。
@@ -121,12 +138,12 @@ public final class SvgCompositor implements AutoCloseable {
                 ? entry.scene.needsUpdate(entry.lastTime, elapsed) : document.animated())) && jobs.tryAcquire()) {
             boolean initial = entry.sprites.isEmpty();
             long previous = entry.lastTime;
-            boolean software = entry.software || !document.animated();
+            boolean software = entry.software;
             SvgScene scene = entry.scene;
             SvgRenderer.Playback playback = entry.playback;
             entry.pending = CompletableFuture.supplyAsync(() -> {
                 try {
-                    return Frame.prepare(document, key, previous, elapsed, initial, software, scene, playback);
+                    return Frame.prepare(document, activeKey, previous, elapsed, initial, software, scene, playback);
                 } finally {
                     jobs.release();
                 }
@@ -155,7 +172,7 @@ public final class SvgCompositor implements AutoCloseable {
         pose.pushMatrix();
         try {
             pose.translate(x, y);
-            pose.scale((float) width / key.width, (float) height / key.height);
+            pose.scale((float) width / activeKey.width, (float) height / activeKey.height);
             for (Sprite sprite : entry.sprites) sprite.draw(graphics, entry.frameCache, elapsed, alpha);
             entry.drawnFrame = frameNumber;
         } finally {
@@ -164,10 +181,28 @@ public final class SvgCompositor implements AutoCloseable {
         }
     }
 
+    private Entry findReusableStatic(SvgNode root, int targetW, int targetH, int logicalW, int logicalH) {
+        Entry best = null;
+        int bestPixels = Integer.MAX_VALUE;
+        for (Entry candidate : cache.values()) {
+            if (candidate.key.root != root || candidate.sprites.isEmpty()
+                    || candidate.retireOnNextFrame || candidate.scene != null) continue;
+            int cw = candidate.key.width, ch = candidate.key.height;
+            if (!SvgRenderer.canReuseStaticRaster(targetW, targetH, logicalW, logicalH, cw, ch)) continue;
+            int area = cw * ch;
+            if (area < bestPixels) {
+                bestPixels = area;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     @Override
     public void close() {
         for (Entry entry : cache.values()) entry.close();
         cache.clear();
+        vectorRasterizer.close();
     }
 
     private record Key(SvgNode root, int width, int height) {}
@@ -190,17 +225,22 @@ public final class SvgCompositor implements AutoCloseable {
     private record Update(int index, SvgScene.Layer layer, Pixels paint, Pixels mask) {}
 
     private record Frame(SvgScene scene, SvgRenderer.Playback playback, List<AtlasUpload> atlases,
-                         List<Update> updates, long time, long costMs) {
+                         List<Update> updates, SvgVectorPlan vectorPlan, long time, long costMs) {
         static Frame prepare(SvgParser.Document doc, Key key, long previous, long time, boolean initial, boolean software,
                              SvgScene scene, SvgRenderer.Playback playback) {
             long start = System.nanoTime();
-            if (initial && !software) scene = SvgScene.compile(doc, key.width, key.height);
+            if (initial && !software && doc.animated()) scene = SvgScene.compile(doc, key.width, key.height);
             List<AtlasUpload> atlases = List.of();
             List<Update> updates = new ArrayList<>();
+            SvgVectorPlan vectorPlan = null;
             if (scene == null) {
-                if (playback == null && doc.animated()) playback = new SvgRenderer.Playback(doc, key.width, key.height);
-                BufferedImage image = playback == null ? SvgRenderer.render(doc, key.width, key.height) : playback.frame(time);
-                updates.add(new Update(0, null, Pixels.of(image), null));
+                // 静态纯矢量与未走分层合成的纯矢量动画优先走 GPU 解析面积光栅化，避免 CPU 整图光栅与上传。
+                if (!software) vectorPlan = SvgVectorPlan.compile(doc, key.width, key.height, time);
+                if (vectorPlan == null) {
+                    if (playback == null && doc.animated()) playback = new SvgRenderer.Playback(doc, key.width, key.height);
+                    BufferedImage image = playback == null ? SvgRenderer.render(doc, key.width, key.height) : playback.frame(time);
+                    updates.add(new Update(0, null, Pixels.of(image), null));
+                }
             } else if (initial && !scene.atlas().pages().isEmpty()) {
                 // 首次光栅化在后台直接拼入图集缓冲区并转换 ABGR，减少渲染线程拷贝与纹理数量。
                 SvgAtlas atlas = scene.atlas();
@@ -230,7 +270,7 @@ public final class SvgCompositor implements AutoCloseable {
                 scene.forEachUpdate(initial, previous, time, (index, layer) -> updates.add(
                         new Update(index, layer, Pixels.of(layer.texture(time)), initial ? Pixels.of(layer.mask()) : null)));
             }
-            return new Frame(scene, playback, atlases, updates, time, (System.nanoTime() - start) / 1_000_000L);
+            return new Frame(scene, playback, atlases, updates, vectorPlan, time, (System.nanoTime() - start) / 1_000_000L);
         }
     }
 
@@ -280,7 +320,8 @@ public final class SvgCompositor implements AutoCloseable {
             return pixels + stagingPixels;
         }
 
-        boolean advanceUpload(int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
+        boolean advanceUpload(SvgVectorRasterizer vectorRasterizer, long frameNumber,
+                              int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
             try {
                 if (staging == null) {
                     if (pending == null || !pending.isDone()) return false;
@@ -295,9 +336,9 @@ public final class SvgCompositor implements AutoCloseable {
                     }
                 }
                 if (sprites.isEmpty()) {
-                    return stepInitialUpload(budgetPixels, budgetUploads, forceOne);
+                    return stepInitialUpload(vectorRasterizer, frameNumber, budgetPixels, budgetUploads, forceOne);
                 }
-                return stepIncrementalUpload(budgetPixels, budgetUploads, forceOne);
+                return stepIncrementalUpload(vectorRasterizer, frameNumber, budgetPixels, budgetUploads, forceOne);
             } catch (RuntimeException ex) {
                 discardStaging();
                 close();
@@ -314,7 +355,8 @@ public final class SvgCompositor implements AutoCloseable {
         }
 
         private static void validateShaders(Frame frame) {
-            if (frame.updates.stream().anyMatch(u -> u.mask != null) && !SvgQuad.clipSupported()
+            if (frame.vectorPlan != null && !SvgVectorRasterizer.supported()
+                    || frame.updates.stream().anyMatch(u -> u.mask != null) && !SvgQuad.clipSupported()
                     || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.strokeColor() != null) && !SvgQuad.strokeSupported()
                     || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.dash() != null) && !SvgGlow.dashSupported()
                     || frame.updates.stream().anyMatch(u -> u.layer != null && u.layer.sigma() > 0) && !SvgGlow.supported()) {
@@ -332,7 +374,18 @@ public final class SvgCompositor implements AutoCloseable {
             }
         }
 
-        private boolean stepInitialUpload(int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
+        private boolean stepInitialUpload(SvgVectorRasterizer vectorRasterizer, long frameNumber,
+                                          int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
+            if (staging.vectorPlan != null) {
+                int area = staging.vectorPlan.width() * staging.vectorPlan.height();
+                if (!forceOne && (budgetUploads[0] <= 0 || budgetPixels[0] < area)) return false;
+                stagingSprites.getFirst().rasterizeVector(vectorRasterizer, staging.vectorPlan, frameNumber);
+                stagingPixels += area;
+                budgetPixels[0] -= area;
+                budgetUploads[0]--;
+                commitInitial(staging);
+                return true;
+            }
             boolean progressed = false;
             while (stagingAtlasIndex < staging.atlases.size()) {
                 AtlasUpload upload = staging.atlases.get(stagingAtlasIndex);
@@ -382,8 +435,10 @@ public final class SvgCompositor implements AutoCloseable {
             scene = frame.scene;
             frameCache = scene == null ? null : scene.newFrame();
             playback = frame.playback;
-            software = scene == null;
-            pixels = software ? frame.updates.getFirst().paint.width * frame.updates.getFirst().paint.height : scene.pixels();
+            boolean vector = frame.vectorPlan != null;
+            software = scene == null && !vector;
+            pixels = vector ? frame.vectorPlan.width() * frame.vectorPlan.height()
+                    : (software ? frame.updates.getFirst().paint.width * frame.updates.getFirst().paint.height : scene.pixels());
             if (playback != null) pixels += playback.cachedPixels();
             lastTime = frame.time;
             intervalMs = 16;
@@ -393,8 +448,20 @@ public final class SvgCompositor implements AutoCloseable {
             stagingPixels = 0;
         }
 
-        private boolean stepIncrementalUpload(int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
+        private boolean stepIncrementalUpload(SvgVectorRasterizer vectorRasterizer, long frameNumber,
+                                              int[] budgetPixels, int[] budgetUploads, boolean forceOne) {
             Frame frame = staging;
+            if (frame.vectorPlan != null) {
+                int area = frame.vectorPlan.width() * frame.vectorPlan.height();
+                if (!forceOne && (budgetUploads[0] < 1 || budgetPixels[0] < area)) return false;
+                staging = null;
+                sprites.getFirst().rasterizeVector(vectorRasterizer, frame.vectorPlan, frameNumber);
+                budgetPixels[0] -= area;
+                budgetUploads[0]--;
+                lastTime = frame.time;
+                intervalMs = Math.clamp(frame.costMs * 2, 16, 100);
+                return true;
+            }
             // 同一时间点的局部重绘一起提交。剩余预算不足时保留旧帧，下一帧优先推进等待最久的整组。
             int area = 0;
             for (Update update : frame.updates) area += update.paint.width * update.paint.height;
@@ -438,6 +505,9 @@ public final class SvgCompositor implements AutoCloseable {
     private static final class Sprite implements AutoCloseable {
         final SvgScene.Layer layer;
         DynamicTexture paint, mask;
+        GpuTexture gpuPaint;
+        GpuTextureView gpuPaintView;
+        int paintWidth, paintHeight;
         SvgGlow glow;
         TextureSetup setup;
         float u0, v0, u1 = 1, v1 = 1;
@@ -455,10 +525,40 @@ public final class SvgCompositor implements AutoCloseable {
             this.v1 = slot.v1();
         }
 
+        void rasterizeVector(SvgVectorRasterizer rasterizer, SvgVectorPlan plan, long frameNumber) {
+            if (paint != null) {
+                paint.close();
+                paint = null;
+                setup = null;
+            }
+            if (gpuPaint == null || paintWidth != plan.width() || paintHeight != plan.height()) {
+                if (gpuPaintView != null) { gpuPaintView.close(); gpuPaintView = null; }
+                if (gpuPaint != null) { gpuPaint.close(); gpuPaint = null; }
+                var device = RenderSystem.getDevice();
+                int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
+                gpuPaint = device.createTexture("SVG vector", usage, GpuFormat.RGBA8_UNORM,
+                        plan.width(), plan.height(), 1, 1);
+                gpuPaintView = device.createTextureView(gpuPaint);
+                paintWidth = plan.width();
+                paintHeight = plan.height();
+                var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+                setup = TextureSetup.singleTexture(gpuPaintView, sampler);
+            }
+            rasterizer.rasterizeInto(plan, gpuPaint, gpuPaintView, frameNumber);
+        }
+
         void upload(Update update) {
             Pixels source = update.paint;
+            if (gpuPaint != null) {
+                if (gpuPaintView != null) { gpuPaintView.close(); gpuPaintView = null; }
+                gpuPaint.close();
+                gpuPaint = null;
+                setup = null;
+            }
             if (paint == null) {
                 paint = new DynamicTexture("SVG paint", source.width, source.height, false);
+                paintWidth = source.width;
+                paintHeight = source.height;
                 if (layer != null && layer.sigma() > 0) {
                     glow = new SvgGlow(source.width, source.height, layer.sigma(), layer.dash());
                 }
@@ -488,8 +588,7 @@ public final class SvgCompositor implements AutoCloseable {
 
         void draw(GuiGraphicsExtractor graphics, SvgScene.Frame frameCache, long time, int alpha) {
             if (layer == null) {
-                var image = paint.getPixels();
-                SvgQuad.submit(graphics, setup, 0, 0, image.getWidth(), image.getHeight(),
+                SvgQuad.submit(graphics, setup, 0, 0, paintWidth, paintHeight,
                         0, 0, 1, 1, null, alpha, null, 0xffffff, -1);
                 return;
             }
@@ -595,6 +694,8 @@ public final class SvgCompositor implements AutoCloseable {
             if (glow != null) glow.close();
             if (paint != null) paint.close();
             if (mask != null) mask.close();
+            if (gpuPaintView != null) gpuPaintView.close();
+            if (gpuPaint != null) gpuPaint.close();
         }
     }
 }

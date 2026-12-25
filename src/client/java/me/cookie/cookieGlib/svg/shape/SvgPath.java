@@ -12,6 +12,9 @@ public final class SvgPath {
     private static final int CUBIC = 1;
     private static final int QUADRATIC = 2;
     private static final double QUARTER_TURN = Math.PI / 2.0;
+    // 单条路径最大段数与测长展平步数上限，防止超长路径数据拖慢解析线程。
+    private static final int MAX_SEGMENTS = 16384;
+    private static final int MAX_LENGTH_STEPS = 100000;
 
     private SvgPath() {
     }
@@ -22,7 +25,12 @@ public final class SvgPath {
         if (author.length != 1 || author[0] <= 0) return 1;
         double length = 0, x = 0, y = 0, startX = 0, startY = 0;
         double[] point = new double[6];
-        for (PathIterator it = path.getPathIterator(null, .1); !it.isDone(); it.next()) {
+        var bounds = path.getBounds2D();
+        double span = Math.max(bounds.getWidth(), bounds.getHeight());
+        double flatness = Double.isFinite(span) ? Math.max(.1, span / 10000.0) : .1;
+        int steps = 0;
+        for (PathIterator it = path.getPathIterator(null, flatness); !it.isDone(); it.next()) {
+            if (++steps > MAX_LENGTH_STEPS) return 1;
             int type = it.currentSegment(point);
             if (type == PathIterator.SEG_MOVETO) {
                 startX = point[0];
@@ -54,30 +62,44 @@ public final class SvgPath {
         return path;
     }
 
+    public record Parsed(Path2D.Double path, int segments) {
+    }
+
     public static Path2D.Double points(String raw, boolean closed) {
+        return pointsDetailed(raw, closed).path();
+    }
+
+    public static Parsed pointsDetailed(String raw, boolean closed) {
         Path2D.Double path = new Path2D.Double();
-        if (raw == null) return path;
+        if (raw == null) return new Parsed(path, 0);
         SvgNumbers input = new SvgNumbers(raw);
-        while (!input.end()) {
+        int segments = 0;
+        while (!input.end() && segments < MAX_SEGMENTS) {
             double x = input.number();
             input.separator();
             double y = input.number();
             if (Double.isNaN(x) || Double.isNaN(y)) break;
             if (path.getCurrentPoint() == null) path.moveTo(x, y);
             else path.lineTo(x, y);
+            segments++;
             input.separator();
         }
         if (closed && path.getCurrentPoint() != null) path.closePath();
-        return path;
+        return new Parsed(path, segments);
     }
 
     public static Path2D.Double parse(String d) {
+        return parseDetailed(d).path();
+    }
+
+    public static Parsed parseDetailed(String d) {
         Path2D.Double path = new Path2D.Double();
         if (d == null || d.isBlank()) {
-            return path;
+            return new Parsed(path, 0);
         }
-        new Parser(d, path).run();
-        return path;
+        Parser parser = new Parser(d, path);
+        parser.run();
+        return new Parsed(path, parser.segments);
     }
 
     private static final class Parser {
@@ -93,6 +115,7 @@ public final class SvgPath {
         private double controlY;
         private int controlKind;
         private char command;
+        private int segments;
 
         Parser(String text, Path2D.Double path) {
             this.input = new SvgNumbers(text);
@@ -112,8 +135,9 @@ public final class SvgPath {
                     }
                     command = ch;
                 }
-                // 仅输出完整的路径段，遇到无效输入时保留此前解析成功的部分。
-                if (command == 0 || !apply(command)) return;
+                // 仅输出完整的路径段，遇到无效输入或达到段数上限时保留此前解析成功的部分。
+                if (command == 0 || segments >= MAX_SEGMENTS || !apply(command)) return;
+                segments++;
                 if (command == 'M') command = 'L';
                 else if (command == 'm') command = 'l';
             }

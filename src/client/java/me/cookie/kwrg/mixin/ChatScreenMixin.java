@@ -99,6 +99,8 @@ public class ChatScreenMixin {
     private void kwrg$afterMoveInHistory(int offset, CallbackInfo ci) {
         if (!this.kwrg$historyMoved) return;
         this.kwrg$historyMoved = false;
+        // 功能关闭时保留原版纯文本 [svg]，避免输入框出现无法渲染的私有区占位符。
+        if (!SvgInChatModule.enabled()) return;
         var recent = Minecraft.getInstance().gui.hud.getChat().getRecentChat();
         int size = recent.size();
         if (this.historyPos == size) {
@@ -128,7 +130,7 @@ public class ChatScreenMixin {
     @ModifyArg(method = "init", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/components/EditBox;setValue(Ljava/lang/String;)V"))
     private String kwrg$reopenDraft(String initial) {
-        return SvgImage.Draft.reopen(initial);
+        return SvgInChatModule.enabled() ? SvgImage.Draft.reopen(initial) : initial;
     }
 
     @Inject(method = "extractRenderState", at = @At(value = "INVOKE",

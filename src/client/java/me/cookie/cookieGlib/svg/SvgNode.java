@@ -18,6 +18,7 @@ public final class SvgNode {
     private final SvgViewBox viewBox;
     private final AffineTransform transform;
     private final Path2D path;
+    private final int pathSegments;
     private final String pathLength;
     private final double pathLengthScale;
     private final List<SvgNode> children = new ArrayList<>();
@@ -36,11 +37,13 @@ public final class SvgNode {
         this.viewBox = attributes.containsKey("viewbox")
                 ? SvgViewBox.parse(attribute("viewBox"), attribute("preserveAspectRatio")) : null;
         this.transform = SvgTransform.parse(attribute("transform"));
-        this.path = switch (tag) {
-            case "path" -> SvgPath.parse(attribute("d"));
-            case "polygon", "polyline" -> SvgPath.points(attribute("points"), "polygon".equals(tag));
+        SvgPath.Parsed parsed = switch (tag) {
+            case "path" -> SvgPath.parseDetailed(attribute("d"));
+            case "polygon", "polyline" -> SvgPath.pointsDetailed(attribute("points"), "polygon".equals(tag));
             default -> null;
         };
+        this.path = parsed == null ? null : parsed.path();
+        this.pathSegments = parsed == null ? 0 : parsed.segments();
         pathLength = attribute("pathLength");
         pathLengthScale = SvgPath.lengthScale(path, pathLength);
     }
@@ -70,6 +73,11 @@ public final class SvgNode {
     /** 仅用于内部只读绘制，避免重复克隆大型路径；调用方不得修改返回路径。 */
     public Path2D readPath() {
         return path == null || path.getCurrentPoint() == null ? null : path;
+    }
+
+    /** 返回路径/折线解析出的几何段数，用于单帧光栅化安全预算统计。 */
+    public int pathSegments() {
+        return pathSegments;
     }
 
     /** 返回路径边界副本，首次查询后缓存结果。 */

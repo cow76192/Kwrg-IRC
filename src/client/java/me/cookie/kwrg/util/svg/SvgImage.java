@@ -29,6 +29,8 @@ public final class SvgImage {
 
     public static final class Draft {
         private static final String DATA_URL_PREFIX = "data:image/svg+xml";
+        // 允许剪贴板里的 Data URI（Base64 或百分号编码）承载完整的 MAX_SOURCE 大小 SVG。
+        private static final int MAX_DATA_URL_CHARS = SvgParser.MAX_SOURCE * 2;
 
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
         private static final Map<Character, SvgImage> images = new HashMap<>();
@@ -203,13 +205,16 @@ public final class SvgImage {
             if (copied != null && copied.text().equals(text)) return true;
 
             String value = text.trim();
-            if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {
+            if (value.isEmpty() || value.length() > MAX_DATA_URL_CHARS) {
                 return false;
             }
 
             // 不为长按连发复制整份剪贴板，也不要把普通的版本说明或讨论 <svg> 的聊天文本当作图片。
-            if (value.startsWith("v1:H4sI")) return true;
+            if (value.startsWith("v1:H4sI")) return value.length() <= MAX_PAYLOAD_CHARS + 3;
             if (dataUrlComma(value) >= 0) return true;
+            if (value.length() > SvgParser.MAX_SOURCE) {
+                return false;
+            }
             if (!((value.startsWith("<") || value.startsWith("\uFEFF<")) && value.endsWith(">"))) {
                 return false;
             }
@@ -309,6 +314,13 @@ public final class SvgImage {
 
         private static int svgStart(String value) {
             for (int i = value.indexOf('<'); i >= 0; i = value.indexOf('<', i + 1)) {
+                // 跳过根标签前的 XML 注释，防止注释中提及 <svg> 截断正文。
+                if (value.startsWith("<!--", i)) {
+                    int end = value.indexOf("-->", i + 4);
+                    if (end < 0) return -1;
+                    i = end + 2;
+                    continue;
+                }
                 if (!value.regionMatches(true, i, "<svg", 0, 4) || i + 4 >= value.length()) continue;
                 char next = value.charAt(i + 4);
                 if (Character.isWhitespace(next) || next == '>' || next == '/') return i;
@@ -322,7 +334,7 @@ public final class SvgImage {
             }
 
             String value = text.trim();
-            if (value.isEmpty() || value.length() > MAX_PAYLOAD_CHARS) {
+            if (value.isEmpty() || value.length() > MAX_DATA_URL_CHARS) {
                 return null;
             }
 
@@ -332,8 +344,10 @@ public final class SvgImage {
                     String meta = value.substring(DATA_URL_PREFIX.length(), comma);
                     String payload = value.substring(comma + 1);
                     if (isBase64DataUrl(meta)) {
-                        // 允许 Base64 中包含换行或空白，同时保持严格字符校验。
-                        byte[] bytes = Base64.getDecoder().decode(stripAsciiWhitespace(payload));
+                        // 允许 Base64 中包含换行或空白，解码前先按最大源码字节数拦截超长输入。
+                        String cleaned = stripAsciiWhitespace(payload);
+                        if (cleaned.length() > ((SvgParser.MAX_SOURCE + 2) / 3) * 4) return null;
+                        byte[] bytes = Base64.getDecoder().decode(cleaned);
                         if (bytes.length > SvgParser.MAX_SOURCE) return null;
                         return of(new String(bytes, StandardCharsets.UTF_8));
                     }
@@ -342,6 +356,9 @@ public final class SvgImage {
 
                 if (value.startsWith("v1:")) {
                     return decode(value);
+                }
+                if (value.length() > SvgParser.MAX_SOURCE) {
+                    return null;
                 }
                 int start = svgStart(value);
                 if (start >= 0) return of(value.substring(start));
@@ -487,7 +504,13 @@ public final class SvgImage {
             try (GZIPOutputStream out = new GZIPOutputStream(buffer)) {
                 out.write(raw);
             }
-            return "v1:" + Base64.getEncoder().encodeToString(buffer.toByteArray());
+            String body = Base64.getEncoder().encodeToString(buffer.toByteArray());
+            if (body.length() > MAX_PAYLOAD_CHARS) {
+                throw new IllegalArgumentException("payload too large");
+            }
+            return "v1:" + body;
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
             throw new IllegalArgumentException("payload encode failed", e);
         }

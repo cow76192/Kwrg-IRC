@@ -29,6 +29,7 @@ public final class SvgChatRenderer {
     private static final int INDENT = 4;
     private static final System.Logger LOGGER = System.getLogger("kwrg-svg");
     private static boolean reportedDrawError;
+    private static Boolean lastEnabled;
     // 光栅化可能占满两个线程，收件解码独立执行，仍由消息队列限制在途任务数。
     private static final SvgCompositor COMPOSITOR = new SvgCompositor(Executors.newFixedThreadPool(2,
             Thread.ofPlatform().daemon().name("kwrg-svg-raster-", 0).factory()));
@@ -53,6 +54,7 @@ public final class SvgChatRenderer {
         ACTIVE.clear();
         SvgImage.Draft.clearSession();
         reportedDrawError = false;
+        lastEnabled = null;
         COMPOSITOR.close();
     }
 
@@ -82,7 +84,7 @@ public final class SvgChatRenderer {
     }
 
     public static boolean hasImages(GuiMessage message) {
-        return ACTIVE.containsKey(message.content());
+        return SvgInChatModule.enabled() && ACTIVE.containsKey(message.content());
     }
 
     private static SvgChatLayout size(Minecraft mc) {
@@ -112,12 +114,30 @@ public final class SvgChatRenderer {
 
     /** 聊天记录、灵动岛和输入栏共享上传预算，必须在提交任何一处的绘制指令之前推进。 */
     public static void beginFrame() {
+        boolean enabled = SvgInChatModule.enabled();
+        if (lastEnabled != null && lastEnabled != enabled) {
+            // 开关状态切换时立即释放旧纹理并重排聊天行，避免关闭后残留图片或大段空白占位行。
+            if (!enabled && COMPOSITOR.hasWork()) COMPOSITOR.close();
+            if (!ACTIVE.isEmpty()) refreshChat();
+        }
+        lastEnabled = enabled;
+        if (!enabled) {
+            if (COMPOSITOR.hasWork()) COMPOSITOR.close();
+            return;
+        }
         if (SvgImage.Draft.has() || !ACTIVE.isEmpty() || COMPOSITOR.hasWork()) COMPOSITOR.beginFrame();
+    }
+
+    private static void refreshChat() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.gui != null && mc.gui.hud != null) {
+            mc.gui.hud.getChat().rescaleChat();
+        }
     }
 
     public static void draw(GuiGraphicsExtractor graphics, Minecraft mc, List<GuiMessage.Line> trimmed,
                             int scrollPos, int linesPerPage, int guiTicks, boolean foreground) {
-        if (ACTIVE.isEmpty()) return;
+        if (!SvgInChatModule.enabled() || ACTIVE.isEmpty()) return;
         int visible = Math.min(trimmed.size() - scrollPos, linesPerPage);
         if (visible <= 0) return;
         float scale = mc.options.chatScale().get().floatValue();
@@ -150,6 +170,7 @@ public final class SvgChatRenderer {
 
     private static void drawImage(GuiGraphicsExtractor graphics, SvgImage image, int x, int y, int width,
                                   int height, int alpha, long now, float scale) {
+        if (!SvgInChatModule.enabled()) return;
         try {
             COMPOSITOR.draw(graphics, image.document(), x, y, width, height, alpha,
                     image.animated() ? image.elapsed(now) : 0, scale);
@@ -180,7 +201,7 @@ public final class SvgChatRenderer {
     }
 
     public static void drawDraft(GuiGraphicsExtractor graphics, Minecraft mc, EditBox input) {
-        if (!SvgImage.Draft.has() || !input.isVisible()) return;
+        if (!SvgInChatModule.enabled() || !SvgImage.Draft.has() || !input.isVisible()) return;
         String value = input.getValue();
         int first = ((EditBoxAccessor) input).kwrg$getDisplayPos();
         var font = mc.fontFilterFishy;

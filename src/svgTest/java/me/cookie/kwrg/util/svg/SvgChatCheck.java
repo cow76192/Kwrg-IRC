@@ -2,11 +2,15 @@ package me.cookie.kwrg.util.svg;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import me.cookie.cookieGlib.svg.SvgParser;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.util.ChatTextCheck;
 import me.cookie.kwrg.util.svg.render.SvgChatLayout;
 import me.cookie.kwrg.util.svg.render.SvgIslandLayout;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Base64;
 import java.util.List;
 
 public final class SvgChatCheck {
@@ -31,6 +35,7 @@ public final class SvgChatCheck {
     }
 
     private static void draft() {
+        check(new SvgInChatModule.Settings().svgInChat, "聊天内 SVG 功能默认开启");
         check(!SvgImage.Draft.looksLikeSvg("普通聊天 :smile:") && !SvgImage.Draft.looksLikeSvg("v1: 版本说明")
                 && !SvgImage.Draft.looksLikeSvg("关于 <svg> 标签的说明")
                 && !SvgImage.Draft.looksLikeSvg("try <svg></svg>")
@@ -49,6 +54,28 @@ public final class SvgChatCheck {
         SvgImage b64 = SvgImage.Draft.fromClipboard(wrappedBase64);
         check(a != null && b != null && pct != null && pct.source().contains("calc(1+2)") && b64 != null,
                 "剪贴板支持原始、百分号编码与换行 Base64 的 SVG Data URI");
+
+        // 超过 128KiB 的矢量化 SVG（含 XML 声明、提及 <svg> 的注释以及 Base64 Data URI）应可正常识别、粘贴并编码。
+        StringBuilder largeVector = new StringBuilder(140_000);
+        largeVector.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- traced <svg> by VTracer -->\n");
+        largeVector.append("<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\">");
+        String pathRow = "<path d=\"M0 0 C50 0 150 0 200 0 C200 50 200 150 200 200 C150 200 50 200 0 200 Z \" fill=\"#F2E6C3\" transform=\"translate(0,0)\"/>";
+        for (int i = 0; i < 1050; i++) largeVector.append(pathRow);
+        largeVector.append("</svg>");
+        String rawLarge = largeVector.toString();
+        String b64Large = "data:image/svg+xml;base64,"
+                + Base64.getEncoder().encodeToString(rawLarge.getBytes(StandardCharsets.UTF_8));
+        check(rawLarge.length() > 128_000 && SvgImage.Draft.looksLikeSvg(rawLarge) && SvgImage.Draft.looksLikeSvg(b64Large),
+                "大型矢量化 SVG 与其 Base64 Data URI 均被剪贴板识别");
+        SvgImage pastedLarge = SvgImage.Draft.fromClipboard(rawLarge);
+        SvgImage pastedLargeB64 = SvgImage.Draft.fromClipboard(b64Large);
+        check(pastedLarge != null && pastedLargeB64 != null
+                && pastedLarge.source().startsWith("<svg ")
+                && SvgImage.decode(SvgImage.encode(pastedLarge.source())).source().equals(pastedLarge.source()),
+                "大型矢量化 SVG 支持原始文本、Base64 Data URI 粘贴与 GZIP+Base64 往返");
+        check(!SvgImage.Draft.looksLikeSvg("<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>")
+                && SvgImage.Draft.fromClipboard("<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>") == null,
+                "超过源码上限的原始 SVG 被剪贴板拦截");
         String first = SvgImage.Draft.put(a, "左右");
         String second = SvgImage.Draft.put(b, "左" + first + "右");
         check(first.length() == 1 && second.length() == 1 && !first.equals(second), "独立的单字符图片");
@@ -251,7 +278,11 @@ public final class SvgChatCheck {
         }
 
         // 多字节 UTF-8 源码在发送端 of()/encode() 与接收端 decode() 遵循同一字节上限。
-        String oversizedUtf8 = "<svg viewBox='0 0 10 10'><title>" + "汉".repeat(25000) + "</title><rect width='10' height='10'/></svg>";
+        String oversizedUtf8 = "<svg viewBox='0 0 10 10'><title>"
+                + "汉".repeat(SvgParser.MAX_SOURCE / 3 + 100) + "</title><rect width='10' height='10'/></svg>";
+        check(oversizedUtf8.length() < SvgParser.MAX_SOURCE
+                && oversizedUtf8.getBytes(StandardCharsets.UTF_8).length > SvgParser.MAX_SOURCE,
+                "多字节用例字符数未超上限但 UTF-8 字节数超上限");
         for (Runnable checkSize : List.<Runnable>of(() -> SvgImage.of(oversizedUtf8), () -> SvgImage.encode(oversizedUtf8))) {
             try {
                 checkSize.run();

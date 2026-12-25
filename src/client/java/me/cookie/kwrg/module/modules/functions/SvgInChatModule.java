@@ -10,7 +10,7 @@ public class SvgInChatModule extends Module {
     public static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class);
 
     public static final class Settings {
-        public boolean svgInChat = false;
+        public boolean svgInChat = true;
     }
 
     public SvgInChatModule() {

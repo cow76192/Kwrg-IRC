@@ -22,10 +22,15 @@ import java.util.Map;
 
 public final class SvgParser {
 
-    public static final int MAX_SOURCE = 65536;
+    public static final int MAX_SOURCE = 524288;
     public static final int MAX_NODES = 4000;
     public static final int MAX_DEPTH = 48;
     public static final int MAX_ATTRIBUTE = 8192;
+    // 矢量化图形的 path/polygon/polyline 几何数据较长且为线性扫描，单独放宽属性长度上限。
+    public static final int MAX_PATH_ATTRIBUTE = 65536;
+    // 放宽源码上限后仍严格限制样式表与文本总字符数，避免 CSS 解析和字形排版被大文档放大。
+    public static final int MAX_STYLE_CHARS = 65536;
+    public static final int MAX_TEXT_CHARS = 16384;
 
     private static final String SVG = "http://www.w3.org/2000/svg";
     private static final String XLINK = "http://www.w3.org/1999/xlink";
@@ -84,6 +89,8 @@ public final class SvgParser {
         private int elements;
         private int depth;
         private int skipped;
+        private int styleChars;
+        private int textChars;
         private boolean animated;
         private final Map<String, SvgCssAnimation.Keyframes> definitions = new HashMap<>();
         private final java.util.Set<String> shorthands = new java.util.HashSet<>();
@@ -132,13 +139,18 @@ public final class SvgParser {
             Map<String, String> attributes = new HashMap<>();
             for (int i = 0; i < raw.getLength(); i++) {
                 String value = raw.getValue(i);
-                if (value.length() > MAX_ATTRIBUTE) throw new IllegalArgumentException("svg attribute too long");
                 String namespace = raw.getURI(i);
                 String name = raw.getLocalName(i);
                 if (namespace.isEmpty()) {
-                    attributes.put(name.toLowerCase(Locale.ROOT), value);
+                    String attrName = name.toLowerCase(Locale.ROOT);
+                    int limit = isPathGeometryAttribute(tag, attrName) ? MAX_PATH_ATTRIBUTE : MAX_ATTRIBUTE;
+                    if (value.length() > limit) throw new IllegalArgumentException("svg attribute too long");
+                    attributes.put(attrName, value);
                 } else if (XLINK.equals(namespace) && "href".equals(name)) {
+                    if (value.length() > MAX_ATTRIBUTE) throw new IllegalArgumentException("svg attribute too long");
                     attributes.putIfAbsent("href", value);
+                } else if (value.length() > MAX_ATTRIBUTE) {
+                    throw new IllegalArgumentException("svg attribute too long");
                 }
             }
             SvgNode node = new SvgNode(tag, attributes);
@@ -159,9 +171,25 @@ public final class SvgParser {
             stack.push(new Frame(node, new StringBuilder()));
         }
 
+        private static boolean isPathGeometryAttribute(String tag, String attrName) {
+            return ("path".equals(tag) && "d".equals(attrName))
+                    || (("polygon".equals(tag) || "polyline".equals(tag)) && "points".equals(attrName));
+        }
+
         @Override
         public void characters(char[] chars, int start, int length) {
-            if (skipped == 0 && !stack.isEmpty()) stack.peek().text.append(chars, start, length);
+            if (skipped != 0 || stack.isEmpty()) return;
+            Frame top = stack.peek();
+            String tag = top.node.tag();
+            if ("style".equals(tag)) {
+                styleChars += length;
+                if (styleChars > MAX_STYLE_CHARS) throw new IllegalArgumentException("svg style too large");
+                top.text.append(chars, start, length);
+            } else if (top.node.isTextElement()) {
+                textChars += length;
+                if (textChars > MAX_TEXT_CHARS) throw new IllegalArgumentException("svg text too large");
+                top.text.append(chars, start, length);
+            }
         }
 
         @Override
@@ -179,8 +207,6 @@ public final class SvgParser {
                     }
                 } else if (frame.node.isTextElement()) {
                     frame.flushText();
-                } else if (!frame.text.isEmpty()) {
-                    frame.node.text(frame.text.toString().trim());
                 }
             }
         }

@@ -29,6 +29,7 @@ public final class SvgStyle {
         String text = stripComments(css);
         blocks(text, (group, body) -> {
             if (group.startsWith("@keyframes") && group.length() > 10 && Character.isWhitespace(group.charAt(10))) {
+                if (definitions.size() >= MAX_RULES) return;
                 String name = group.substring(10).trim();
                 var frames = new SvgCssAnimation.Keyframes();
                 blocks(body, (offsets, values) -> frames.add(offsets, parseDeclarations(values)));

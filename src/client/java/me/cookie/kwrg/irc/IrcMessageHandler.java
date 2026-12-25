@@ -476,7 +476,7 @@ public class IrcMessageHandler {
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
 
-        if (message == null || message.images().isEmpty()) {
+        if (message == null || message.images().isEmpty() || !SvgInChatModule.enabled()) {
             ChatNotifier.sendAnimatedInChatScreen(segments);
         } else {
             SvgChatRenderer.sendMessage(message, segments, bodyIndex);

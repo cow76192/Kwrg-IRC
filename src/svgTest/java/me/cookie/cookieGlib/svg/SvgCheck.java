@@ -5,6 +5,7 @@ import me.cookie.cookieGlib.svg.render.SvgAtlas;
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import me.cookie.cookieGlib.svg.render.SvgDashPath;
 import me.cookie.cookieGlib.svg.render.SvgScene;
+import me.cookie.cookieGlib.svg.render.SvgVectorPlan;
 import me.cookie.cookieGlib.svg.shape.SvgPath;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
 import java.awt.geom.Point2D;
@@ -88,6 +89,8 @@ public final class SvgCheck {
         softwarePlayback();
         animatedStrokes();
         unifiedMixedPipeline();
+        largeVectorPathsAndBudget();
+        gpuVectorRasterPlan();
         SvgChatCheck.run();
     }
 
@@ -103,6 +106,11 @@ public final class SvgCheck {
         invalid("<svg>" + "<g>".repeat(SvgParser.MAX_DEPTH + 1) + "</g>".repeat(SvgParser.MAX_DEPTH + 1) + "</svg>");
         invalid("<svg>" + "<g/>".repeat(SvgParser.MAX_NODES) + "</svg>");
         invalid("<svg id='" + "a".repeat(SvgParser.MAX_ATTRIBUTE + 1) + "'/>");
+        invalid("<svg><rect d='" + "a".repeat(SvgParser.MAX_ATTRIBUTE + 1) + "'/></svg>");
+        invalid("<svg><path style='" + " ".repeat(SvgParser.MAX_ATTRIBUTE + 1) + "'/></svg>");
+        invalid("<svg><path d='M0 0" + " L1 1".repeat(SvgParser.MAX_PATH_ATTRIBUTE / 5 + 2) + "'/></svg>");
+        invalid("<svg><style>" + " ".repeat(SvgParser.MAX_STYLE_CHARS + 1) + "</style></svg>");
+        invalid("<svg><text>" + "a".repeat(SvgParser.MAX_TEXT_CHARS + 1) + "</text></svg>");
         invalid("<svg/>" + " ".repeat(SvgParser.MAX_SOURCE));
     }
 
@@ -3735,6 +3743,124 @@ public final class SvgCheck {
                 </svg>""");
         pixel(SvgRenderer.render(discBy, 100, 100, 150, false, false), 10, 50, 0xffff0000);
         pixel(SvgRenderer.render(discBy, 100, 100, 300, false, false), 60, 50, 0xffff0000);
+    }
+
+    private static void largeVectorPathsAndBudget() {
+        // 1. 超过旧 64KiB 源码上限和旧 8KiB 属性上限的 VTracer 风格大型矢量化 SVG（无 viewBox，仅 width/height）。
+        StringBuilder longPath = new StringBuilder(12000);
+        longPath.append("M0 0 C50 0 150 0 200 0 C200 50 200 150 200 200 C150 200 50 200 0 200");
+        for (int i = 0; i < 600; i++) {
+            longPath.append(" C0 ").append(200 - (i % 10)).append(" 0 ").append(100 + (i % 10)).append(" 0 0");
+        }
+        longPath.append(" Z ");
+        check(longPath.length() > SvgParser.MAX_ATTRIBUTE && longPath.length() < SvgParser.MAX_PATH_ATTRIBUTE,
+                "测试路径长度应介于通用属性上限与路径属性上限之间");
+
+        StringBuilder vector = new StringBuilder(140_000);
+        vector.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Generator: visioncortex VTracer -->\n");
+        vector.append("<svg version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\">\n");
+        vector.append("<path d=\"").append(longPath).append("\" fill=\"#F2E6C3\" transform=\"translate(0,0)\"/>\n");
+        String tile = "M0 0 C20 0 40 0 60 0 C60 20 60 40 60 60 C40 60 20 60 0 60 C0 40 0 20 0 0 Z ";
+        for (int i = 0; i < 1200; i++) {
+            String fill = i == 1199 ? "#FF0000" : "#112233";
+            int tx = i == 1199 ? 70 : (i % 10);
+            int ty = i == 1199 ? 70 : (i % 10);
+            vector.append("<path d=\"").append(tile).append("\" fill=\"").append(fill)
+                    .append("\" transform=\"translate(").append(tx).append(",").append(ty).append(")\"/>\n");
+        }
+        vector.append("</svg>");
+        check(vector.length() > 130_000 && vector.length() < SvgParser.MAX_SOURCE, "大型矢量化文档超过 128KiB");
+
+        var doc = SvgParser.parse(vector.toString());
+        double[] box = SvgRenderer.intrinsicBox(doc);
+        check(box[2] == 200 && box[3] == 200, "无 viewBox 的矢量化 SVG 使用固定宽高作为逻辑视口");
+        BufferedImage rendered = SvgRenderer.render(doc, 200, 200);
+        pixel(rendered, 100, 100, 0xffff0000);
+        pixel(rendered, 190, 190, 0xfff2e6c3);
+
+        // 2. <polygon points> 同样允许超过 8KiB。
+        StringBuilder poly = new StringBuilder(10000);
+        poly.append("0,0 100,0 ");
+        for (int i = 0; i < 1200; i++) {
+            poly.append("100,").append(i % 100).append(" ");
+        }
+        poly.append("100,100 0,100");
+        check(poly.length() > SvgParser.MAX_ATTRIBUTE, "多边形 points 测试超过 8KiB");
+        var polyDoc = SvgParser.parse("<svg viewBox='0 0 100 100'><polygon points='" + poly + "' fill='#00ff00'/></svg>");
+        pixel(SvgRenderer.render(polyDoc, 20, 20), 10, 10, 0xff00ff00);
+
+        // 3. 单帧路径段预算必须拦截 <use> 反复展开超复杂路径，避免光栅线程被长时间占满。
+        StringBuilder dense = new StringBuilder(30000);
+        dense.append("M0 0");
+        for (int i = 0; i < 1500; i++) {
+            dense.append(" L").append((i * 7) % 100).append(" ").append((i * 11) % 100);
+        }
+        dense.append(" L100 100 L0 100 Z");
+        String useSpam = "<svg viewBox='0 0 100 100'><defs><path id='p' d='" + dense
+                + "' fill='blue'/></defs>" + "<use href='#p'/>".repeat(400)
+                + "<rect x='80' y='80' width='20' height='20' fill='red'/></svg>";
+        long startNs = System.nanoTime();
+        BufferedImage bounded = SvgRenderer.render(SvgParser.parse(useSpam), 100, 100);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        check(elapsedMs < 3000, "重复展开大型路径时单帧路径段预算应快速收敛，实测 " + elapsedMs + "ms");
+        pixel(bounded, 90, 90, 0xffff0000);
+    }
+
+    private static void gpuVectorRasterPlan() {
+        // 1. 纯矢量图形（互不相交的多图形合入同批次、四通道保序、支持 evenodd 与描边轮廓展开）。
+        var disjoint = SvgParser.parse("""
+                <svg width="200" height="200">
+                  <rect x="0" y="0" width="20" height="20" fill="#ff0000"/>
+                  <rect x="40" y="0" width="20" height="20" fill="#00ff00"/>
+                  <rect x="80" y="0" width="20" height="20" fill="#0000ff"/>
+                  <rect x="120" y="0" width="20" height="20" fill="#ffff00"/>
+                  <rect x="160" y="0" width="20" height="20" fill="#00ffff"/>
+                  <path d="M10 40 H90 V120 H10 Z M30 60 H70 V100 H30 Z" fill="#123456" fill-rule="evenodd"
+                        stroke="#abcdef" stroke-width="4" stroke-dasharray="10 4"/>
+                </svg>""");
+        SvgVectorPlan plan = SvgVectorPlan.compile(disjoint, 200, 200);
+        check(plan != null && plan.batches().size() == 1 && plan.shapeCount() == 7 && plan.edgeCount() > 12,
+                "互不相交矢量图形与带描边路径应合批为单个 GPU 矢量光栅批次");
+
+        // 2. 五层完全重叠图形按四通道拆分至 2 个批次以维持严格绘制顺序。
+        var stacked = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <rect width="100" height="100" fill="#111111"/>
+                  <rect width="100" height="100" fill="#222222"/>
+                  <rect width="100" height="100" fill="#333333"/>
+                  <rect width="100" height="100" fill="#444444"/>
+                  <rect width="100" height="100" fill="#555555"/>
+                </svg>""");
+        SvgVectorPlan stackedPlan = SvgVectorPlan.compile(stacked, 100, 100);
+        check(stackedPlan != null && stackedPlan.batches().size() == 2 && stackedPlan.shapeCount() == 5,
+                "五层重叠图形应拆分为 2 个四通道批次保序");
+
+        // 3. 含渐变、滤镜、蒙版、文字、分组半透明或旋转视口裁剪时安全返回 null 回退软件渲染。
+        for (String fallback : new String[]{
+                "<svg viewBox='0 0 10 10'><defs><linearGradient id='g'><stop stop-color='red'/></linearGradient></defs><rect width='10' height='10' fill='url(#g)'/></svg>",
+                "<svg viewBox='0 0 10 10'><defs><filter id='f'><feGaussianBlur stdDeviation='1'/></filter></defs><rect width='10' height='10' filter='url(#f)'/></svg>",
+                "<svg viewBox='0 0 10 10'><text x='1' y='8'>hi</text></svg>",
+                "<svg viewBox='0 0 10 10'><g opacity='0.5'><rect width='6' height='6'/><rect x='2' y='2' width='6' height='6'/></g></svg>",
+                "<svg viewBox='0 0 20 20'><g transform='rotate(20)'><svg width='10' height='10'><rect width='10' height='10'/></svg></g></svg>"
+        }) {
+            check(SvgVectorPlan.compile(SvgParser.parse(fallback), 20, 20) == null,
+                    "不支持的合成特性应安全回退软件渲染: " + fallback);
+        }
+
+        // 4. CSS 动画动态降低分组透明度时也须正确回退软件渲染。
+        var cssGroupOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 20 20">
+                  <style>@keyframes fade { from { opacity: 1; } to { opacity: 0.4; } } .f { animation: fade 1s linear forwards; }</style>
+                  <g class="f"><rect width="10" height="10" fill="red"/><rect x="5" y="5" width="10" height="10" fill="blue"/></g>
+                </svg>""");
+        check(SvgVectorPlan.compile(cssGroupOpacity, 20, 20, 0L) != null, "CSS 分组动画在 opacity=1 帧可走 GPU 矢量光栅");
+        check(SvgVectorPlan.compile(cssGroupOpacity, 20, 20, 500L) == null, "CSS 分组动画在 opacity<1 帧应回退软件孤立分组");
+
+        // 5. 静态图复用规则：允许同比例大图供预览与缩略图直接复用，拒绝放大或拉伸变形。
+        check(SvgRenderer.canReuseStaticRaster(594, 333, 198, 111, 960, 540), "已烘焙的聊天大图可供同比例预览直接复用");
+        check(SvgRenderer.canReuseStaticRaster(15, 8, 320, 180, 594, 333), "已烘焙的预览图可供同比例输入框缩略图直接复用");
+        check(!SvgRenderer.canReuseStaticRaster(960, 540, 320, 180, 594, 333), "较小预览图不得放大复用到更大聊天图");
+        check(!SvgRenderer.canReuseStaticRaster(320, 240, 320, 240, 960, 540), "宽高比不一致时不得拉伸复用");
     }
 
     private static int maxAlpha(BufferedImage image, int x0, int y0, int x1, int y1) {

@@ -60,7 +60,7 @@ public final class SvgRenderer {
             "lineargradient", "radialgradient", "pattern", "marker", "symbol", "script", "foreignobject"
     );
 
-    private static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg", "symbol");
+    static final Set<String> CONTAINERS = Set.of("g", "a", "switch", "svg", "symbol");
     private static final String SVG11_FEATURE_PREFIX = "http://www.w3.org/TR/SVG11/feature#";
     private static final Set<String> SUPPORTED_SVG11_FEATURES = Set.of(
             "SVG", "SVG-static", "CoreAttribute", "Structure", "BasicStructure",
@@ -70,18 +70,20 @@ public final class SvgRenderer {
             "Filter", "BasicFilter", "Gradient", "Pattern", "Animation", "XlinkAttribute"
     );
     private static final float MAX_BOX = 8192.0f;
-    private static final int MAX_NESTING = 40;
+    static final int MAX_NESTING = 40;
     private static final int MAX_IMAGE_SIDE = 1024;
     private static final int MAX_RASTER_SIDE = 1024;
     private static final long MAX_IMAGE_PIXELS = 1048576L;
     private static final long MAX_DECODED_PIXELS = 4 * MAX_IMAGE_PIXELS;
     // 只计同时存活的嵌套离屏缓冲，同级图层合成后立即归还预算。
     private static final long MAX_LIVE_LAYER_PIXELS = 12 * MAX_IMAGE_PIXELS;
-    private static final int MAX_USE_EXPANSIONS = 4096;
+    static final int MAX_USE_EXPANSIONS = 4096;
     private static final int MAX_MASK_APPLICATIONS = 64;
     private static final int MAX_PATTERNS = 32;
     private static final int MAX_DASH_STEPS_PER_STROKE = 8192;
     private static final int MAX_DASH_STEPS_PER_FRAME = 65536;
+    // 单帧路径段绘制预算，防止 <use>/<pattern>/<clipPath> 反复展开大型复杂路径耗尽光栅线程。
+    private static final int MAX_PATH_SEGMENTS_PER_FRAME = 32768;
 
     private record ResourceKey(SvgNode node, double viewportWidth, double viewportHeight) {}
     private record PatternKey(SvgNode node, double viewportWidth, double viewportHeight,
@@ -92,6 +94,7 @@ public final class SvgRenderer {
     private static final ThreadLocal<FrameResources> RESOURCES = ThreadLocal.withInitial(FrameResources::new);
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<int[]> PATH_SEGMENTS = ThreadLocal.withInitial(() -> new int[1]);
 
     private static final ThreadLocal<Boolean> SKIP_ANIMATION = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<int[]> DEVICE = ThreadLocal.withInitial(() -> new int[]{1024, 1024});
@@ -109,6 +112,17 @@ public final class SvgRenderer {
         double scale = Math.min(guiScale * displayScale, (double) MAX_RASTER_SIDE / Math.max(width, height));
         return new RasterSize(Math.max(1, (int) Math.round(width * scale)),
                 Math.max(1, (int) Math.round(height * scale)));
+    }
+
+    /** 判断已烘焙的静态纹理是否可供同比例较小视口直接复用（不放大、不拉伸变形）。 */
+    public static boolean canReuseStaticRaster(int targetW, int targetH, int logicalW, int logicalH,
+                                               int cachedW, int cachedH) {
+        if (cachedW < targetW || cachedH < targetH || logicalW < 1 || logicalH < 1 || cachedW < 1 || cachedH < 1) {
+            return false;
+        }
+        double logicalRatio = (double) logicalW / logicalH;
+        double cachedRatio = (double) cachedW / cachedH;
+        return Math.abs(cachedRatio - logicalRatio) <= 0.02 * logicalRatio;
     }
 
     /**
@@ -187,18 +201,20 @@ public final class SvgRenderer {
             pixels += size;
         }
 
-        // 命中缓存时也要扣除引用、蒙版、虚线与滤镜预算，不能改变后续节点的渲染预算。
-        private record Budget(int uses, int masks, int dashes, int filterPrimitives, long filterPixelOps) {
+        // 命中缓存时也要扣除引用、蒙版、虚线、路径段与滤镜预算，不能改变后续节点的渲染预算。
+        private record Budget(int uses, int masks, int dashes, int pathSegments, int filterPrimitives, long filterPixelOps) {
             static Budget current() {
                 SvgFilter.Budget filter = SvgFilter.currentBudget();
                 return new Budget(USE_EXPANSIONS.get()[0], MASK_APPLIES.get()[0], DASH_STEPS.get()[0],
-                        filter == null ? 0 : filter.primitives(), filter == null ? 0L : filter.pixelOps());
+                        PATH_SEGMENTS.get()[0], filter == null ? 0 : filter.primitives(),
+                        filter == null ? 0L : filter.pixelOps());
             }
 
             void restore() {
                 USE_EXPANSIONS.get()[0] = uses;
                 MASK_APPLIES.get()[0] = masks;
                 DASH_STEPS.get()[0] = dashes;
+                PATH_SEGMENTS.get()[0] = pathSegments;
                 SvgFilter.Budget filter = SvgFilter.currentBudget();
                 if (filter != null) filter.restore(filterPrimitives, filterPixelOps);
             }
@@ -214,6 +230,7 @@ public final class SvgRenderer {
         if (!skipAnimation && document.animated()) RESOURCES.get().stops = new SvgPaint.StopSampler(timeMs);
         USE_EXPANSIONS.get()[0] = 0;
         MASK_APPLIES.get()[0] = 0;
+        PATH_SEGMENTS.get()[0] = 0;
 
         int safeWidth = image.getWidth();
         int safeHeight = image.getHeight();
@@ -294,6 +311,7 @@ public final class SvgRenderer {
 
         USE_EXPANSIONS.get()[0] = 0;
         MASK_APPLIES.get()[0] = 0;
+        PATH_SEGMENTS.get()[0] = 0;
         DASH_STEPS.set(new int[1]);
         PATTERNS.set(new HashMap<>());
         SvgFilter.beginFrame();
@@ -308,6 +326,14 @@ public final class SvgRenderer {
             PATTERNS.remove();
             RESOURCES.remove();
         }
+    }
+
+    static boolean allowPathSegments(int segments) {
+        if (segments <= 0) return true;
+        int[] used = PATH_SEGMENTS.get();
+        if (used[0] + segments > MAX_PATH_SEGMENTS_PER_FRAME) return false;
+        used[0] += segments;
+        return true;
     }
 
     static void drawBatch(Graphics2D g, SvgParser.Document document, SvgSubtree.Batch batch,
@@ -452,7 +478,7 @@ public final class SvgRenderer {
         }
     }
 
-    private static boolean hasSmilAnimation(SvgNode node) {
+    static boolean hasSmilAnimation(SvgNode node) {
         return !node.children().isEmpty() && !SKIP_ANIMATION.get() && SvgAnimation.animated(node);
     }
 
@@ -461,8 +487,8 @@ public final class SvgRenderer {
         return SvgStyle.sampled(parent, node, document.rules(), timeMs, hasSmilAnimation(node) ? viewport::lengthBasis : null);
     }
 
-    private static AffineTransform localTransform(SvgParser.Document document, SvgNode node, SvgStyle style,
-                                                  long timeMs, Viewport viewport) {
+    static AffineTransform localTransform(SvgParser.Document document, SvgNode node, SvgStyle style,
+                                          long timeMs, Viewport viewport) {
         return applyCssAnimation(document, style, timeMs, style.readTransform(node), viewport);
     }
 
@@ -920,7 +946,7 @@ public final class SvgRenderer {
     }
 
     /** 判断图形节点是否同时存在可见填充与可见描边。 */
-    private static boolean hasFillAndStroke(String tag, SvgStyle style, Viewport viewport) {
+    static boolean hasFillAndStroke(String tag, SvgStyle style, Viewport viewport) {
         if ("text".equals(tag) || "image".equals(tag) || CONTAINERS.contains(tag) || "use".equals(tag)) {
             return false;
         }
@@ -1002,23 +1028,23 @@ public final class SvgRenderer {
         return pixels.createIntersection(canvas).getBounds();
     }
 
-    private static boolean establishesViewport(SvgNode node) {
+    static boolean establishesViewport(SvgNode node) {
         return "svg".equals(node.tag()) || "symbol".equals(node.tag());
     }
 
     /** 视口元素默认 overflow:hidden；仅当显式解析为 visible 或 auto 时不建立初始视口裁剪。 */
-    private static boolean clipsViewport(SvgStyle style) {
+    static boolean clipsViewport(SvgStyle style) {
         String raw = style.get("overflow");
         if (raw == null) return true;
         String value = raw.trim();
         return !"visible".equalsIgnoreCase(value) && !"auto".equalsIgnoreCase(value);
     }
 
-    private record InstanceViewport(Rectangle2D clip, AffineTransform mapping, Viewport viewport) {}
+    record InstanceViewport(Rectangle2D clip, AffineTransform mapping, Viewport viewport) {}
 
     // 绘制和包围盒共用实例映射。use 仅覆盖显式指定的尺寸，缺省时沿用被引用元素的宽高。
-    private static InstanceViewport instanceViewport(SvgNode node, SvgStyle style, SvgNode use, SvgStyle useStyle,
-                                                      Viewport parent) {
+    static InstanceViewport instanceViewport(SvgNode node, SvgStyle style, SvgNode use, SvgStyle useStyle,
+                                             Viewport parent) {
         float width = parent.length(node, style, "width", parent.width);
         float height = parent.length(node, style, "height", parent.height);
         if (use != null) {
@@ -1100,6 +1126,7 @@ public final class SvgRenderer {
             }
             return;
         }
+        if (!allowPathSegments(node.pathSegments())) return;
         paintShape(g, document, style, shape, elementOpacity, node.pathLengthScale(shape), viewport, timeMs);
     }
 
@@ -1390,7 +1417,7 @@ public final class SvgRenderer {
         }
 
         Shape shape = shapeOf(child, viewport, style);
-        if (shape == null) return;
+        if (shape == null || !allowPathSegments(child.pathSegments())) return;
 
         Graphics2D part = (Graphics2D) g.create();
         try {
@@ -2099,6 +2126,7 @@ public final class SvgRenderer {
                     shape = style.visible() ? shapeOf(node, viewport, style) : null;
                 }
                 if (shape != null) {
+                    if (!text && !allowPathSegments(node.pathSegments())) return;
                     Shape ruled = windingShape(shape, style, "clip-rule");
                     area.add(new Area(current.createTransformedShape(ruled)));
                 }
