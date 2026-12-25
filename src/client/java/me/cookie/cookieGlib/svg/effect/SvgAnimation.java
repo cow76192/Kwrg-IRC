@@ -63,8 +63,8 @@ public final class SvgAnimation {
         if (!isAnimation(kind)) return;
         Window window = windowOf(element);
         if (window == null) return;
-        double phase = progress(window, timeMs);
-        if (phase < 0.0) return;
+        Sample sample = sample(window, timeMs);
+        if (sample == null) return;
         boolean transform = kind.equalsIgnoreCase("animateTransform");
         String name = transform ? "transform" : attr(element, "attributeName");
         if (name == null) return;
@@ -75,7 +75,7 @@ public final class SvgAnimation {
         } else if (transform) {
             String base = result.get(name);
             if (base == null) base = baseStyle == null ? attr(node, name) : baseStyle.get(name);
-            value = transformValue(attr(element, "type"), transformAt(element, phase, discrete, base));
+            value = transformValue(attr(element, "type"), transformAt(element, sample, discrete, base));
             if (value != null && additiveTransform(element) && base != null && !"none".equalsIgnoreCase(base)) {
                 value = base + " " + value;
             }
@@ -84,21 +84,95 @@ public final class SvgAnimation {
             String previous = result.get(name);
             String base = previous == null ? defaultBase(node, name, basis, baseStyle) : previous;
             value = "stroke-dashoffset".equals(name)
-                    ? SvgNumbers.dashOffset(b -> parseScalar(animatedValue(element, name, phase, discrete, b, base), b))
-                    : animatedValue(element, name, phase, discrete, basis, base);
+                    ? SvgNumbers.dashOffset(b -> parseScalar(animatedValue(element, name, sample, discrete, b, base), b))
+                    : animatedValue(element, name, sample, discrete, basis, base);
         }
         if (value != null) result.put(name, value);
     }
 
-    private static String animatedValue(SvgNode element, String name, double phase, boolean discrete,
+    private static String animatedValue(SvgNode element, String name, Sample sample, boolean discrete,
                                         double basis, String base) {
-        String value = animateAt(element, name, phase, discrete, basis, base);
+        String value = animateAt(element, name, sample.phase(), discrete, basis, base);
+        if (sample.iterations() > 0 && isCumulative(element)) {
+            value = accumulateValue(element, name, value, sample.iterations(), basis);
+        }
         double offset = additiveOffset(element, base, basis);
         if (offset != 0.0 && Double.isFinite(offset)) {
             double sum = offset + parseScalar(value, basis);
             if (Double.isFinite(sum)) return Double.toString(sum);
         }
         return value;
+    }
+
+    // SMIL 规范：accumulate="sum" 在重复周期之间叠加，但对仅指定 to 的动画不生效。
+    private static boolean isCumulative(SvgNode element) {
+        if (!"sum".equalsIgnoreCase(attr(element, "accumulate"))) return false;
+        if (!segments(attr(element, "values")).isEmpty()) return true;
+        if (attr(element, "to") != null) return attr(element, "from") != null;
+        return attr(element, "by") != null;
+    }
+
+    private static String accumulateValue(SvgNode element, String name, String value, long iterations, double basis) {
+        if (value == null || iterations <= 0) return value;
+        String step = cycleStep(element, name, basis);
+        return step == null ? value : addValue(name, value, step, basis, iterations);
+    }
+
+    private static String cycleStep(SvgNode element, String name, double basis) {
+        List<String> values = segments(attr(element, "values"));
+        if (!values.isEmpty()) return values.getLast();
+        String from = attr(element, "from");
+        String to = attr(element, "to");
+        if (to != null) return from == null ? null : to;
+        String by = attr(element, "by");
+        if (by == null) return null;
+        // 独立 by 动画（无 from）每轮仅累加 by 增量；from+by 等价于 from 到 from+by，每轮累加单周期终值。
+        return from == null ? by : addValue(name, from, by, basis, 1L);
+    }
+
+    /** 将单次或多次周期增量叠加到当前采样值，覆盖标量/长度、滤镜向量与颜色通道。 */
+    private static String addValue(String name, String current, String step, double basis, long count) {
+        if (current == null || step == null || count <= 0) return current;
+        boolean blur = "stdDeviation".equals(name);
+        if (blur || "values".equals(name)) {
+            double[] a = SvgNumbers.list(current), b = SvgNumbers.list(step);
+            if (blur && a.length == 1) a = new double[]{a[0], a[0]};
+            if (blur && b.length == 1) b = new double[]{b[0], b[0]};
+            if (a.length == b.length && a.length == (blur ? 2 : 20)) {
+                double[] sum = new double[a.length];
+                for (int i = 0; i < a.length; i++) {
+                    double v = a[i] + b[i] * count;
+                    if (!Double.isFinite(v)) return current;
+                    sum[i] = v;
+                }
+                return vectorText(sum, sum.length);
+            }
+        }
+        if (Double.isFinite(basis)) {
+            double a = SvgNumbers.length(current, basis, Double.NaN);
+            double b = SvgNumbers.length(step, basis, Double.NaN);
+            if (Double.isFinite(a) && Double.isFinite(b)) {
+                double sum = a + b * count;
+                if (Double.isFinite(sum)) return Double.toString(sum);
+            }
+        }
+        Double start = parseNumber(current);
+        Double delta = parseNumber(step);
+        if (start != null && delta != null) {
+            double sum = start + delta * count;
+            if (Double.isFinite(sum)) return format(sum);
+        }
+        int[] baseColor = color(current);
+        int[] stepColor = color(step);
+        if (baseColor != null && stepColor != null) {
+            return formatColor(new int[]{
+                    clampByte(baseColor[0] + stepColor[0] * (double) count),
+                    clampByte(baseColor[1] + stepColor[1] * (double) count),
+                    clampByte(baseColor[2] + stepColor[2] * (double) count),
+                    clampByte(baseColor[3] + stepColor[3] * (double) count)
+            });
+        }
+        return current;
     }
 
     private static boolean additiveTransform(SvgNode element) {
@@ -197,7 +271,8 @@ public final class SvgAnimation {
         return null;
     }
 
-    private static double[] transformAt(SvgNode element, double phase, boolean discrete, String base) {
+    private static double[] transformAt(SvgNode element, Sample sample, boolean discrete, String base) {
+        double phase = sample.phase();
         String type = attr(element, "type");
         if (type == null) type = "translate";
         List<String> values = segments(attr(element, "values"));
@@ -205,22 +280,64 @@ public final class SvgAnimation {
             List<Double> times = keyTimes(attr(element, "keyTimes"), values.size(), discrete);
             int index = segmentIndex(times, phase);
             double[] current = normalizeTransformArgs(type, components(values.get(index)));
-            if (discrete || index >= values.size() - 1) return current;
-            double[] next = normalizeTransformArgs(type, components(values.get(index + 1)));
-            if (current == null || next == null || current.length != next.length) return current;
-            double span = times.get(index + 1) - times.get(index);
-            double fraction = span <= EPSILON ? 1.0 : Math.clamp((phase - times.get(index)) / span, 0.0, 1.0);
-            return blend(current, next, fraction);
+            if (!discrete && index < values.size() - 1) {
+                double[] next = normalizeTransformArgs(type, components(values.get(index + 1)));
+                if (current != null && next != null && current.length == next.length) {
+                    double span = times.get(index + 1) - times.get(index);
+                    double fraction = span <= EPSILON ? 1.0 : Math.clamp((phase - times.get(index)) / span, 0.0, 1.0);
+                    current = blend(current, next, fraction);
+                }
+            }
+            if (current != null && sample.iterations() > 0 && isCumulative(element)) {
+                double[] end = normalizeTransformArgs(type, components(values.getLast()));
+                return accumulateVector(current, end, sample.iterations());
+            }
+            return current;
         }
         double[][] endpoints = transformEndpoints(element, type, base);
         if (endpoints == null) return normalizeTransformArgs(type, components(attr(element, "from")));
         double[] start = endpoints[0], end = endpoints[1];
-        if (start == null || end == null || start.length != end.length) return phase < MIDDLE ? start : end;
-        if (discrete) {
+        double[] current;
+        if (start == null || end == null || start.length != end.length) {
+            current = phase < MIDDLE ? start : end;
+        } else if (discrete) {
             double change = keyTimes(attr(element, "keyTimes"), 2, true).get(1);
-            return phase + EPSILON < change ? start : end;
+            current = phase + EPSILON < change ? start : end;
+        } else {
+            current = blend(start, end, phase);
         }
-        return blend(start, end, phase);
+        if (current != null && sample.iterations() > 0 && isCumulative(element)) {
+            return accumulateVector(current, transformStep(element, endpoints), sample.iterations());
+        }
+        return current;
+    }
+
+    /** 计算 animateTransform 单周期累积步长；独立 by 动画仅累加自身增量。 */
+    private static double[] transformStep(SvgNode element, double[][] points) {
+        if (!isCumulative(element) || points == null || points.length == 0) return null;
+        double[] end = points[points.length - 1];
+        if (end == null) return null;
+        boolean byOnly = segments(attr(element, "values")).isEmpty()
+                && attr(element, "from") == null
+                && attr(element, "to") == null
+                && attr(element, "by") != null;
+        if (byOnly && points.length >= 2 && points[0] != null && points[0].length == end.length) {
+            double[] delta = new double[end.length];
+            for (int i = 0; i < end.length; i++) delta[i] = end[i] - points[0][i];
+            return delta;
+        }
+        return end.clone();
+    }
+
+    private static double[] accumulateVector(double[] current, double[] step, long iterations) {
+        if (current == null || step == null || iterations <= 0 || current.length != step.length) return current;
+        double[] result = new double[current.length];
+        for (int i = 0; i < current.length; i++) {
+            double v = current[i] + step[i] * iterations;
+            if (!Double.isFinite(v)) return null;
+            result[i] = v;
+        }
+        return result;
     }
 
     /** 统一解析 animateTransform 的 from/to/by 起止参数，供软件采样与 GPU 预编译轨道共用。 */
@@ -411,11 +528,16 @@ public final class SvgAnimation {
     private record Window(double start, double duration, double repeat, boolean indefinite, boolean freeze) {
     }
 
+    /** SMIL 采样时刻在当前周期内的相位 [0, 1] 及已完成的整轮重复次数。 */
+    private record Sample(double phase, long iterations) {
+    }
+
     /** 合成线程只对预解析好的数值插值，避免每个图层逐帧拆分字符串和分配临时数组。 */
     public static final class Track {
         private final Window window;
         private final String type;
         private final double[][] points;
+        private final double[] step;
         private final double[] times;
         private final boolean monotonic;
         private final boolean discrete;
@@ -425,10 +547,11 @@ public final class SvgAnimation {
         private final double maxScale;
 
         private Track(SvgNode element, Window window, String type, double[][] points,
-                      boolean forceDiscrete) {
+                      double[] step, boolean forceDiscrete) {
             this.window = window;
             this.type = type;
             this.points = points;
+            this.step = hasNonZero(step) ? step : null;
             discrete = forceDiscrete || isDiscrete(element);
             replace = !additiveTransform(element);
             List<Double> parsedTimes = keyTimes(attr(element, "keyTimes"), points.length, discrete);
@@ -446,9 +569,67 @@ public final class SvgAnimation {
                 hi = Math.max(hi, point[0]);
                 scaleBound = Math.max(scaleBound, pointScale(type, point));
             }
+            if (this.step != null) {
+                long maxIter = maxIterations(window);
+                if (maxIter < 0) {
+                    // 无限重复的累积动画会持续外扩：几何包络与缩放/错切倍率标记为无界以安全回退软件渲染。
+                    if (this.step[0] > 0) hi = Double.POSITIVE_INFINITY;
+                    else if (this.step[0] < 0) lo = Double.NEGATIVE_INFINITY;
+                    if ("scale".equals(type) || "skewX".equals(type) || "skewY".equals(type)) {
+                        scaleBound = Double.POSITIVE_INFINITY;
+                    }
+                } else if (maxIter > 0) {
+                    double delta0 = this.step[0] * maxIter;
+                    if (this.step[0] > 0) hi += delta0;
+                    else if (this.step[0] < 0) lo += delta0;
+                    scaleBound = Math.max(scaleBound, cumulativeMaxScale(type, points, this.step, maxIter, discrete, lo, hi));
+                }
+            }
             min = lo;
             max = hi;
             maxScale = scaleBound;
+        }
+
+        private static boolean hasNonZero(double[] values) {
+            if (values == null) return false;
+            for (double v : values) {
+                if (v != 0.0) return true;
+            }
+            return false;
+        }
+
+        private static double cumulativeMaxScale(String type, double[][] points, double[] step,
+                                                 long maxIter, boolean discrete, double angleLo, double angleHi) {
+            if ("scale".equals(type)) {
+                double bound = 1.0;
+                for (double[] p : points) {
+                    double sx = p[0] + step[0] * maxIter;
+                    double sy = (p.length == 2 ? p[1] : p[0]) + (step.length == 2 ? step[1] : step[0]) * maxIter;
+                    if (!Double.isFinite(sx) || !Double.isFinite(sy)) return Double.POSITIVE_INFINITY;
+                    bound = Math.max(bound, Math.max(Math.abs(sx), Math.abs(sy)));
+                }
+                return bound;
+            }
+            if ("skewX".equals(type) || "skewY".equals(type)) {
+                if (discrete) {
+                    if (maxIter > 64) return Double.POSITIVE_INFINITY;
+                    double bound = 1.0;
+                    for (long k = 1; k <= maxIter; k++) {
+                        for (double[] p : points) {
+                            bound = Math.max(bound, pointScale(type, new double[]{p[0] + step[0] * k}));
+                            if (!Double.isFinite(bound)) return Double.POSITIVE_INFINITY;
+                        }
+                    }
+                    return bound;
+                }
+                // 连续错切区间若跨越 90° 的奇数倍奇点，tan 将趋于无穷，直接回退软件渲染。
+                if (!Double.isFinite(angleLo) || !Double.isFinite(angleHi)
+                        || Math.floor((angleLo + 90.0) / 180.0) < Math.floor((angleHi + 90.0) / 180.0)) {
+                    return Double.POSITIVE_INFINITY;
+                }
+                return Math.max(pointScale(type, new double[]{angleLo}), pointScale(type, new double[]{angleHi}));
+            }
+            return 1.0;
         }
 
         private static double pointScale(String type, double[] p) {
@@ -500,48 +681,57 @@ public final class SvgAnimation {
                         default -> false;
                     }) return null;
                 }
-                Track track = new Track(element, window, type, points, false);
+                Track track = new Track(element, window, type, points, transformStep(element, points), false);
                 return Double.isFinite(track.maxScale) ? track : null;
             }
             if ("set".equals(tag)) {
                 double val = parseScalar(attr(element, "to"), lengthBasis);
                 if (!Double.isFinite(val)) return null;
-                return new Track(element, window, "number", new double[][]{{val}}, true);
+                return new Track(element, window, "number", new double[][]{{val}}, null, true);
             }
             if (!"animate".equals(tag)) return null;
             String key = attr(element, "attributeName");
             String underlying = key == null ? null : defaultBase(target, key, lengthBasis, baseStyle);
             // 在构建关键帧时应用偏移，让局部纹理边界和实际采样使用同一范围。
             double offset = additiveOffset(element, underlying, lengthBasis);
+            boolean cumulative = isCumulative(element);
             List<String> values = segments(attr(element, "values"));
             if (!values.isEmpty()) {
                 double[][] points = new double[values.size()][1];
+                double lastRaw = 0.0;
                 for (int i = 0; i < points.length; i++) {
-                    double val = parseScalar(values.get(i), lengthBasis) + offset;
+                    double raw = parseScalar(values.get(i), lengthBasis);
+                    double val = raw + offset;
                     if (!Double.isFinite(val)) return null;
                     points[i][0] = val;
+                    lastRaw = raw;
                 }
-                return new Track(element, window, "number", points, false);
+                double[] step = cumulative ? new double[]{lastRaw} : null;
+                return new Track(element, window, "number", points, step, false);
             }
             String from = attr(element, "from"), to = attr(element, "to"), by = attr(element, "by");
             String baseRaw = from == null ? underlying : from;
             if (to != null) {
-                double endVal = parseScalar(to, lengthBasis) + offset;
+                double rawEnd = parseScalar(to, lengthBasis);
+                double endVal = rawEnd + offset;
                 if (!Double.isFinite(endVal)) return null;
                 if (baseRaw == null) {
-                    return new Track(element, window, "number", new double[][]{{endVal}}, false);
+                    return new Track(element, window, "number", new double[][]{{endVal}}, null, false);
                 }
                 double startVal = parseScalar(baseRaw, lengthBasis) + offset;
                 if (!Double.isFinite(startVal)) return null;
-                return new Track(element, window, "number", new double[][]{{startVal}, {endVal}}, false);
+                double[] step = cumulative ? new double[]{rawEnd} : null;
+                return new Track(element, window, "number", new double[][]{{startVal}, {endVal}}, step, false);
             }
             if (by != null) {
-                double startVal = Double.isFinite(lengthBasis)
+                double rawStart = Double.isFinite(lengthBasis)
                         ? SvgNumbers.length(baseRaw, lengthBasis, 0) : parseScalar(baseRaw, Double.NaN);
-                startVal += offset;
+                double startVal = rawStart + offset;
                 double delta = parseScalar(by, lengthBasis);
                 if (!Double.isFinite(startVal) || !Double.isFinite(delta)) return null;
-                return new Track(element, window, "number", new double[][]{{startVal}, {startVal + delta}}, false);
+                double stepVal = from == null ? delta : rawStart + delta;
+                double[] step = cumulative ? new double[]{stepVal} : null;
+                return new Track(element, window, "number", new double[][]{{startVal}, {startVal + delta}}, step, false);
             }
             return null;
         }
@@ -572,8 +762,9 @@ public final class SvgAnimation {
         }
 
         public boolean apply(AffineTransform transform, long time) {
-            double phase = progress(window, time);
-            if (phase < 0) return false;
+            Sample sample = sample(window, time);
+            if (sample == null) return false;
+            double phase = sample.phase();
             int i = pickSegment(phase);
             double[] a = points[i];
             double v0 = a[0];
@@ -589,12 +780,27 @@ public final class SvgAnimation {
                     if (a.length > 2) v2 += (b[2] - v2) * t;
                 }
             }
+            if (step != null && sample.iterations() > 0) {
+                long iter = sample.iterations();
+                v0 += step[0] * iter;
+                if (step.length > 1) v1 += step[1] * iter;
+                if (step.length > 2) v2 += step[2] * iter;
+            }
+            if (!Double.isFinite(v0) || !Double.isFinite(v1) || !Double.isFinite(v2)) return false;
             switch (type) {
                 case "translate" -> transform.translate(v0, a.length == 2 ? v1 : 0);
                 case "scale" -> transform.scale(v0, a.length == 2 ? v1 : v0);
                 case "rotate" -> transform.rotate(Math.toRadians(v0), a.length == 3 ? v1 : 0, a.length == 3 ? v2 : 0);
-                case "skewX" -> transform.shear(Math.tan(Math.toRadians(v0)), 0);
-                case "skewY" -> transform.shear(0, Math.tan(Math.toRadians(v0)));
+                case "skewX" -> {
+                    double shear = Math.tan(Math.toRadians(v0));
+                    if (!Double.isFinite(shear)) return false;
+                    transform.shear(shear, 0);
+                }
+                case "skewY" -> {
+                    double shear = Math.tan(Math.toRadians(v0));
+                    if (!Double.isFinite(shear)) return false;
+                    transform.shear(0, shear);
+                }
             }
             return true;
         }
@@ -605,14 +811,21 @@ public final class SvgAnimation {
         }
 
         public double value(long time) {
-            double phase = progress(window, time);
-            if (phase < 0) return Double.NaN;
+            Sample sample = sample(window, time);
+            if (sample == null) return Double.NaN;
+            double phase = sample.phase();
             int i = pickSegment(phase);
             double v0 = points[i][0];
-            if (discrete || i == points.length - 1) return v0;
-            double span = times[i + 1] - times[i];
-            if (span <= EPSILON) return v0;
-            return v0 + (points[i + 1][0] - v0) * Math.clamp((phase - times[i]) / span, 0.0, 1.0);
+            if (!discrete && i < points.length - 1) {
+                double span = times[i + 1] - times[i];
+                if (span > EPSILON) {
+                    v0 += (points[i + 1][0] - v0) * Math.clamp((phase - times[i]) / span, 0.0, 1.0);
+                }
+            }
+            if (step != null && sample.iterations() > 0) {
+                v0 += step[0] * sample.iterations();
+            }
+            return v0;
         }
 
         public double minimum() {
@@ -651,20 +864,47 @@ public final class SvgAnimation {
         return new Window(begin, duration, repeat, false, freeze);
     }
 
-    private static double progress(Window window, long timeMs) {
+    private static Sample sample(Window window, long timeMs) {
         double local = timeMs / 1000.0 - window.start();
-        if (local < -EPSILON) return -1.0;
+        if (local < -EPSILON) return null;
         if (local < 0.0) local = 0.0;
-        if (Double.isInfinite(window.duration())) return 1.0;
+        if (Double.isInfinite(window.duration())) return new Sample(1.0, 0L);
         if (!window.indefinite()) {
             double total = window.duration() * window.repeat();
             if (local >= total - EPSILON) {
-                if (!window.freeze()) return -1.0;
-                double endCycle = window.repeat() - Math.floor(window.repeat());
-                return endCycle <= EPSILON ? 1.0 : Math.clamp(endCycle, 0.0, 1.0);
+                if (!window.freeze()) return null;
+                double completed = Math.floor(window.repeat());
+                double endCycle = window.repeat() - completed;
+                if (endCycle <= EPSILON) {
+                    long iter = completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed - 1L);
+                    return new Sample(1.0, iter);
+                }
+                long iter = completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed);
+                return new Sample(Math.clamp(endCycle, 0.0, 1.0), iter);
             }
         }
-        return Math.clamp((local % window.duration()) / window.duration(), 0.0, 1.0);
+        double cycles = local / window.duration();
+        // 抵消十进制时长在浮点除法中的极小下偏（如 0.3 / 0.1 = 2.9999999999999996）。
+        double tol = Math.min(EPSILON, Math.max(1.0e-12, Math.ulp(cycles) * 8.0));
+        double completed = Math.floor(cycles + tol);
+        long iterations = completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed);
+        double phase = completed < 1.0e15
+                ? Math.clamp(cycles - completed, 0.0, 1.0)
+                : Math.clamp((local % window.duration()) / window.duration(), 0.0, 1.0);
+        return new Sample(phase, iterations);
+    }
+
+    /** 返回有限重复窗口可达的最大整轮索引；无限重复返回 -1。 */
+    private static long maxIterations(Window window) {
+        if (window.indefinite() || Double.isInfinite(window.duration())) return -1L;
+        double repeat = window.repeat();
+        if (repeat <= EPSILON) return 0L;
+        double completed = Math.floor(repeat);
+        double endCycle = repeat - completed;
+        if (endCycle <= EPSILON) {
+            return completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed - 1L);
+        }
+        return completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed);
     }
 
     private static boolean isDiscrete(SvgNode element) {

@@ -1,6 +1,7 @@
 package me.cookie.cookieGlib.svg;
 
 import me.cookie.kwrg.util.svg.SvgChatCheck;
+import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import me.cookie.cookieGlib.svg.render.SvgAtlas;
 import me.cookie.cookieGlib.svg.render.SvgRenderer;
 import me.cookie.cookieGlib.svg.render.SvgDashPath;
@@ -81,6 +82,7 @@ public final class SvgCheck {
         percentageStrokeAndAnimatedPatterns();
         switchConditionalSelection();
         filterShadowAndSmilEdges();
+        cumulativeSmilAnimations();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -3743,6 +3745,204 @@ public final class SvgCheck {
                 </svg>""");
         pixel(SvgRenderer.render(discBy, 100, 100, 150, false, false), 10, 50, 0xffff0000);
         pixel(SvgRenderer.render(discBy, 100, 100, 300, false, false), 60, 50, 0xffff0000);
+    }
+
+    private static void cumulativeSmilAnimations() {
+        // 1. 复现审查用例：软件路径在重复周期与冻结终点保留已完成轮次的累计偏移。
+        var swAccum = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="0" to="20" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        int[][] expectedX = {{500, 10}, {1500, 30}, {2500, 50}, {3000, 60}, {4500, 60}};
+        for (int[] pair : expectedX) {
+            BufferedImage frame = SvgRenderer.render(swAccum, 100, 20, pair[0], false, false);
+            int x = pair[1];
+            pixel(frame, x + 5, 10, 0xffff0000);
+            pixel(frame, x - 2, 10, 0);
+            pixel(frame, x + 12, 10, 0);
+        }
+
+        // 2. GPU 局部重绘路径：轨道范围覆盖累计全包络，增量检测与瓦片光栅化均与软件路径一致。
+        var gpuAccum = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect width="100" height="20" fill="black"/>
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="0" to="20" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        SvgScene accumScene = SvgScene.compile(gpuAccum, 100, 20);
+        check(accumScene != null && accumScene.layers().size() == 2, "有限重复的累计几何动画应支持 GPU 局部重绘");
+        check(accumScene.needsUpdate(500, 1500) && accumScene.needsUpdate(1500, 2500)
+                && accumScene.needsUpdate(2500, 3000) && !accumScene.needsUpdate(3000, 4500),
+                "累计轨道应在跨周期时触发更新并在冻结后停止上传");
+        SvgScene.Layer accumTile = accumScene.layers().getLast();
+        check(accumTile.width() >= 70, "累计几何瓦片应覆盖全周期范围 [0, 70]，实测宽 " + accumTile.width());
+        for (int[] pair : expectedX) {
+            BufferedImage tileImg = accumTile.texture(pair[0]);
+            Point2D p = accumTile.at(pair[0]).transform().transform(new Point2D.Double(0, 0), null);
+            int localX = (int) Math.round(pair[1] + 5 - p.getX());
+            int localY = (int) Math.round(10 - p.getY());
+            pixel(tileImg, localX, localY, 0xffff0000);
+        }
+
+        // 3. 小数 repeatCount 冻结终点（2.5 轮 -> 2 * 20 + 10 = 50）。
+        var frac = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="0" to="20" dur="1s" repeatCount="2.5" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        SvgNode fracRect = frac.root().children().getFirst();
+        SvgAnimation.Track fracTrack = SvgAnimation.Track.compile(fracRect, fracRect.children().getFirst(), 100.0);
+        check(fracTrack != null && Math.abs(fracTrack.value(2500) - 50.0) < 1e-6
+                && Math.abs(fracTrack.value(5000) - 50.0) < 1e-6, "小数 repeatCount 冻结终点应保留已完成轮次");
+        pixel(SvgRenderer.render(frac, 100, 20, 5000, false, false), 55, 10, 0xffff0000);
+        pixel(SvgRenderer.render(frac, 100, 20, 5000, false, false), 15, 10, 0);
+
+        // 4. animateTransform（translate、rotate、scale）的累计叠加在软件与 GPU 编译轨道保持一致。
+        var trAccum = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animateTransform attributeName="transform" type="translate"
+                                      from="0 0" to="20 0" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        SvgScene trScene = SvgScene.compile(trAccum, 100, 20);
+        check(trScene != null && trScene.layers().size() == 1, "累计平移变换应保留 GPU 合成");
+        SvgScene.Layer trLayer = trScene.layers().getFirst();
+        Point2D trCenter = new Point2D.Double(trLayer.width() / 2.0, trLayer.height() / 2.0);
+        SvgScene.Frame trFrame = trScene.newFrame();
+        for (int[] pair : expectedX) {
+            pixel(SvgRenderer.render(trAccum, 100, 20, pair[0], false, false), pair[1] + 5, 10, 0xffff0000);
+            trFrame.begin(pair[0]);
+            trFrame.evaluate(trLayer);
+            check(trFrame.transform().transform(trCenter, null).distance(pair[1] + 5, 10) < 1e-3,
+                    "GPU 累计平移在 " + pair[0] + "ms 应位于 x=" + (pair[1] + 5));
+        }
+
+        var rotAccum = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g transform="translate(50 50)">
+                    <rect x="15" y="-5" width="10" height="10" fill="red">
+                      <animateTransform attributeName="transform" type="rotate"
+                                        from="0" to="90" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                    </rect>
+                  </g>
+                </svg>""");
+        // 冻结在 270°：(20, 0) 旋转 270° 后落到 (0, -20)，加上父平移 (50, 50) 后位于 (50, 30)。
+        pixel(SvgRenderer.render(rotAccum, 100, 100, 4000, false, false), 50, 30, 0xffff0000);
+        SvgScene rotScene = SvgScene.compile(rotAccum, 100, 100);
+        check(rotScene != null, "累计旋转变换应保留 GPU 合成");
+        SvgScene.Layer rotLayer = rotScene.layers().getFirst();
+        Point2D rotCenter = new Point2D.Double(rotLayer.width() / 2.0, rotLayer.height() / 2.0);
+        check(rotLayer.at(4000).transform().transform(rotCenter, null).distance(50, 30) < 1e-3,
+                "GPU 累计旋转冻结在 270° 时应落于 (50, 30)");
+
+        var scaleAccum = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="0" width="10" height="4" fill="red">
+                    <animateTransform attributeName="transform" type="scale"
+                                      from="1" to="1.5" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        SvgNode scaleRect = scaleAccum.root().children().getFirst();
+        SvgAnimation.Track scaleTrack = SvgAnimation.Track.compile(scaleRect, scaleRect.children().getFirst(), Double.NaN);
+        check(scaleTrack != null && Math.abs(scaleTrack.maxScale() - 4.5) < 1e-6,
+                "有限累计缩放轨道的 maxScale 应包含全部轮次最大倍率 4.5");
+        // t=4000ms 冻结倍率为 1.5 + 2*1.5 = 4.5，宽 45、高 18。
+        pixel(SvgRenderer.render(scaleAccum, 100, 20, 4000, false, false), 42, 15, 0xffff0000);
+        pixel(SvgRenderer.render(scaleAccum, 100, 20, 4000, false, false), 48, 15, 0);
+
+        // 5. values 列表、additive+accumulate、独立 by+accumulate、透明度、颜色，以及 to-only 忽略 accumulate。
+        var valuesAndAdditive = SvgParser.parse("""
+                <svg viewBox="0 0 100 30">
+                  <rect width="100" height="30" fill="black"/>
+                  <rect x="0" y="0" width="10" height="8" fill="red">
+                    <animate attributeName="x" values="0;30;20" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                  <rect x="10" y="10" width="10" height="8" fill="lime">
+                    <animate attributeName="x" from="0" to="20" dur="1s" repeatCount="3"
+                             additive="sum" accumulate="sum" fill="freeze"/>
+                  </rect>
+                  <rect x="10" y="20" width="10" height="8" fill="blue">
+                    <animate attributeName="x" by="20" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        BufferedImage mid = SvgRenderer.render(valuesAndAdditive, 100, 30, 1500, false, false);
+        pixel(mid, 55, 4, 0xffff0000);  // values: 30 + 1*20 = 50
+        pixel(mid, 45, 14, 0xff00ff00); // additive+accumulate: 10 + (10 + 1*20) = 40
+        pixel(mid, 45, 24, 0xff0000ff); // by-only+accumulate: 10 + (10 + 1*20) = 40（基底不重复累加）
+        BufferedImage frozen = SvgRenderer.render(valuesAndAdditive, 100, 30, 4000, false, false);
+        pixel(frozen, 65, 4, 0xffff0000);  // 20 + 2*20 = 60
+        pixel(frozen, 75, 14, 0xff00ff00); // 10 + 60 = 70
+        pixel(frozen, 75, 24, 0xff0000ff); // 10 + 60 = 70
+        SvgScene vaScene = SvgScene.compile(valuesAndAdditive, 100, 30);
+        check(vaScene != null && vaScene.layers().size() == 4, "additive 与独立 by 的累计几何动画均支持 GPU 局部重绘");
+        check(vaScene.layers().get(2).width() >= 70 && vaScene.layers().get(3).width() >= 70,
+                "additive 与独立 by 的瓦片包络应覆盖完整累计范围");
+
+        var toOnly = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" to="20" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(toOnly, 100, 20, 1500, false, false), 15, 10, 0xffff0000);
+        pixel(SvgRenderer.render(toOnly, 100, 20, 4000, false, false), 25, 10, 0xffff0000);
+        pixel(SvgRenderer.render(toOnly, 100, 20, 4000, false, false), 65, 10, 0);
+
+        var opAndColor = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <rect width="10" height="10" fill="red">
+                    <animate attributeName="opacity" from="0" to="0.3" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                  <rect x="10" width="10" height="10" fill="#000000">
+                    <animate attributeName="fill" from="#000000" to="#200000" dur="1s" repeatCount="3" accumulate="sum" fill="freeze"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(opAndColor, 20, 10, 1500, false, false), 5, 5, 0x73ff0000); // round(0.45 * 255) = 115 = 0x73
+        pixel(SvgRenderer.render(opAndColor, 20, 10, 4000, false, false), 5, 5, 0xe6ff0000); // round(0.90 * 255) = 230 = 0xe6
+        pixel(SvgRenderer.render(opAndColor, 20, 10, 4000, false, false), 15, 5, 0xff600000);
+        SvgNode opRect = opAndColor.root().children().getFirst();
+        SvgAnimation.Track opTrack = SvgAnimation.Track.compile(opRect, opRect.children().getFirst(), 1.0);
+        check(opTrack != null && Math.abs(opTrack.value(1500) - 0.45) < 1e-6
+                && Math.abs(opTrack.value(4000) - 0.90) < 1e-6, "透明度编译轨道应正确累计");
+
+        // 6. 无限重复累计动画的安全边界：无界几何重绘/缩放/错切回退软件，无限平移仍保持 GPU 合成。
+        var infGeo = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect width="100" height="20" fill="black"/>
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="0" to="20" dur="1s" repeatCount="indefinite" accumulate="sum"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(infGeo, 100, 20) == null, "无限累计的几何重绘无固定包络，应安全回退软件渲染");
+        pixel(SvgRenderer.render(infGeo, 100, 20, 2500, false, false), 55, 10, 0xffff0000);
+
+        var infScale = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect width="10" height="10" fill="red">
+                    <animateTransform attributeName="transform" type="scale"
+                                      from="1" to="1.5" dur="1s" repeatCount="indefinite" accumulate="sum"/>
+                  </rect>
+                </svg>""");
+        check(SvgScene.compile(infScale, 100, 20) == null, "无限累计缩放应安全回退软件渲染");
+
+        var infTranslate = SvgParser.parse("""
+                <svg viewBox="0 0 100 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animateTransform attributeName="transform" type="translate"
+                                      from="0 0" to="20 0" dur="1s" repeatCount="indefinite" accumulate="sum"/>
+                  </rect>
+                </svg>""");
+        SvgScene infTrScene = SvgScene.compile(infTranslate, 100, 20);
+        check(infTrScene != null, "无限累计平移不膨胀瓦片，应继续保留 GPU 合成");
+        SvgScene.Layer infTrLayer = infTrScene.layers().getFirst();
+        Point2D infCenter = new Point2D.Double(infTrLayer.width() / 2.0, infTrLayer.height() / 2.0);
+        check(infTrLayer.at(2500).transform().transform(infCenter, null).distance(55, 10) < 1e-3,
+                "无限累计平移在 2500ms 应位于 x=55");
     }
 
     private static void largeVectorPathsAndBudget() {
