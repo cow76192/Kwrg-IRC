@@ -28,6 +28,7 @@ import java.awt.Shape;
 import java.awt.Stroke;
 import java.awt.TexturePaint;
 import java.awt.font.FontRenderContext;
+import java.awt.font.GlyphVector;
 import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
@@ -35,6 +36,7 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
+import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
@@ -404,7 +406,7 @@ public final class SvgRenderer {
             return switch (key) {
                 case "x", "x1", "x2", "cx", "dx", "rx", "width" -> width;
                 case "y", "y1", "y2", "cy", "dy", "ry", "height" -> height;
-                case "r", "stroke-width", "stroke-dashoffset" -> diagonal();
+                case "r", "stroke-width", "stroke-dashoffset", "letter-spacing" -> diagonal();
                 case "opacity", "fill-opacity", "stroke-opacity" -> 1;
                 default -> Double.NaN;
             };
@@ -1625,9 +1627,10 @@ public final class SvgRenderer {
         }
     }
 
-    private record TextPart(SvgStyle style, Font font, float opacity, String text, float x, float y, float width) {
+    private record TextPart(SvgStyle style, Font font, GlyphVector glyphs, float opacity,
+                            String text, float x, float y, float width) {
         TextPart shifted(float dx) {
-            return new TextPart(style, font, opacity, text, x + dx, y, width);
+            return new TextPart(style, font, glyphs, opacity, text, x + dx, y, width);
         }
     }
 
@@ -1643,6 +1646,7 @@ public final class SvgRenderer {
         private Rectangle2D bounds;
         private int chunkStart;
         private float cursorX, cursorY, left, right;
+        private float pendingSpacing;
         private boolean hasText;
         private boolean pendingSpace;
 
@@ -1664,8 +1668,8 @@ public final class SvgRenderer {
             if (g != null) {
                 for (TextPart part : parts) {
                     if (!part.style().visible()) continue;
-                    paintTextPart(g, document, part.style(), part.font(), part.text(), part.x(), part.y(),
-                            bounds, viewport, part.opacity(), timeMs);
+                    paintTextPart(g, document, part.style(), part.font(), part.glyphs(), part.text(),
+                            part.x(), part.y(), bounds, viewport, part.opacity(), timeMs);
                 }
             }
         }
@@ -1689,13 +1693,29 @@ public final class SvgRenderer {
             }
             if (text.isEmpty()) return;
 
+            // 同段内跨 tspan 边界补上上一段末字符的字距，段尾不外溢到锚点与包围盒。
+            if (parts.size() > chunkStart && pendingSpacing != 0.0f) {
+                cursorX += pendingSpacing;
+            }
             String content = text.toString();
-            float width = g == null ? (float) font.getStringBounds(content, metrics).getWidth()
-                    : g.getFontMetrics(font).stringWidth(content);
-            left = parts.size() == chunkStart ? cursorX : Math.min(left, cursorX);
-            right = parts.size() == chunkStart ? cursorX + width : Math.max(right, cursorX + width);
-            parts.add(new TextPart(style, font, opacity, content, cursorX, cursorY, width));
+            float spacing = letterSpacing(style, viewport);
+            GlyphVector glyphs = null;
+            float width;
+            if (spacing != 0.0f) {
+                FontRenderContext frc = resolveFrc(g, metrics);
+                glyphs = layoutGlyphs(content, font, frc, spacing);
+                width = (float) glyphs.getGlyphPosition(glyphs.getNumGlyphs()).getX();
+            } else {
+                width = g == null ? (float) font.getStringBounds(content, metrics).getWidth()
+                        : g.getFontMetrics(font).stringWidth(content);
+            }
+            float runMin = Math.min(cursorX, cursorX + width);
+            float runMax = Math.max(cursorX, cursorX + width);
+            left = parts.size() == chunkStart ? runMin : Math.min(left, runMin);
+            right = parts.size() == chunkStart ? runMax : Math.max(right, runMax);
+            parts.add(new TextPart(style, font, glyphs, opacity, content, cursorX, cursorY, width));
             cursorX += width;
+            pendingSpacing = spacing;
         }
 
         private void collect(SvgNode node, SvgStyle style, float opacity, int depth) {
@@ -1725,6 +1745,7 @@ public final class SvgRenderer {
         }
 
         private void finishChunk() {
+            pendingSpacing = 0.0f;
             if (chunkStart == parts.size()) return;
             // 段首字符决定锚点。对齐只改变本段的绘制和测量位置，不改变后续定位使用的光标。
             TextPart first = parts.get(chunkStart);
@@ -1742,17 +1763,63 @@ public final class SvgRenderer {
                 if (outline != null) {
                     // 裁剪只取可见字形的几何轮廓，与填充、描边和透明度无关。
                     if (part.style().visible()) {
-                        outline.append(textOutline(part.text(), part.font(), metrics, part.x(), part.y()), false);
+                        Shape shape = part.glyphs() != null
+                                ? part.glyphs().getOutline(part.x(), part.y())
+                                : textOutline(part.text(), part.font(), metrics, part.x(), part.y());
+                        outline.append(shape, false);
                     }
                     continue;
                 }
                 float size = part.style().number("font-size", 12);
-                Rectangle2D box = new Rectangle2D.Float(part.x(), part.y() - size, part.width(), size);
+                Rectangle2D box = new Rectangle2D.Float(Math.min(part.x(), part.x() + part.width()),
+                        part.y() - size, Math.abs(part.width()), size);
                 if (bounds == null) bounds = box;
                 else bounds.add(box);
             }
             chunkStart = parts.size();
         }
+    }
+
+    private static FontRenderContext resolveFrc(Graphics2D g, FontRenderContext fallback) {
+        if (g == null) return fallback;
+        double det = g.getTransform().getDeterminant();
+        return Double.isFinite(det) && det != 0.0 ? g.getFontRenderContext() : fallback;
+    }
+
+    /** 解析 letter-spacing（支持 normal、em 及标准长度单位），供字形测量与绘制共用。 */
+    private static float letterSpacing(SvgStyle style, Viewport viewport) {
+        String raw = style.get("letter-spacing");
+        if (raw == null) return 0.0f;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "normal".equalsIgnoreCase(trimmed)) return 0.0f;
+        if (trimmed.length() > 2 && trimmed.regionMatches(true, trimmed.length() - 2, "em", 0, 2)) {
+            double em = SvgNumbers.length(trimmed.substring(0, trimmed.length() - 2), Double.NaN, Double.NaN);
+            if (Double.isFinite(em)) return (float) (em * style.number("font-size", 12.0f));
+        }
+        double value = SvgNumbers.length(trimmed, viewport.diagonal(), 0.0);
+        return Double.isFinite(value) ? (float) value : 0.0f;
+    }
+
+    /** 构造附加字距偏移后的字形向量，使宽度测量、锚点、填充、描边与裁剪共享同一布局。 */
+    private static GlyphVector layoutGlyphs(String content, Font font, FontRenderContext frc, float spacing) {
+        GlyphVector gv = font.createGlyphVector(frc, content);
+        int count = gv.getNumGlyphs();
+        float extra = 0.0f;
+        for (int i = 0; i < count; i++) {
+            Point2D pos = gv.getGlyphPosition(i);
+            if (extra != 0.0f) {
+                gv.setGlyphPosition(i, new Point2D.Double(pos.getX() + extra, pos.getY()));
+            }
+            // 仅在有前进宽度的字形后增加字距，避免把零宽组合附加符与基底字符拆开。
+            if (i + 1 < count && gv.getGlyphMetrics(i).getAdvanceX() != 0.0f) {
+                extra += spacing;
+            }
+        }
+        Point2D end = gv.getGlyphPosition(count);
+        if (extra != 0.0f) {
+            gv.setGlyphPosition(count, new Point2D.Double(end.getX() + extra, end.getY()));
+        }
+        return gv;
     }
 
     private static Font textFont(SvgStyle style) {
@@ -1791,7 +1858,7 @@ public final class SvgRenderer {
 
     /** 独立解析并绘制文字的填充与描边轮廓；同时存在填充、描边且半透明时先在局部缓冲合并后再应用元素透明度。 */
     private static void paintTextPart(Graphics2D g, SvgParser.Document document, SvgStyle style, Font font,
-                                      String content, float x, float y, Rectangle2D box,
+                                      GlyphVector glyphs, String content, float x, float y, Rectangle2D box,
                                       Viewport viewport, float elementOpacity, long timeMs) {
         float opacity = Math.clamp(elementOpacity, 0.0f, 1.0f);
         if (opacity <= 0.0f) return;
@@ -1809,14 +1876,15 @@ public final class SvgRenderer {
 
         if (fillPaint == null && strokePaint == null) return;
 
-        // 仅填充时沿用 drawString，与原有字形渲染完全一致且无需构造矢量轮廓。
+        // 仅填充时直接绘制字形（有字距时复用调整后的 GlyphVector，无字距时沿用 drawString）。
         if (strokePaint == null) {
             Composite saved = g.getComposite();
             try {
                 g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, fillAlpha * opacity));
                 g.setFont(font);
                 g.setPaint(fillPaint);
-                g.drawString(content, x, y);
+                if (glyphs != null) g.drawGlyphVector(glyphs, x, y);
+                else g.drawString(content, x, y);
             } finally {
                 g.setComposite(saved);
             }
@@ -1824,9 +1892,8 @@ public final class SvgRenderer {
         }
 
         AffineTransform savedTransform = g.getTransform();
-        double det = savedTransform.getDeterminant();
-        FontRenderContext frc = Double.isFinite(det) && det != 0.0 ? g.getFontRenderContext() : TEXT_MEASURE;
-        Shape outline = textOutline(content, font, frc, x, y);
+        FontRenderContext frc = resolveFrc(g, TEXT_MEASURE);
+        Shape outline = glyphs != null ? glyphs.getOutline(x, y) : textOutline(content, font, frc, x, y);
         Stroke stroke = strokeOf(style, 1.0, outline, viewport);
 
         if (fillPaint != null && opacity < 0.999f) {

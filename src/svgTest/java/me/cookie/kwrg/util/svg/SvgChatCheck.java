@@ -82,6 +82,29 @@ public final class SvgChatCheck {
         check(!SvgImage.Draft.looksLikeSvg("<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>")
                 && SvgImage.Draft.fromClipboard("<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>") == null,
                 "超过源码上限的原始 SVG 被剪贴板拦截");
+
+        // 接近 MAX_SOURCE 字节上限的多字节 UTF-8 SVG：Base64 与全百分号编码（>1M 字符）Data URI 均应成功解析；超限时均拒绝。
+        String nearLimitUtf8 = "<svg viewBox='0 0 10 10'><!-- " + "汉".repeat(133_000) + " --><rect width='10' height='10'/></svg>";
+        byte[] nearBytes = nearLimitUtf8.getBytes(StandardCharsets.UTF_8);
+        check(nearBytes.length > 399_000 && nearBytes.length < SvgParser.MAX_SOURCE, "测试多字节 SVG 字节数接近 400KB");
+        String nearBase64Url = "data:image/svg+xml;charset=utf-8;base64," + Base64.getEncoder().encodeToString(nearBytes);
+        String nearPctUrl = "data:image/svg+xml;charset=utf-8," + percentEncodeBytes(nearBytes);
+        check(nearPctUrl.length() > SvgParser.MAX_SOURCE * 2, "全百分号编码 Data URI 超过 2 * MAX_SOURCE 字符");
+        check(SvgImage.Draft.looksLikeSvg(nearBase64Url) && SvgImage.Draft.looksLikeSvg(nearPctUrl),
+                "接近上限的 Base64 与百分号编码 Data URI 均应通过语法识别");
+        SvgImage fromNearB64 = SvgImage.Draft.fromClipboard(nearBase64Url);
+        SvgImage fromNearPct = SvgImage.Draft.fromClipboard(nearPctUrl);
+        check(fromNearB64 != null && fromNearPct != null && fromNearB64.source().equals(fromNearPct.source()),
+                "同一份接近上限的 SVG 经 Base64 与百分号编码 Data URI 粘贴结果应一致");
+
+        String overLimitUtf8 = "<svg viewBox='0 0 10 10'><!-- " + "汉".repeat(SvgParser.MAX_SOURCE / 3 + 100)
+                + " --><rect width='10' height='10'/></svg>";
+        byte[] overBytes = overLimitUtf8.getBytes(StandardCharsets.UTF_8);
+        check(overBytes.length > SvgParser.MAX_SOURCE, "超限多字节 SVG 超过 MAX_SOURCE 字节");
+        check(SvgImage.Draft.fromClipboard("data:image/svg+xml;base64," + Base64.getEncoder().encodeToString(overBytes)) == null
+                && SvgImage.Draft.fromClipboard("data:image/svg+xml," + percentEncodeBytes(overBytes)) == null
+                && SvgImage.Draft.fromClipboard("data:image/svg+xml," + "<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>") == null,
+                "解码后超过源码上限的 Base64 与百分号/未编码 Data URI 均应被拒绝");
         String first = SvgImage.Draft.put(a, "左右");
         String second = SvgImage.Draft.put(b, "左" + first + "右");
         check(first.length() == 1 && second.length() == 1 && !first.equals(second), "独立的单字符图片");
@@ -268,49 +291,73 @@ public final class SvgChatCheck {
         SvgImage b = SvgImage.of(LARGE);
         ArrayDeque<String> recent = new ArrayDeque<>();
 
+        // 模拟原版 ChatComponent.addRecentChat + ChatComponentMixin 去重逻辑。
+        java.util.function.Consumer<String> sendHistory = draftText -> {
+            String prepared = SvgImage.History.prepare(draftText);
+            boolean duplicate = prepared.equals(recent.peekLast()) && SvgImage.History.sameAsLast(recent.peekLast());
+            if (!duplicate) {
+                if (recent.size() >= 100) recent.removeFirst();
+                recent.addLast(prepared);
+            }
+            SvgImage.History.commit(recent.peekLast());
+            SvgImage.Draft.clear();
+        };
+
         // 模拟发送第一条带多图与手打 [svg] 的消息。
         String m1 = SvgImage.Draft.put(a, "/ic 前[svg]");
         String m2 = SvgImage.Draft.put(b, "/ic 前[svg]" + m1 + "后");
         String draft1 = "/ic 前[svg]" + m1 + "中" + m2 + "后";
-        String stored1 = SvgImage.History.prepare(draft1);
+        sendHistory.accept(draft1);
+        String stored1 = recent.peekLast();
         check(stored1.equals("/ic 前[svg][svg]中[svg]后"), "历史文本仍使用安全占位符");
-        recent.addLast(stored1);
-        SvgImage.History.commit(recent.peekLast());
-        SvgImage.Draft.clear();
 
-        // 模拟中间插入一条纯文本消息，再发送一条同名占位符但不同图片的消息。
-        String plain = SvgImage.History.prepare("普通文字");
-        recent.addLast(plain);
-        SvgImage.History.commit(recent.peekLast());
+        // 中间插入纯文本，并验证连续相同纯文本仍去重。
+        sendHistory.accept("普通文字");
+        sendHistory.accept("普通文字");
+        check(recent.size() == 2, "连续相同纯文本正常去重");
 
-        String m3 = SvgImage.Draft.put(b, "");
-        String stored2 = SvgImage.History.prepare(m3);
-        recent.addLast(stored2);
-        SvgImage.History.commit(recent.peekLast());
-        SvgImage.Draft.clear();
+        // 连续发送不同纯图 A -> B：文本同为 [svg]，但载荷不同，历史应分别保留以便依次按上方向键恢复 B、A。
+        String mA1 = SvgImage.Draft.put(a, "");
+        sendHistory.accept(mA1);
+        String entryA = recent.peekLast();
+        String mB = SvgImage.Draft.put(b, "");
+        sendHistory.accept(mB);
+        String entryB = recent.peekLast();
+        check(recent.size() == 4 && entryA != entryB && entryA.equals(entryB),
+                "连续发送不同纯图 A→B 应保留两条独立历史记录");
+        check(SvgImage.History.get(entryB) != null && SvgImage.History.get(entryB).images().getFirst().source().equals(LARGE)
+                && SvgImage.History.get(entryA) != null && SvgImage.History.get(entryA).images().getFirst().source().equals(SMALL),
+                "按上方向键可依次恢复 B 和 A");
 
-        // 模拟连续发送两条纯图消息（原版 addRecentChat 会因 equals 复用尾部对象，快照必须更新为最新图片）。
-        String m4 = SvgImage.Draft.put(a, "");
-        String stored3 = SvgImage.History.prepare(m4);
-        check(stored3.equals(recent.peekLast()), "连续纯图消息文本相等");
-        SvgImage.History.commit(recent.peekLast());
-        SvgImage.Draft.clear();
+        // 连续发送相同纯图 B -> B（即使是新解析的同源码 SvgImage 实例）：应合并去重。
+        String mB2 = SvgImage.Draft.put(SvgImage.of(LARGE), "");
+        sendHistory.accept(mB2);
+        check(recent.size() == 4 && recent.peekLast() == entryB, "连续发送相同纯图 B→B 应正常去重");
 
-        // 上方向键依次恢复：最新纯图应为 a，普通文字无图，最早多图应完整恢复两张图与手打 [svg]。
-        SvgMessage restoredLatest = SvgImage.History.get(recent.peekLast());
-        check(restoredLatest != null && restoredLatest.images().equals(List.of(a)),
-                "连续发送同名占位符后历史恢复为最新图片");
+        // 验证最早的多图条目仍能完整恢复两张图与手打 [svg]。
         String restoredDraft1 = SvgImage.Draft.restore(SvgImage.History.get(stored1));
         SvgMessage parsed1 = SvgMessage.fromDraft(restoredDraft1);
         check(parsed1.text().equals(List.of("/ic 前[svg]", "中", "后"))
                 && parsed1.images().equals(List.of(a, b)),
                 "上方向键恢复多图消息时保留手打占位符与图片顺序");
 
-        // 连续在纯图后手打纯文本 [svg] 时，应清除该历史槽位绑定的旧图片。
-        String literal = SvgImage.History.prepare("[svg]");
-        check(literal.equals(recent.peekLast()), "手打占位符命中去重");
-        SvgImage.History.commit(recent.peekLast());
-        check(SvgImage.History.get(recent.peekLast()) == null, "手打纯文本覆盖旧条目后不再误恢复图片");
+        // 在纯图 B 后手打纯文本 [svg]：应新增独立纯文本条目，既不误恢复图片也不丢失前一条纯图 B。
+        sendHistory.accept("[svg]");
+        String literalEntry = recent.peekLast();
+        check(recent.size() == 5 && literalEntry != entryB
+                && SvgImage.History.get(literalEntry) == null
+                && SvgImage.History.get(entryB) != null,
+                "纯图后手打 [svg] 保留独立纯文本条目且不覆盖上一张图片");
+    }
+
+    private static String percentEncodeBytes(byte[] bytes) {
+        char[] hex = "0123456789ABCDEF".toCharArray();
+        StringBuilder out = new StringBuilder(bytes.length * 3);
+        for (byte b : bytes) {
+            int v = b & 0xFF;
+            out.append('%').append(hex[v >>> 4]).append(hex[v & 0x0F]);
+        }
+        return out.toString();
     }
 
     private static JsonObject encode(SvgMessage message) {

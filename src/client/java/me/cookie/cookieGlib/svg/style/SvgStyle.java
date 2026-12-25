@@ -8,6 +8,7 @@ import java.awt.Color;
 import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -279,7 +280,25 @@ public final class SvgStyle {
     private static final Set<String> INHERITED = Set.of(
             "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
-            "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility"
+            "font-size", "font-family", "font-weight", "font-style", "text-anchor", "letter-spacing",
+            "color", "visibility"
+    );
+
+    private static final Map<String, String> INITIAL = Map.ofEntries(
+            Map.entry("fill", "black"),
+            Map.entry("fill-opacity", "1"),
+            Map.entry("fill-rule", "nonzero"),
+            Map.entry("clip-rule", "nonzero"),
+            Map.entry("stroke", "none"),
+            Map.entry("stroke-width", "1"),
+            Map.entry("stroke-opacity", "1"),
+            Map.entry("stroke-linecap", "butt"),
+            Map.entry("stroke-linejoin", "miter"),
+            Map.entry("font-size", "12"),
+            Map.entry("font-family", "SansSerif"),
+            Map.entry("text-anchor", "start"),
+            Map.entry("visibility", "visible"),
+            Map.entry("color", "black")
     );
 
     private static final Set<String> PRESENTATION = Set.of(
@@ -292,8 +311,9 @@ public final class SvgStyle {
 
     private static final Map<String, Color> NAMED = namedColors();
 
-    // 根样式包含 13 个继承属性，初始容量 32 可避免每个节点创建样式时立刻扩容。
+    // 根样式包含 14 个继承属性，初始容量 32 可避免每个节点创建样式时立刻扩容。
     private final Map<String, String> props = new HashMap<>(32);
+    private Set<String> important = Set.of();
     private Map<String, String> variables = Map.of();
     private List<Rule> rules = List.of();
 
@@ -328,6 +348,7 @@ public final class SvgStyle {
     public SvgStyle copy() {
         SvgStyle copy = new SvgStyle();
         copy.props.putAll(props);
+        copy.important = important;
         copy.variables = variables;
         copy.rules = rules;
         return copy;
@@ -335,21 +356,16 @@ public final class SvgStyle {
 
     public static SvgStyle root() {
         SvgStyle style = new SvgStyle();
-        style.props.put("fill", "black");
-        style.props.put("fill-opacity", "1");
-        style.props.put("fill-rule", "nonzero");
-        style.props.put("clip-rule", "nonzero");
-        style.props.put("stroke", "none");
-        style.props.put("stroke-width", "1");
-        style.props.put("stroke-opacity", "1");
-        style.props.put("stroke-linecap", "butt");
-        style.props.put("stroke-linejoin", "miter");
-        style.props.put("font-size", "12");
-        style.props.put("font-family", "SansSerif");
-        style.props.put("text-anchor", "start");
-        style.props.put("visibility", "visible");
-        style.props.put("color", "black");
+        style.props.putAll(INITIAL);
         return style;
+    }
+
+    private static boolean isCssWideKeyword(String value) {
+        if (value == null) return false;
+        String trimmed = value.trim();
+        return "inherit".equalsIgnoreCase(trimmed)
+                || "initial".equalsIgnoreCase(trimmed)
+                || "unset".equalsIgnoreCase(trimmed);
     }
 
     public static SvgStyle of(SvgStyle parent, SvgNode node, List<Rule> rules, Map<String, String> overrides) {
@@ -363,7 +379,7 @@ public final class SvgStyle {
 
         boolean hasCustom = false;
         boolean hasVar = false;
-        boolean hasInherit = false;
+        boolean hasKeyword = false;
         for (Map.Entry<String, String> entry : node.attributes().entrySet()) {
             String key = entry.getKey();
             if ("patterntransform".equals(key) && "pattern".equals(node.tag())) key = "transform";
@@ -371,7 +387,7 @@ public final class SvgStyle {
                 String value = entry.getValue();
                 style.props.put(key, value);
                 if (SvgVariables.containsVar(value)) hasVar = true;
-                else if ("inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                else if (isCssWideKeyword(value)) hasKeyword = true;
             }
         }
 
@@ -395,7 +411,7 @@ public final class SvgStyle {
                         style.props.put(key, value);
                         if (key.startsWith("--")) hasCustom = true;
                         else if (SvgVariables.containsVar(value)) hasVar = true;
-                        else if ("inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                        else if (isCssWideKeyword(value)) hasKeyword = true;
                     }
                 }
             }
@@ -412,20 +428,26 @@ public final class SvgStyle {
                 style.props.put(key, value);
                 if (key.startsWith("--")) hasCustom = true;
                 else if (SvgVariables.containsVar(value)) hasVar = true;
-                else if ("inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                else if (isCssWideKeyword(value)) hasKeyword = true;
             }
         }
 
-        // !important 声明按层叠规则覆盖普通样式表与普通内联声明。
+        // !important 声明按层叠规则覆盖普通样式表与普通内联声明，并记录最终生效集合供 CSS 动画避让。
+        Set<String> importantKeys = null;
         if (hasRuleImportant) {
             for (Rule rule : matched) {
                 if (rule.important().isEmpty()) continue;
                 for (Map.Entry<String, String> entry : rule.important().entrySet()) {
                     String key = entry.getKey(), value = entry.getValue();
                     style.props.put(key, value);
-                    if (key.startsWith("--")) hasCustom = true;
-                    else if (SvgVariables.containsVar(value)) hasVar = true;
-                    else if ("inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                    if (key.startsWith("--")) {
+                        hasCustom = true;
+                    } else {
+                        if (importantKeys == null) importantKeys = new HashSet<>();
+                        importantKeys.add(key);
+                        if (SvgVariables.containsVar(value)) hasVar = true;
+                        else if (isCssWideKeyword(value)) hasKeyword = true;
+                    }
                 }
             }
         }
@@ -433,10 +455,18 @@ public final class SvgStyle {
             for (Map.Entry<String, String> entry : inlineImportant.entrySet()) {
                 String key = entry.getKey(), value = entry.getValue();
                 style.props.put(key, value);
-                if (key.startsWith("--")) hasCustom = true;
-                else if (SvgVariables.containsVar(value)) hasVar = true;
-                else if ("inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                if (key.startsWith("--")) {
+                    hasCustom = true;
+                } else {
+                    if (importantKeys == null) importantKeys = new HashSet<>();
+                    importantKeys.add(key);
+                    if (SvgVariables.containsVar(value)) hasVar = true;
+                    else if (isCssWideKeyword(value)) hasKeyword = true;
+                }
             }
+        }
+        if (importantKeys != null) {
+            style.important = Set.copyOf(importantKeys);
         }
 
         if (overrides != null && !overrides.isEmpty()) {
@@ -445,32 +475,48 @@ public final class SvgStyle {
                 style.props.put(key, value);
                 if (key.startsWith("--")) hasCustom = true;
                 else if (SvgVariables.containsVar(value)) hasVar = true;
-                else if (value != null && "inherit".equalsIgnoreCase(value.trim())) hasInherit = true;
+                else if (isCssWideKeyword(value)) hasKeyword = true;
             }
         }
         // 继承自父节点的属性已展开变量，当前节点无自定义属性和 var() 时直接跳过变量替换。
         style.variables = hasCustom ? SvgVariables.resolve(style.props, parent.variables) : parent.variables;
         if (hasVar) {
-            boolean[] resolvedInherit = {hasInherit};
+            boolean[] resolvedKeyword = {hasKeyword};
             style.props.replaceAll((key, value) -> {
                 String resolved = SvgVariables.substitute(value, style.variables);
-                if (resolved == null) return INHERITED.contains(key) ? parent.get(key) : null;
-                if ("inherit".equalsIgnoreCase(resolved.trim())) resolvedInherit[0] = true;
+                if (resolved == null) return INHERITED.contains(key) ? parent.get(key) : INITIAL.get(key);
+                if (isCssWideKeyword(resolved)) resolvedKeyword[0] = true;
                 return resolved;
             });
             style.props.values().removeIf(java.util.Objects::isNull);
-            hasInherit = resolvedInherit[0];
+            hasKeyword = resolvedKeyword[0];
         }
-        if (hasInherit) {
+        if (hasKeyword) {
             var it = style.props.entrySet().iterator();
             while (it.hasNext()) {
                 var entry = it.next();
-                if ("inherit".equalsIgnoreCase(entry.getValue().trim())) {
-                    String inheritedVal = parent.get(entry.getKey());
-                    if (inheritedVal == null) it.remove();
-                    else entry.setValue(inheritedVal);
+                String trimmed = entry.getValue().trim();
+                boolean useInherited;
+                if ("inherit".equalsIgnoreCase(trimmed)) {
+                    useInherited = true;
+                } else if ("initial".equalsIgnoreCase(trimmed)) {
+                    useInherited = false;
+                } else if ("unset".equalsIgnoreCase(trimmed)) {
+                    useInherited = INHERITED.contains(entry.getKey());
+                } else {
+                    continue;
                 }
+                String replacement = useInherited ? parent.get(entry.getKey()) : INITIAL.get(entry.getKey());
+                if (replacement == null) it.remove();
+                else entry.setValue(replacement);
             }
+        }
+        // color 自身取 currentColor 时按 CSS 规范等价于继承父级计算色，避免 fill/stroke 再引用到字面量。
+        String colorVal = style.props.get("color");
+        if (colorVal != null && "currentcolor".equalsIgnoreCase(colorVal.trim())) {
+            String parentColor = parent.get("color");
+            if (parentColor == null) style.props.remove("color");
+            else style.props.put("color", parentColor);
         }
         // 变量和继承解析完毕后再换算百分比，子节点、文字测量和绘制共用计算后的字号。
         String size = style.get("font-size");
@@ -490,11 +536,13 @@ public final class SvgStyle {
 
         var overrides = SvgAnimation.overrides(node, timeMs,
                 key -> "font-size".equals(key) ? inherited.number("font-size", 12) : lengthBasis.applyAsDouble(key), base);
-        // 离散动画和 set 可能直接返回百分比字号，需要与静态声明一样换算。
+        // 离散动画和 set 可能直接返回百分比字号、全局关键字或 color:currentColor，需要与静态声明一样换算。
         for (var entry : overrides.entrySet()) {
-            if (entry.getKey().startsWith("--") || SvgVariables.containsVar(entry.getValue())
-                    || ("font-size".equals(entry.getKey()) && entry.getValue().indexOf('%') >= 0)
-                    || "inherit".equalsIgnoreCase(entry.getValue().trim())) {
+            String val = entry.getValue();
+            if (entry.getKey().startsWith("--") || SvgVariables.containsVar(val)
+                    || ("font-size".equals(entry.getKey()) && val != null && val.indexOf('%') >= 0)
+                    || isCssWideKeyword(val)
+                    || ("color".equals(entry.getKey()) && val != null && "currentcolor".equalsIgnoreCase(val.trim()))) {
                 return of(inherited, node, rules, overrides);
             }
         }
@@ -523,6 +571,15 @@ public final class SvgStyle {
     public String get(String key, String fallback) {
         String value = props.get(key);
         return value == null ? fallback : value;
+    }
+
+    /** 判断属性是否由当前节点层叠中的 !important 声明胜出，用于阻止 CSS 动画覆盖。 */
+    public boolean isImportant(String key) {
+        return !important.isEmpty() && important.contains(key);
+    }
+
+    public Set<String> important() {
+        return important;
     }
 
     /** 返回只读的局部变换。级联结果与原始属性相同时复用解析阶段缓存的矩阵。 */

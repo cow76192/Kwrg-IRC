@@ -31,8 +31,13 @@ public final class SvgImage {
 
     public static final class Draft {
         private static final String DATA_URL_PREFIX = "data:image/svg+xml";
-        // 允许剪贴板里的 Data URI（Base64 或百分号编码）承载完整的 MAX_SOURCE 大小 SVG。
-        private static final int MAX_DATA_URL_CHARS = SvgParser.MAX_SOURCE * 2;
+        private static final int MAX_DATA_URL_META_CHARS = 128;
+        // Base64 载荷最大为 ceil(MAX_SOURCE / 3) * 4，额外预留换行空白与 URI 头部空间。
+        private static final int MAX_BASE64_DATA_URL_CHARS = DATA_URL_PREFIX.length() + MAX_DATA_URL_META_CHARS
+                + SvgParser.MAX_SOURCE * 2;
+        // 百分号编码每个 UTF-8 字节最多展开为 3 个字符（%XX），额外预留 URI 头部空间。
+        private static final int MAX_PERCENT_DATA_URL_CHARS = DATA_URL_PREFIX.length() + MAX_DATA_URL_META_CHARS
+                + SvgParser.MAX_SOURCE * 3;
         private static final int MAX_PATH_ENTRIES = 16;
 
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
@@ -208,13 +213,17 @@ public final class SvgImage {
             if (copied != null && copied.text().equals(text)) return true;
 
             String value = text.trim();
-            if (value.isEmpty() || value.length() > MAX_DATA_URL_CHARS) {
+            if (value.isEmpty() || value.length() > MAX_PERCENT_DATA_URL_CHARS) {
                 return false;
             }
 
             // 不为长按连发复制整份剪贴板，也不要把普通的版本说明或讨论 <svg> 的聊天文本当作图片。
             if (value.startsWith("v1:H4sI")) return value.length() <= MAX_PAYLOAD_CHARS + 3;
-            if (dataUrlComma(value) >= 0) return true;
+            int comma = dataUrlComma(value);
+            if (comma >= 0) {
+                String meta = value.substring(DATA_URL_PREFIX.length(), comma);
+                return value.length() <= (isBase64DataUrl(meta) ? MAX_BASE64_DATA_URL_CHARS : MAX_PERCENT_DATA_URL_CHARS);
+            }
             if (value.length() > SvgParser.MAX_SOURCE) {
                 return false;
             }
@@ -230,7 +239,7 @@ public final class SvgImage {
                 return -1;
             }
             int comma = value.indexOf(',', DATA_URL_PREFIX.length());
-            if (comma < 0) return -1;
+            if (comma < 0 || comma - DATA_URL_PREFIX.length() > MAX_DATA_URL_META_CHARS) return -1;
             // data:image/svg+xml 后必须直接跟逗号或以分号开头的媒体参数。
             if (comma > DATA_URL_PREFIX.length() && value.charAt(DATA_URL_PREFIX.length()) != ';') {
                 return -1;
@@ -252,11 +261,15 @@ public final class SvgImage {
             return false;
         }
 
-        /** 按 UTF-8 解码合法的 %HH 序列，保留 + 号与非编码百分号（如 width="100%"）。 */
-        private static String percentDecode(String value) {
-            if (value.indexOf('%') < 0) return value;
-            StringBuilder out = new StringBuilder(value.length());
+        /** 按 UTF-8 解码合法的 %HH 序列，保留 + 号与非编码百分号（如 width="100%"），同时限制解码后字节数。 */
+        private static String percentDecode(String value, int maxBytes) {
+            if (value.indexOf('%') < 0) {
+                if (value.length() > maxBytes) return null;
+                return value.getBytes(StandardCharsets.UTF_8).length <= maxBytes ? value : null;
+            }
+            StringBuilder out = new StringBuilder(Math.min(value.length(), maxBytes));
             ByteArrayOutputStream run = new ByteArrayOutputStream();
+            int decodedBytes = 0;
             int i = 0;
             int len = value.length();
             while (i < len) {
@@ -270,6 +283,7 @@ public final class SvgImage {
                             int h = Character.digit(value.charAt(i + 1), 16);
                             int l = Character.digit(value.charAt(i + 2), 16);
                             if (h < 0 || l < 0) break;
+                            if (++decodedBytes > maxBytes) return null;
                             run.write((h << 4) | l);
                             i += 3;
                         }
@@ -277,6 +291,20 @@ public final class SvgImage {
                         continue;
                     }
                 }
+                if (ch <= 0x7F) {
+                    decodedBytes += 1;
+                } else if (ch <= 0x7FF) {
+                    decodedBytes += 2;
+                } else if (Character.isHighSurrogate(ch) && i + 1 < len && Character.isLowSurrogate(value.charAt(i + 1))) {
+                    decodedBytes += 4;
+                    if (decodedBytes > maxBytes) return null;
+                    out.append(ch).append(value.charAt(i + 1));
+                    i += 2;
+                    continue;
+                } else {
+                    decodedBytes += 3;
+                }
+                if (decodedBytes > maxBytes) return null;
                 out.append(ch);
                 i++;
             }
@@ -366,7 +394,7 @@ public final class SvgImage {
             }
 
             String value = text.trim();
-            if (value.isEmpty() || value.length() > MAX_DATA_URL_CHARS) {
+            if (value.isEmpty() || value.length() > MAX_PERCENT_DATA_URL_CHARS) {
                 return null;
             }
 
@@ -376,6 +404,7 @@ public final class SvgImage {
                     String meta = value.substring(DATA_URL_PREFIX.length(), comma);
                     String payload = value.substring(comma + 1);
                     if (isBase64DataUrl(meta)) {
+                        if (value.length() > MAX_BASE64_DATA_URL_CHARS) return null;
                         // 允许 Base64 中包含换行或空白，解码前先按最大源码字节数拦截超长输入。
                         String cleaned = stripAsciiWhitespace(payload);
                         if (cleaned.length() > ((SvgParser.MAX_SOURCE + 2) / 3) * 4) return null;
@@ -383,7 +412,8 @@ public final class SvgImage {
                         if (bytes.length > SvgParser.MAX_SOURCE) return null;
                         return of(new String(bytes, StandardCharsets.UTF_8));
                     }
-                    return of(percentDecode(payload));
+                    String decoded = percentDecode(payload, SvgParser.MAX_SOURCE);
+                    return decoded == null ? null : of(decoded);
                 }
 
                 if (value.startsWith("v1:")) {
@@ -410,10 +440,26 @@ public final class SvgImage {
         private History() {
         }
 
-        /** 在写入原版历史前提取 SVG 快照；含图片时返回独立字符串实例，避免与旧的 [svg] 条目引用冲突。 */
+        /** 在写入原版历史前提取 SVG 快照；需要保留独立条目时返回独立字符串实例，避免引用冲突。 */
         public static String prepare(String draftText) {
             pending = Draft.snapshot(draftText);
-            return pending == null ? draftText : new String(pending.content());
+            if (pending != null) return new String(pending.content());
+            return ENTRIES.isEmpty() ? draftText : new String(draftText);
+        }
+
+        /** 配合原版 addRecentChat 去重：仅当队尾条目与待记录消息的图片载荷也一致时才视为重复。 */
+        public static boolean sameAsLast(String lastEntry) {
+            return sameMessage(get(lastEntry), pending);
+        }
+
+        private static boolean sameMessage(SvgMessage a, SvgMessage b) {
+            if (a == b) return true;
+            if (a == null || b == null) return false;
+            if (!a.text().equals(b.text()) || a.images().size() != b.images().size()) return false;
+            for (int i = 0; i < a.images().size(); i++) {
+                if (!a.images().get(i).source().equals(b.images().get(i).source())) return false;
+            }
+            return true;
         }
 
         /** 在原版 addRecentChat 完成后绑定到队列尾部实际保留的字符串对象（兼容连续相同文本去重）。 */

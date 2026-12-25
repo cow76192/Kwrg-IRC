@@ -1,5 +1,6 @@
 package me.cookie.kwrg.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
@@ -8,6 +9,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.util.ArrayListDeque;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Mth;
 import org.spongepowered.asm.mixin.Final;
@@ -23,6 +25,7 @@ import java.util.List;
 public abstract class ChatComponentMixin {
 
     @Shadow @Final private Minecraft minecraft;
+    @Shadow @Final private ArrayListDeque<String> recentChat;
     @Shadow @Final private List<GuiMessage> allMessages;
     @Shadow @Final private List<GuiMessage.Line> trimmedMessages;
     @Shadow private int chatScrollbarPos;
@@ -39,6 +42,12 @@ public abstract class ChatComponentMixin {
     @Inject(method = "discardDraft", at = @At("TAIL"))
     private void kwrg$discardSvgDraft(CallbackInfo ci) {
         SvgImage.Draft.discardSaved();
+    }
+
+    @ModifyExpressionValue(method = "addRecentChat", at = @At(value = "INVOKE",
+            target = "Ljava/lang/String;equals(Ljava/lang/Object;)Z"))
+    private boolean kwrg$dedupeSvgHistory(boolean sameText) {
+        return sameText && SvgImage.History.sameAsLast(this.recentChat.peekLast());
     }
 
     @Inject(

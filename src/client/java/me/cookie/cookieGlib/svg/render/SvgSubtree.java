@@ -258,7 +258,9 @@ final class SvgSubtree {
     private SvgCssAnimation cssAnimation(SvgStyle style) {
         if (!hasCssAnimations) return null;
         String shorthand = style.get("animation");
-        return shorthand == null ? null : document.animations().get(shorthand);
+        if (shorthand == null) return null;
+        SvgCssAnimation animation = document.animations().get(shorthand);
+        return animation == null ? null : animation.withoutImportant(style);
     }
 
     private SvgCssAnimation layerAnimation(SvgStyle style) {

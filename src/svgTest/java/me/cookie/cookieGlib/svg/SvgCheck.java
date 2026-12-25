@@ -83,6 +83,7 @@ public final class SvgCheck {
         switchConditionalSelection();
         filterShadowAndSmilEdges();
         cumulativeSmilAnimations();
+        cssImportantKeywordsColorAndLetterSpacing();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -3943,6 +3944,145 @@ public final class SvgCheck {
         Point2D infCenter = new Point2D.Double(infTrLayer.width() / 2.0, infTrLayer.height() / 2.0);
         check(infTrLayer.at(2500).transform().transform(infCenter, null).distance(55, 10) < 1e-3,
                 "无限累计平移在 2500ms 应位于 x=55");
+    }
+
+    private static void cssImportantKeywordsColorAndLetterSpacing() {
+        // 1. CSS 动画不得覆盖层叠中胜出的 !important 声明（覆盖软件与 GPU 编译路径）。
+        var impOpacity = SvgParser.parse("""
+                <svg viewBox="0 0 20 10">
+                  <style>
+                    @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+                    rect { opacity: 1 !important; animation: fade 1s linear }
+                  </style>
+                  <rect width="20" height="10" fill="red"/>
+                </svg>""");
+        pixel(SvgRenderer.render(impOpacity, 20, 10, 500, false, false), 10, 5, 0xffff0000);
+        SvgScene impOpScene = SvgScene.compile(impOpacity, 20, 10);
+        check(impOpScene != null && impOpScene.layers().size() == 1
+                && Math.abs(impOpScene.layers().getFirst().at(500).opacity() - 1.0f) < 1e-6f,
+                "GPU 编译路径应保留 opacity !important，不被 @keyframes 覆盖");
+
+        // 同一个动画中仅部分属性带 !important：被锁定属性保持静态，其余属性仍正常播放。
+        var partialImp = SvgParser.parse("""
+                <svg viewBox="0 0 40 10">
+                  <style>
+                    @keyframes moveFade {
+                      from { transform: translateX(0px); opacity: 0 }
+                      to { transform: translateX(20px); opacity: 1 }
+                    }
+                    rect { opacity: 1 !important; animation: moveFade 1s linear }
+                  </style>
+                  <rect width="10" height="10" fill="red"/>
+                </svg>""");
+        BufferedImage partialImg = SvgRenderer.render(partialImp, 40, 10, 500, false, false);
+        pixel(partialImg, 5, 5, 0);
+        pixel(partialImg, 15, 5, 0xffff0000);
+        SvgScene partialScene = SvgScene.compile(partialImp, 40, 10);
+        check(partialScene != null && partialScene.layers().size() == 1, "部分属性被 !important 锁定时其余动画仍可走 GPU 合成");
+        SvgScene.Layer partialLayer = partialScene.layers().getFirst();
+        Point2D partialCenter = new Point2D.Double(partialLayer.width() / 2.0, partialLayer.height() / 2.0);
+        check(Math.abs(partialLayer.at(500).opacity() - 1.0f) < 1e-6f
+                && partialLayer.at(500).transform().transform(partialCenter, null).distance(15, 5) < 1e-3,
+                "GPU 合成应仅跳过 !important 的 opacity 并继续执行 transform 动画");
+
+        var impTransform = SvgParser.parse("""
+                <svg viewBox="0 0 40 10">
+                  <style>
+                    @keyframes slide { from { transform: translateX(0px) } to { transform: translateX(20px) } }
+                    rect { transform: translateX(25px) !important; animation: slide 1s linear }
+                  </style>
+                  <rect width="10" height="10" fill="blue"/>
+                </svg>""");
+        BufferedImage impTrImg = SvgRenderer.render(impTransform, 40, 10, 500, false, false);
+        pixel(impTrImg, 15, 5, 0);
+        pixel(impTrImg, 30, 5, 0xff0000ff);
+        SvgScene impTrScene = SvgScene.compile(impTransform, 40, 10);
+        check(impTrScene != null && impTrScene.layers().size() == 1, "transform !important 保持静态图层位置");
+        SvgScene.Layer impTrLayer = impTrScene.layers().getFirst();
+        Point2D impTrCenter = new Point2D.Double(impTrLayer.width() / 2.0, impTrLayer.height() / 2.0);
+        check(impTrLayer.at(500).transform().transform(impTrCenter, null).distance(30, 5) < 1e-3,
+                "GPU 编译路径应保留 transform !important 的固定位移");
+
+        // 2. CSS 全局关键字 initial 与 unset（含直接声明与 var() 展开后得到关键字）。
+        var keywords = render("""
+                <svg viewBox="0 0 20 10">
+                  <g fill="red">
+                    <rect x="0" width="4" height="10" fill="unset"/>
+                    <rect x="4" width="4" height="10" fill="initial"/>
+                    <rect x="8" width="4" height="10" style="--k: unset; fill: var(--k)"/>
+                    <rect x="12" width="4" height="10" style="--k: initial; fill: var(--k)"/>
+                    <rect x="16" width="4" height="10" fill="lime" opacity="0.2" style="opacity: unset"/>
+                  </g>
+                </svg>""");
+        pixel(keywords, 2, 5, 0xffff0000);  // fill: unset -> 继承父级 red
+        pixel(keywords, 6, 5, 0xff000000);  // fill: initial -> 默认黑色
+        pixel(keywords, 10, 5, 0xffff0000); // var() -> unset -> 继承 red
+        pixel(keywords, 14, 5, 0xff000000); // var() -> initial -> 默认黑色
+        pixel(keywords, 18, 5, 0xff00ff00); // opacity: unset -> 非继承属性重置为初始值 1
+
+        // 3. color 自身为 currentColor 时按规范继承父级计算色（含直接声明与 var() 展开）。
+        var currentColorSelf = render("""
+                <svg viewBox="0 0 20 10">
+                  <g color="red">
+                    <rect x="0" width="10" height="10" color="currentColor" fill="currentColor"/>
+                    <rect x="10" width="10" height="10" style="--c: currentColor; color: var(--c)" fill="currentColor"/>
+                  </g>
+                </svg>""");
+        pixel(currentColorSelf, 5, 5, 0xffff0000);
+        pixel(currentColorSelf, 15, 5, 0xffff0000);
+
+        // 4. letter-spacing 继承并同时作用于文字测量、text-anchor、嵌套 tspan、填充、描边与裁剪。
+        var tight = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 160 40">
+                  <text x="5" y="30" font-size="20" letter-spacing="0" fill="red">ABCD</text>
+                </svg>"""), 160, 40);
+        var wide = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 160 40">
+                  <text x="5" y="30" font-size="20" letter-spacing="20" fill="red">ABCD</text>
+                </svg>"""), 160, 40);
+        int tightRight = inkRight(tight);
+        int wideRight = inkRight(wide);
+        check(wideRight - tightRight >= 55 && wideRight - tightRight <= 65,
+                "letter-spacing=20 应使 4 字符文本增宽约 60px，实测 tight=" + tightRight + " wide=" + wideRight);
+
+        // 嵌套 tspan 应继承 letter-spacing，且居中对齐位置与同文本单段完全一致。
+        var centeredFlat = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 200 40">
+                  <text x="100" y="30" font-size="20" letter-spacing="20" text-anchor="middle"
+                        fill="red" stroke="blue" stroke-width="1">ABCD</text>
+                </svg>"""), 200, 40);
+        var centeredTspan = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 200 40">
+                  <g letter-spacing="20">
+                    <text x="100" y="30" font-size="20" text-anchor="middle"
+                          fill="red" stroke="blue" stroke-width="1">AB<tspan>CD</tspan></text>
+                  </g>
+                </svg>"""), 200, 40);
+        int flatLeft = inkLeft(centeredFlat), flatRight = inkRight(centeredFlat);
+        int tspanLeft = inkLeft(centeredTspan), tspanRight = inkRight(centeredTspan);
+        check(Math.abs((flatLeft + flatRight) / 2.0 - 100.0) <= 6.0,
+                "附加字距的居中文本视觉中心应接近 x=100，实测 [" + flatLeft + "," + flatRight + "]");
+        check(Math.abs(flatLeft - tspanLeft) <= 1 && Math.abs(flatRight - tspanRight) <= 1,
+                "继承 letter-spacing 的嵌套 tspan 应与整段居中位置一致，实测 flat=[" + flatLeft + "," + flatRight
+                        + "] tspan=[" + tspanLeft + "," + tspanRight + "]");
+    }
+
+    private static int inkLeft(BufferedImage image) {
+        for (int x = 0; x < image.getWidth(); x++) {
+            for (int y = 0; y < image.getHeight(); y++) {
+                if ((image.getRGB(x, y) >>> 24) > 0) return x;
+            }
+        }
+        return -1;
+    }
+
+    private static int inkRight(BufferedImage image) {
+        for (int x = image.getWidth() - 1; x >= 0; x--) {
+            for (int y = 0; y < image.getHeight(); y++) {
+                if ((image.getRGB(x, y) >>> 24) > 0) return x;
+            }
+        }
+        return -1;
     }
 
     private static void largeVectorPathsAndBudget() {

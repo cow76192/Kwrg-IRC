@@ -100,6 +100,29 @@ public final class SvgCssAnimation {
                 reverse, alternate, fillForwards, fillBackwards, paused, null);
     }
 
+    /** 过滤掉被元素 !important 声明锁定的动画轨道；若所有轨道均被屏蔽则返回 null。 */
+    public SvgCssAnimation withoutImportant(SvgStyle style) {
+        if (style == null || style.important().isEmpty()) return this;
+        boolean blocked = false;
+        for (String key : frames.tracks.keySet()) {
+            if (style.isImportant(key)) {
+                blocked = true;
+                break;
+            }
+        }
+        if (!blocked) return this;
+        Keyframes filtered = new Keyframes();
+        for (var entry : frames.tracks.entrySet()) {
+            if (!style.isImportant(entry.getKey())) {
+                filtered.tracks.put(entry.getKey(), entry.getValue());
+            }
+        }
+        if (filtered.tracks.isEmpty()) return null;
+        return new SvgCssAnimation(filtered, duration, delay, iterations, easing,
+                reverse, alternate, fillForwards, fillBackwards, paused,
+                filtered.tracks.containsKey("transform") ? baseTransform : null);
+    }
+
     /** 仅在缺少变换端点时为当前图层预解析底层变换，避免改写其他元素共用的关键帧。 */
     public SvgCssAnimation withBaseTransform(String raw) {
         var track = frames.tracks.get("transform");
@@ -303,6 +326,8 @@ public final class SvgCssAnimation {
 
         for (var entry : frames.tracks.entrySet()) {
             String key = entry.getKey();
+            // CSS 层叠规范：作者 !important 声明优先级高于 @keyframes 动画采样。
+            if (style.isImportant(key)) continue;
             var track = entry.getValue();
             if ("transform".equals(key)) {
                 var value = new AffineTransform();
