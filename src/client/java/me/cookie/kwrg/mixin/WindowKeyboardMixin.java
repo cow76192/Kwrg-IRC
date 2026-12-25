@@ -1,5 +1,6 @@
 package me.cookie.kwrg.mixin;
 
+import me.cookie.kwrg.util.FileUtil;
 import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.window.render.WorldWindow;
 import net.minecraft.client.KeyboardHandler;
@@ -22,10 +23,17 @@ public abstract class WindowKeyboardMixin {
             ci.cancel();
             return;
         }
-        // 仅拦截 SVG 的长按连发，普通文字继续按原版逻辑粘贴。
+        // 仅拦截 SVG 文本、路径与文件的长按连发，普通文字继续按原版逻辑粘贴。
         if (action != GLFW.GLFW_REPEAT || !event.isPaste()) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.gui.screen() instanceof ChatScreen && SvgImage.Draft.looksLikeSvg(mc.keyboardHandler.getClipboard())) ci.cancel();
+        if (mc.gui.screen() instanceof ChatScreen) {
+            String clipboard = mc.keyboardHandler.getClipboard();
+            if (SvgImage.Draft.looksLikeSvg(clipboard)
+                    || SvgImage.Draft.looksLikeSvgPath(clipboard)
+                    || FileUtil.hasClipboardFiles()) {
+                ci.cancel();
+            }
+        }
     }
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
     private void kwrg$windowCharacter(long window, CharacterEvent event, CallbackInfo ci) {

@@ -5,6 +5,7 @@ import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.ChatTypingManager;
 import me.cookie.kwrg.mixin.accessor.EditBoxAccessor;
 import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
+import me.cookie.kwrg.util.FileUtil;
 import me.cookie.kwrg.util.svg.SvgImage;
 import me.cookie.kwrg.util.svg.SvgMessage;
 import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
@@ -15,7 +16,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.CommandSuggestions;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,8 +29,16 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
 @Mixin(ChatScreen.class)
-public class ChatScreenMixin {
+public abstract class ChatScreenMixin extends Screen {
+
+    protected ChatScreenMixin(Component title) {
+        super(title);
+    }
 
     @Shadow
     protected EditBox input;
@@ -164,6 +175,18 @@ public class ChatScreenMixin {
         if (!event.isPaste()) return;
         String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
         SvgMessage copied = SvgImage.Draft.copiedSelection(clipboard);
+        if (copied == null) {
+            // 优先识别系统剪贴板直接复制的 .svg 文件（CF_HDROP），其次识别本地 .svg 文件路径文本。
+            List<Path> files = FileUtil.readClipboardFiles(".svg", SvgMessage.MAX_IMAGES + 1);
+            if (files.isEmpty() && !SvgImage.Draft.looksLikeSvg(clipboard)) {
+                files = SvgImage.Draft.localSvgPaths(clipboard);
+            }
+            if (!files.isEmpty()) {
+                cir.setReturnValue(true);
+                kwrg$insertSvgFiles(files);
+                return;
+            }
+        }
         if (copied == null && !SvgImage.Draft.looksLikeSvg(clipboard)) return;
         cir.setReturnValue(true);
         if (!SvgInChatModule.enabled()) {
@@ -198,6 +221,58 @@ public class ChatScreenMixin {
         if (!input.getValue().contains(marker)) {
             SvgImage.Draft.retain(input.getValue());
             ChatNotifier.send("§e[SVG] 输入框已满，无法插入图片", NotificationType.ERR);
+        }
+    }
+
+    @Override
+    public void onFilesDrop(List<Path> paths) {
+        super.onFilesDrop(paths);
+        if (paths == null || paths.isEmpty() || input == null || !input.isVisible()) return;
+        List<Path> svgFiles = FileUtil.filterLocalFiles(paths, ".svg", SvgMessage.MAX_IMAGES + 1);
+        if (!svgFiles.isEmpty()) {
+            kwrg$insertSvgFiles(svgFiles);
+        }
+    }
+
+    @Unique
+    private void kwrg$insertSvgFiles(List<Path> files) {
+        if (!SvgInChatModule.enabled()) {
+            ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已在功能面板关闭", NotificationType.ERR);
+            return;
+        }
+        String value = input.getValue();
+        String selected = input.getHighlighted();
+        if (SvgImage.Draft.count(value) - SvgImage.Draft.count(selected) + files.size() > SvgMessage.MAX_IMAGES) {
+            ChatNotifier.send("§e[SVG] 每条消息最多粘贴 " + SvgMessage.MAX_IMAGES + " 张图片", NotificationType.ERR);
+            return;
+        }
+        int available = ((EditBoxAccessor) input).kwrg$getMaxLength() - value.length() + selected.length();
+        if (files.size() > available) {
+            ChatNotifier.send("§e[SVG] 输入框已满，无法插入图片", NotificationType.ERR);
+            return;
+        }
+        List<SvgImage> parsed = new ArrayList<>(files.size());
+        int failed = 0;
+        for (Path path : files) {
+            SvgImage image = SvgImage.Draft.fromFile(path);
+            if (image != null) parsed.add(image);
+            else failed++;
+        }
+        if (parsed.isEmpty()) {
+            ChatNotifier.send("§e[SVG] SVG 文件过大或无法解析", NotificationType.ERR);
+            return;
+        }
+        String existing = value;
+        StringBuilder markers = new StringBuilder(parsed.size());
+        for (SvgImage image : parsed) {
+            String marker = SvgImage.Draft.put(image, existing);
+            markers.append(marker);
+            existing += marker;
+        }
+        input.insertText(markers.toString());
+        SvgImage.Draft.retain(input.getValue());
+        if (failed > 0) {
+            ChatNotifier.send("§e[SVG] 部分 SVG 文件过大或无法解析", NotificationType.ERR);
         }
     }
 }

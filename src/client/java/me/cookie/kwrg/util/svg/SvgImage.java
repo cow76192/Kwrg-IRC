@@ -1,12 +1,14 @@
 package me.cookie.kwrg.util.svg;
 
 import me.cookie.cookieGlib.svg.SvgParser;
+import me.cookie.kwrg.util.FileUtil;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +33,7 @@ public final class SvgImage {
         private static final String DATA_URL_PREFIX = "data:image/svg+xml";
         // 允许剪贴板里的 Data URI（Base64 或百分号编码）承载完整的 MAX_SOURCE 大小 SVG。
         private static final int MAX_DATA_URL_CHARS = SvgParser.MAX_SOURCE * 2;
+        private static final int MAX_PATH_ENTRIES = 16;
 
         // 输入框里每张图只占一个字符，编辑、选区和光标移动都交给原版处理。
         private static final Map<Character, SvgImage> images = new HashMap<>();
@@ -326,6 +329,35 @@ public final class SvgImage {
                 if (Character.isWhitespace(next) || next == '>' || next == '/') return i;
             }
             return -1;
+        }
+
+        public static boolean isSvgFile(Path path) {
+            return FileUtil.hasExtension(path, ".svg");
+        }
+
+        /** 仅按语法快速判断剪贴板文本是否像本地 .svg 文件路径（不访问磁盘，可供按键连发拦截复用）。 */
+        public static boolean looksLikeSvgPath(String text) {
+            return FileUtil.looksLikeLocalFilePaths(text, ".svg", MAX_PATH_ENTRIES);
+        }
+
+        /** 从剪贴板路径文本（如资源管理器“复制文件地址”或 file:/// URI）解析存在的本地 .svg 文件列表。 */
+        public static List<Path> localSvgPaths(String text) {
+            return FileUtil.parseLocalFilePaths(text, ".svg", MAX_PATH_ENTRIES);
+        }
+
+        /** 从本地 .svg 文件有界读取并解析 SVG 图像，超出源码上限或非法文件返回 null。 */
+        public static SvgImage fromFile(Path path) {
+            if (!isSvgFile(path)) return null;
+            String content = FileUtil.readUtf8Bounded(path, SvgParser.MAX_SOURCE);
+            if (content == null) return null;
+            String value = content.trim();
+            int start = svgStart(value);
+            if (start < 0) return null;
+            try {
+                return of(value.substring(start));
+            } catch (RuntimeException e) {
+                return null;
+            }
         }
 
         public static SvgImage fromClipboard(String text) {

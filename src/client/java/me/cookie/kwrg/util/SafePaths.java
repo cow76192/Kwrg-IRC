@@ -45,6 +45,20 @@ public final class SafePaths {
         return RESERVED_DEVICE_NAMES.contains(stem.toUpperCase(Locale.ROOT));
     }
 
+    /** 判断路径字符串是否为远程 UNC 共享路径，避免误触发局域网/SMB 访问。 */
+    public static boolean isUncPath(String raw) {
+        return raw != null && (raw.startsWith("\\\\") || raw.startsWith("//"));
+    }
+
+    /** 判断路径是否为合法的本地绝对文件路径（非 UNC、非 Windows 保留设备名）。 */
+    public static boolean isSafeLocalFilePath(Path path) {
+        if (path == null || !path.isAbsolute() || isUncPath(path.toString())) {
+            return false;
+        }
+        Path fileName = path.getFileName();
+        return fileName != null && !isReservedDeviceName(fileName.toString());
+    }
+
     public static Path resolveUnder(Path base, String name) {
         if (base == null) {
             return null;

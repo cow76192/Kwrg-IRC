@@ -5,10 +5,15 @@ import com.google.gson.JsonParser;
 import me.cookie.cookieGlib.svg.SvgParser;
 import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.util.ChatTextCheck;
+import me.cookie.kwrg.util.FileUtil;
+import me.cookie.kwrg.util.SafePaths;
 import me.cookie.kwrg.util.svg.render.SvgChatLayout;
 import me.cookie.kwrg.util.svg.render.SvgIslandLayout;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.List;
@@ -23,6 +28,7 @@ public final class SvgChatCheck {
             draft();
             reopenDraft();
             clipboard();
+            localFilePaste();
             history();
             protocol();
             ordering();
@@ -189,6 +195,70 @@ public final class SvgChatCheck {
         SvgImage.Draft.copySelection(second);
         SvgImage.Draft.clearSession();
         check(!SvgImage.Draft.has() && !SvgImage.Draft.looksLikeSvg(second), "断开连接后释放草稿和剪贴板载荷");
+    }
+
+    private static void localFilePaste() {
+        check(!SvgImage.Draft.looksLikeSvgPath("看看 icon.svg")
+                && !SvgImage.Draft.looksLikeSvgPath("https://example.com/a.svg")
+                && !SvgImage.Draft.looksLikeSvgPath("\\\\remote-host\\share\\a.svg")
+                && !SvgImage.Draft.looksLikeSvgPath("file://remote-host/share/a.svg")
+                && !SvgImage.Draft.looksLikeSvgPath("C:\\photo.png"),
+                "普通文本、远程 URL/UNC 与非 SVG 路径不被识别为本地 SVG 文件");
+        check(SvgImage.Draft.looksLikeSvgPath("\"C:\\dir\\icon.svg\"")
+                && SvgImage.Draft.looksLikeSvgPath("file:///C:/dir/icon.svg")
+                && SvgImage.Draft.looksLikeSvgPath("/tmp/icon.SVG"),
+                "合法的本地 SVG 路径与 file:/// URI 被语法识别");
+
+        Path tempDir = null;
+        try {
+            tempDir = Files.createTempDirectory("kwrg-svg-paste-test");
+            Path valid = tempDir.resolve("sample one.svg");
+            Path second = tempDir.resolve("second.SVG");
+            Path oversized = tempDir.resolve("oversized.svg");
+            Path notSvg = tempDir.resolve("note.txt");
+            Files.writeString(valid, "\uFEFF<?xml version='1.0'?>\n<!-- comment <svg> -->\n" + SMALL, StandardCharsets.UTF_8);
+            Files.writeString(second, LARGE, StandardCharsets.UTF_8);
+            Files.writeString(oversized, "<svg>" + " ".repeat(SvgParser.MAX_SOURCE) + "</svg>", StandardCharsets.UTF_8);
+            Files.writeString(notSvg, SMALL, StandardCharsets.UTF_8);
+
+            // 模拟 Windows“复制文件地址”（带引号、含空格、多行）与 file:/// URI。
+            String quotedSingle = "\"" + valid.toAbsolutePath() + "\"";
+            List<Path> singleList = SvgImage.Draft.localSvgPaths(quotedSingle);
+            check(singleList.size() == 1 && singleList.getFirst().equals(valid.toAbsolutePath()),
+                    "带引号且含空格的本地 SVG 路径应解析成功");
+
+            String multiLines = "\"" + valid.toAbsolutePath() + "\"\r\n" + second.toUri();
+            List<Path> multiList = SvgImage.Draft.localSvgPaths(multiLines);
+            check(multiList.size() == 2 && multiList.get(0).equals(valid.toAbsolutePath())
+                    && multiList.get(1).equals(second.toAbsolutePath()),
+                    "支持多行路径与 file:/// URI 混合解析");
+
+            check(SvgImage.Draft.localSvgPaths(tempDir.resolve("missing.svg").toAbsolutePath().toString()).isEmpty(),
+                    "不存在的本地 SVG 路径回退为普通文本粘贴");
+
+            check(SvgImage.Draft.fromFile(valid) != null && SvgImage.Draft.fromFile(valid).source().equals(SMALL),
+                    "本地 .svg 文件支持带 BOM、XML 声明与注释解析");
+            check(SvgImage.Draft.fromFile(oversized) == null, "超出源码上限的本地 .svg 文件被安全拒绝");
+            check(SvgImage.Draft.fromFile(notSvg) == null, "非 .svg 扩展名文件不会被读取");
+            check(!SafePaths.isSafeLocalFilePath(Path.of("C:\\CON.svg"))
+                    && !SafePaths.isSafeLocalFilePath(Path.of("C:\\NUL.svg"))
+                    && !SafePaths.isSafeLocalFilePath(Path.of("\\\\remote-host\\share\\a.svg")),
+                    "SafePaths 应拒绝 Windows 保留设备名与 UNC 共享路径");
+            check(FileUtil.filterLocalFiles(List.of(notSvg, valid, second, Path.of("C:\\CON.svg")), ".svg", 1).equals(List.of(valid)),
+                    "FileUtil.filterLocalFiles 仅保留合法本地 .svg 文件并遵守数量上限");
+        } catch (IOException e) {
+            throw new AssertionError("本地 SVG 文件粘贴测试 IO 异常", e);
+        } finally {
+            if (tempDir != null) {
+                try (var stream = Files.list(tempDir)) {
+                    stream.forEach(p -> {
+                        try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+                    });
+                } catch (IOException ignored) {
+                }
+                try { Files.deleteIfExists(tempDir); } catch (IOException ignored) {}
+            }
+        }
     }
 
     private static void history() {
