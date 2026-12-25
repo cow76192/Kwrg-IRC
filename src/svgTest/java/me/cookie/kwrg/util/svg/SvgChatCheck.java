@@ -256,6 +256,18 @@ public final class SvgChatCheck {
                     && multiList.get(1).equals(second.toAbsolutePath()),
                     "支持多行路径与 file:/// URI 混合解析");
 
+            // 验证允许的 file://localhost/... URI 规范化为本地路径，同时拒绝非本机或带端口/用户信息的 authority。
+            String localhostUri = "file://localhost" + valid.toUri().getRawPath();
+            String upperLocalhostUri = "file://LOCALHOST" + second.toUri().getRawPath();
+            check(SvgImage.Draft.looksLikeSvgPath(localhostUri)
+                    && SvgImage.Draft.localSvgPaths(localhostUri).equals(List.of(valid.toAbsolutePath()))
+                    && SvgImage.Draft.localSvgPaths(upperLocalhostUri).equals(List.of(second.toAbsolutePath())),
+                    "file://localhost/... 本地 SVG URI 应规范化并成功解析为本地路径");
+            check(SvgImage.Draft.localSvgPaths("file://other-host" + valid.toUri().getRawPath()).isEmpty()
+                    && SvgImage.Draft.localSvgPaths("file://localhost:80" + valid.toUri().getRawPath()).isEmpty()
+                    && SvgImage.Draft.localSvgPaths("file://user@localhost" + valid.toUri().getRawPath()).isEmpty(),
+                    "非 localhost 或含端口/用户信息的 file:// URI 必须继续被拒绝");
+
             check(SvgImage.Draft.localSvgPaths(tempDir.resolve("missing.svg").toAbsolutePath().toString()).isEmpty(),
                     "不存在的本地 SVG 路径回退为普通文本粘贴");
 

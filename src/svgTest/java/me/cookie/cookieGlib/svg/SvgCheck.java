@@ -84,6 +84,7 @@ public final class SvgCheck {
         filterShadowAndSmilEdges();
         cumulativeSmilAnimations();
         cssImportantKeywordsColorAndLetterSpacing();
+        textStartAnchorFontFamilyAndSmilPriority();
         layers();
         gpuSubtrees();
         extendedPartialRepaint();
@@ -4065,6 +4066,95 @@ public final class SvgCheck {
         check(Math.abs(flatLeft - tspanLeft) <= 1 && Math.abs(flatRight - tspanRight) <= 1,
                 "继承 letter-spacing 的嵌套 tspan 应与整段居中位置一致，实测 flat=[" + flatLeft + "," + flatRight
                         + "] tspan=[" + tspanLeft + "," + tspanRight + "]");
+    }
+
+    private static void textStartAnchorFontFamilyAndSmilPriority() {
+        // 1. text-anchor="start" 必须保留文字段原始起点，不能被后续负 dx 的 tspan 拉偏。
+        var plainH = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 140 80">
+                  <text x="50" y="50" font-size="30" fill="red">H</text>
+                </svg>"""), 140, 80);
+        var negDxH = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 140 80">
+                  <text x="50" y="50" font-size="30" fill="red">H<tspan dx="-60" fill="none">H</tspan></text>
+                </svg>"""), 140, 80);
+        check(inkLeft(plainH) == inkLeft(negDxH) && inkRight(plainH) == inkRight(negDxH)
+                && Arrays.equals(plainH.getRGB(0, 0, 140, 80, null, 0, 140),
+                        negDxH.getRGB(0, 0, 140, 80, null, 0, 140)),
+                "start 锚点追加负 dx 不可见 tspan 后首字符位置必须完全保持不变");
+
+        // 2. SMIL 同属性多动画按开始时间决定优先级（较晚开始者优先），同开始时间按文档顺序。
+        var smilPriority = SvgParser.parse("""
+                <svg viewBox="0 0 140 20">
+                  <rect x="0" y="5" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="100" to="100" begin="1s" dur="2s"/>
+                    <animate attributeName="x" from="20" to="20" begin="0s" dur="2s"/>
+                  </rect>
+                </svg>""");
+        BufferedImage at500 = SvgRenderer.render(smilPriority, 140, 20, 500, false, false);
+        pixel(at500, 25, 10, 0xffff0000);
+        pixel(at500, 105, 10, 0);
+        BufferedImage at1500 = SvgRenderer.render(smilPriority, 140, 20, 1500, false, false);
+        pixel(at1500, 105, 10, 0xffff0000);
+        pixel(at1500, 25, 10, 0);
+
+        // 相同 begin 时保持文档顺序（后声明胜出），叠加动画也按优先级栈序合成。
+        var sameBeginAndAdditive = SvgParser.parse("""
+                <svg viewBox="0 0 140 30">
+                  <rect x="0" y="0" width="10" height="10" fill="red">
+                    <animate attributeName="x" from="100" to="100" begin="1s" dur="2s"/>
+                    <animate attributeName="x" from="40" to="40" begin="1s" dur="2s"/>
+                  </rect>
+                  <rect x="0" y="15" width="10" height="10" fill="blue">
+                    <animate attributeName="x" by="30" begin="1s" dur="2s"/>
+                    <animate attributeName="x" from="20" to="20" begin="0s" dur="3s"/>
+                  </rect>
+                </svg>""");
+        BufferedImage stackAt2000 = SvgRenderer.render(sameBeginAndAdditive, 140, 30, 2000, false, false);
+        pixel(stackAt2000, 45, 5, 0xffff0000);  // 同 begin=1s：后声明 x=40 胜出
+        pixel(stackAt2000, 40, 20, 0xff0000ff); // begin=0s (x=20) 先执行，begin=1s (by=30 @ 0.5 -> +15) 叠加到 x=35
+
+        var trPriority = SvgParser.parse("""
+                <svg viewBox="0 0 140 20">
+                  <rect x="0" y="5" width="10" height="10" fill="lime">
+                    <animateTransform attributeName="transform" type="translate" from="80 0" to="80 0" begin="1s" dur="2s"/>
+                    <animateTransform attributeName="transform" type="translate" from="10 0" to="10 0" begin="0s" dur="2s"/>
+                  </rect>
+                </svg>""");
+        BufferedImage trAt1500 = SvgRenderer.render(trPriority, 140, 20, 1500, false, false);
+        pixel(trAt1500, 85, 10, 0xff00ff00);
+        pixel(trAt1500, 15, 10, 0);
+
+        // 3. font-family 逗号回退列表、引号与通用字体族解析应与直接声明的目标字体一致。
+        var serifDirect = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 140 50">
+                  <text x="0" y="38" font-size="32" font-family="Serif" fill="black">WWW</text>
+                </svg>"""), 140, 50);
+        int[] serifPixels = serifDirect.getRGB(0, 0, 140, 50, null, 0, 140);
+        for (String family : new String[]{
+                "Serif, sans-serif",
+                "'Serif'",
+                "\"Serif\"",
+                "'NonExistent Font, Inc.', Serif, sans-serif",
+                "NonExistentFont, serif"}) {
+            var candidate = SvgRenderer.render(SvgParser.parse("""
+                    <svg viewBox="0 0 140 50">
+                      <text x="0" y="38" font-size="32" font-family=%s fill="black">WWW</text>
+                    </svg>""".formatted(family.contains("\"") ? "'" + family + "'" : "\"" + family + "\"")), 140, 50);
+            check(Arrays.equals(serifPixels, candidate.getRGB(0, 0, 140, 50, null, 0, 140)),
+                    "font-family=" + family + " 应解析为 Serif 并与直接声明像素一致");
+        }
+        var monoDirect = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 140 50">
+                  <text x="0" y="38" font-size="32" font-family="Monospaced" fill="black">WWW</text>
+                </svg>"""), 140, 50);
+        var monoFallback = SvgRenderer.render(SvgParser.parse("""
+                <svg viewBox="0 0 140 50">
+                  <text x="0" y="38" font-size="32" font-family="'NoSuchFont', monospace" fill="black">WWW</text>
+                </svg>"""), 140, 50);
+        check(Arrays.equals(monoDirect.getRGB(0, 0, 140, 50, null, 0, 140),
+                monoFallback.getRGB(0, 0, 140, 50, null, 0, 140)),
+                "通用字体族 monospace 应映射到 Monospaced");
     }
 
     private static int inkLeft(BufferedImage image) {

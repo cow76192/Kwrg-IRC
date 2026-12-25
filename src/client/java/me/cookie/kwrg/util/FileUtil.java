@@ -215,8 +215,18 @@ public final class FileUtil {
         try {
             if (candidate.regionMatches(true, 0, "file://", 0, 7)) {
                 URI uri = URI.create(candidate.replace(" ", "%20"));
-                String host = uri.getHost();
-                if (host != null && !host.isEmpty() && !"localhost".equalsIgnoreCase(host)) return null;
+                if (!"file".equalsIgnoreCase(uri.getScheme())) return null;
+                String authority = uri.getRawAuthority();
+                if (authority != null && !authority.isEmpty()) {
+                    if (!"localhost".equalsIgnoreCase(authority)) return null;
+                    String rawPath = uri.getRawPath();
+                    if (rawPath == null || !rawPath.startsWith("/") || rawPath.startsWith("//")
+                            || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                        return null;
+                    }
+                    // 将 file://localhost/... 规范化为空 authority 的本地 file:///...，避免 Path.of 抛出 authority 异常。
+                    uri = URI.create("file://" + rawPath);
+                }
                 Path path = Path.of(uri);
                 return SafePaths.isSafeLocalFilePath(path) ? path : null;
             }

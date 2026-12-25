@@ -38,6 +38,9 @@ public final class SvgAnimation {
         return overrides(node, timeMs, lengthBasis, null);
     }
 
+    private record Active(SvgNode element, String kind, Window window, Sample sample) {
+    }
+
     public static Map<String, String> overrides(SvgNode node, long timeMs, ToDoubleFunction<String> lengthBasis,
                                                  SvgStyle baseStyle) {
         Map<String, String> result = new LinkedHashMap<>();
@@ -47,9 +50,50 @@ public final class SvgAnimation {
         } catch (RuntimeException error) {
             return result;
         }
+        Active first = null;
+        List<Active> active = null;
+        boolean unsorted = false;
+        double lastStart = Double.NEGATIVE_INFINITY;
         for (SvgNode child : kids) {
             try {
-                apply(node, child, timeMs, result, lengthBasis, baseStyle);
+                String kind = tag(child);
+                if (!isAnimation(kind)) continue;
+                Window window = windowOf(child);
+                if (window == null) continue;
+                Sample sample = sample(window, timeMs);
+                if (sample == null) continue;
+                Active item = new Active(child, kind, window, sample);
+                if (first == null) {
+                    first = item;
+                    lastStart = window.start();
+                } else {
+                    if (active == null) {
+                        active = new ArrayList<>(4);
+                        active.add(first);
+                    }
+                    if (window.start() < lastStart) unsorted = true;
+                    lastStart = window.start();
+                    active.add(item);
+                }
+            } catch (RuntimeException error) {
+                continue;
+            }
+        }
+        if (first == null) return result;
+        if (active == null) {
+            try {
+                apply(node, first, result, lengthBasis, baseStyle);
+            } catch (RuntimeException ignored) {
+            }
+            return result;
+        }
+        if (unsorted) {
+            // SMIL 动画叠层优先级：较晚开始者优先，开始时间相同时沿用文档顺序（稳定排序）。
+            active.sort((a, b) -> Double.compare(a.window().start(), b.window().start()));
+        }
+        for (Active item : active) {
+            try {
+                apply(node, item, result, lengthBasis, baseStyle);
             } catch (RuntimeException error) {
                 continue;
             }
@@ -57,14 +101,11 @@ public final class SvgAnimation {
         return result;
     }
 
-    private static void apply(SvgNode node, SvgNode element, long timeMs, Map<String, String> result,
+    private static void apply(SvgNode node, Active active, Map<String, String> result,
                               ToDoubleFunction<String> lengthBasis, SvgStyle baseStyle) {
-        String kind = tag(element);
-        if (!isAnimation(kind)) return;
-        Window window = windowOf(element);
-        if (window == null) return;
-        Sample sample = sample(window, timeMs);
-        if (sample == null) return;
+        SvgNode element = active.element();
+        String kind = active.kind();
+        Sample sample = active.sample();
         boolean transform = kind.equalsIgnoreCase("animateTransform");
         String name = transform ? "transform" : attr(element, "attributeName");
         if (name == null) return;
@@ -521,8 +562,9 @@ public final class SvgAnimation {
     private static Double beginSeconds(String raw) {
         if (raw == null) return 0.0;
         if (raw.equalsIgnoreCase("click")) return 0.0;
-        // 允许负 begin 偏移，用于启动时直接落入周期中段的 SMIL 循环动画。
-        return seconds(raw);
+        // 允许负 begin 偏移，用于启动时直接落入周期中段的 SMIL 循环动画；规范化 -0.0 避免影响同起点排序。
+        Double value = seconds(raw);
+        return value == null ? null : (value == 0.0 ? 0.0 : value);
     }
 
     private record Window(double start, double duration, double repeat, boolean indefinite, boolean freeze) {

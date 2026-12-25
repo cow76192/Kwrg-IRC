@@ -20,6 +20,7 @@ import java.awt.Color;
 import java.awt.Composite;
 import java.awt.Font;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
 import java.awt.Paint;
 import java.awt.PaintContext;
 import java.awt.Rectangle;
@@ -1747,12 +1748,13 @@ public final class SvgRenderer {
         private void finishChunk() {
             pendingSpacing = 0.0f;
             if (chunkStart == parts.size()) return;
-            // 段首字符决定锚点。对齐只改变本段的绘制和测量位置，不改变后续定位使用的光标。
+            // 段首字符决定锚点。start 保留原始起点，不受后续负 dx 或负字距拉偏；对齐只影响本段位置。
             TextPart first = parts.get(chunkStart);
-            float shift = first.x() - switch (first.style().get("text-anchor", "start")) {
-                case "middle" -> (left + right) / 2;
-                case "end" -> right;
-                default -> left;
+            String anchor = first.style().get("text-anchor", "start").trim().toLowerCase(Locale.ROOT);
+            float shift = switch (anchor) {
+                case "middle" -> first.x() - (left + right) / 2;
+                case "end" -> first.x() - right;
+                default -> 0.0f;
             };
             for (int i = chunkStart; i < parts.size(); i++) {
                 TextPart part = parts.get(i);
@@ -1822,6 +1824,118 @@ public final class SvgRenderer {
         return gv;
     }
 
+    private static final Map<String, String> INSTALLED_FONTS = installedFonts();
+
+    private static Map<String, String> installedFonts() {
+        Map<String, String> map = new HashMap<>();
+        // 预先登记 Java 逻辑字体，保证极简无头环境下 Serif / SansSerif / Monospaced 始终可匹配。
+        for (String logical : new String[]{Font.SERIF, Font.SANS_SERIF, Font.MONOSPACED, Font.DIALOG, Font.DIALOG_INPUT}) {
+            map.put(logical.toLowerCase(Locale.ROOT), logical);
+        }
+        try {
+            GraphicsEnvironment env = GraphicsEnvironment.getLocalGraphicsEnvironment();
+            for (String name : env.getAvailableFontFamilyNames(Locale.ROOT)) {
+                map.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+            }
+            for (String name : env.getAvailableFontFamilyNames()) {
+                map.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+            }
+        } catch (RuntimeException | Error ignored) {
+        }
+        return Map.copyOf(map);
+    }
+
+    /** 按 CSS font-family 规则拆分逗号列表、去除引号并匹配已安装或通用字体族。 */
+    private static String resolveFontFamily(String raw) {
+        if (raw == null || raw.isBlank()) return Font.SANS_SERIF;
+        int len = raw.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && (Character.isWhitespace(raw.charAt(i)) || raw.charAt(i) == ',')) i++;
+            if (i >= len) break;
+
+            char start = raw.charAt(i);
+            boolean quoted = start == '"' || start == '\'';
+            String candidate;
+            if (quoted) {
+                i++;
+                StringBuilder name = new StringBuilder();
+                boolean closed = false;
+                while (i < len) {
+                    char ch = raw.charAt(i++);
+                    if (ch == '\\' && i < len) {
+                        name.append(raw.charAt(i++));
+                    } else if (ch == start) {
+                        closed = true;
+                        break;
+                    } else {
+                        name.append(ch);
+                    }
+                }
+                boolean validTail = closed;
+                while (i < len && raw.charAt(i) != ',') {
+                    if (!Character.isWhitespace(raw.charAt(i))) validTail = false;
+                    i++;
+                }
+                if (i < len && raw.charAt(i) == ',') i++;
+                if (!validTail) continue;
+                candidate = name.toString().trim();
+            } else {
+                int tokenStart = i;
+                while (i < len && raw.charAt(i) != ',') i++;
+                String slice = raw.substring(tokenStart, i).trim();
+                if (i < len && raw.charAt(i) == ',') i++;
+                candidate = collapseSpaces(slice);
+            }
+
+            if (candidate.isEmpty()) continue;
+            String resolved = matchFontFamily(candidate, quoted);
+            if (resolved != null) return resolved;
+        }
+        return Font.SANS_SERIF;
+    }
+
+    private static String collapseSpaces(String text) {
+        StringBuilder out = null;
+        boolean inSpace = false;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (Character.isWhitespace(ch)) {
+                if (!inSpace) {
+                    if (out == null && ch != ' ') {
+                        out = new StringBuilder(text.length());
+                        out.append(text, 0, i).append(' ');
+                    } else if (out != null) {
+                        out.append(' ');
+                    }
+                    inSpace = true;
+                } else if (out == null) {
+                    out = new StringBuilder(text.length());
+                    out.append(text, 0, i);
+                }
+            } else {
+                if (out != null) out.append(ch);
+                inSpace = false;
+            }
+        }
+        return out == null ? text : out.toString();
+    }
+
+    private static String matchFontFamily(String candidate, boolean quoted) {
+        String lower = candidate.toLowerCase(Locale.ROOT);
+        if (!quoted) {
+            String generic = switch (lower) {
+                case "serif", "ui-serif" -> Font.SERIF;
+                case "sans-serif", "ui-sans-serif", "system-ui", "-apple-system", "blinkmacsystemfont" -> Font.SANS_SERIF;
+                case "monospace", "ui-monospace" -> Font.MONOSPACED;
+                case "cursive", "fantasy" -> Font.SERIF;
+                default -> null;
+            };
+            if (generic != null) return generic;
+        }
+        return INSTALLED_FONTS.get(lower);
+    }
+
     private static Font textFont(SvgStyle style) {
         float size = style.number("font-size", 12.0f);
         if (size <= 0.0f) {
@@ -1838,7 +1952,8 @@ public final class SvgRenderer {
             fontStyle |= Font.ITALIC;
         }
 
-        Font font = new Font(style.get("font-family", "SansSerif"), fontStyle, Math.max(1, Math.round(size)));
+        String family = resolveFontFamily(style.get("font-family", Font.SANS_SERIF));
+        Font font = new Font(family, fontStyle, Math.max(1, Math.round(size)));
         return font.getSize2D() == size ? font : font.deriveFont(size);
     }
 
