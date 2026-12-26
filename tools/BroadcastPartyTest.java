@@ -1354,14 +1354,13 @@ public final class BroadcastPartyTest {
         async.deliveryResult("Alice", parse(alice.message(QUEUED)), false);
         assert !async.busy();
 
-        // Confirmed initial QUEUED survives duplicate QUEUED failure and proceeds to invite
+        // Confirmed initial QUEUED survives duplicate QUEUED local failure and proceeds to invite
         Ticket t2 = new Ticket(LOBBY.id(), id());
         async.receive("Alice", parse(t2.message(JOIN)), true);
         async.deliveryResult("Alice", parse(t2.message(QUEUED)), true);
-        // Duplicate JOIN triggers a second QUEUED; failing that duplicate must not drop Alice
+        // Duplicate JOIN triggers a second QUEUED; failing that duplicate locally must not drop Alice
         async.receive("Alice", parse(t2.message(JOIN)), true);
         async.deliveryResult("Alice", parse(t2.message(QUEUED)), false);
-        async.serverDeliveryFailed("Alice", parse(t2.message(QUEUED)));
         clock[0] += 801;
         async.tick("mini1");
         assert cmds.equals(List.of("pl")) : cmds;
@@ -1369,6 +1368,43 @@ public final class BroadcastPartyTest {
         async.onLine(EMPTY, "Host");
         clock[0] += 1;
         async.tick("mini1");
+        assert cmds.equals(List.of("p invite Alice")) : cmds;
+
+        // Confirmed initial QUEUED also survives one server failure on duplicate QUEUED,
+        // but when BOTH duplicate QUEUED replies fail on the server, Alice is dropped
+        cmds.clear();
+        BroadcastParty dupServer = new BroadcastParty(() -> clock[0], cmds::add, (t, b) -> { }, notes::add, true);
+        Ticket tDup = new Ticket(LOBBY.id(), id());
+        dupServer.receive("Alice", parse(tDup.message(JOIN)), true);
+        dupServer.receive("Alice", parse(tDup.message(JOIN)), true);
+        dupServer.deliveryResult("Alice", parse(tDup.message(QUEUED)), true);
+        dupServer.deliveryResult("Alice", parse(tDup.message(QUEUED)), true);
+        // One server failure leaves one live QUEUED -> still queued
+        dupServer.serverDeliveryFailed("Alice", parse(tDup.message(QUEUED)));
+        assert dupServer.busy();
+        // Second server failure leaves zero live QUEUED -> dropped before invite
+        dupServer.serverDeliveryFailed("Alice", parse(tDup.message(QUEUED)));
+        clock[0] += 801;
+        dupServer.tick("mini1");
+        assert cmds.isEmpty() : cmds;
+        assert !dupServer.busy();
+
+        // Single failure on duplicate QUEUED (1 of 2) still invites Alice cleanly
+        cmds.clear();
+        BroadcastParty dupOneFail = new BroadcastParty(() -> clock[0], cmds::add, (t, b) -> { }, notes::add, true);
+        Ticket tDup2 = new Ticket(LOBBY.id(), id());
+        dupOneFail.receive("Alice", parse(tDup2.message(JOIN)), true);
+        dupOneFail.receive("Alice", parse(tDup2.message(JOIN)), true);
+        dupOneFail.deliveryResult("Alice", parse(tDup2.message(QUEUED)), true);
+        dupOneFail.deliveryResult("Alice", parse(tDup2.message(QUEUED)), true);
+        dupOneFail.serverDeliveryFailed("Alice", parse(tDup2.message(QUEUED)));
+        clock[0] += 801;
+        dupOneFail.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        dupOneFail.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        dupOneFail.tick("mini1");
         assert cmds.equals(List.of("p invite Alice")) : cmds;
 
         // Server-side private_message_failed on a single initial QUEUED still drops Alice before invite
@@ -1382,6 +1418,130 @@ public final class BroadcastPartyTest {
         serverFail.tick("mini1");
         assert cmds.isEmpty() : cmds;
         assert !serverFail.busy();
+    }
+
+    private void manualListBlocksAcceptUntilComplete() {
+        // Case A: guest in WAIT_INVITE has an in-flight manual /pl showing Host+Eve -> invite arriving before footer BAR must NOT accept
+        Ticket gt1 = request();
+        receive("Alice", gt1, QUEUED);
+        messages.clear();
+        assert !party.manualCommand("pl");
+        assert !line(BAR);
+        assert !line("Party Members (2)");
+        assert !line("Party Leader: [MVP++] Host ●");
+        assert !line("Party Members: Eve ●");
+        assert line("[MVP+] Alice has invited you to join their party!");
+        expect(); // must wait for manual /pl footer BAR
+        assert !line(BAR);
+        expect();
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + gt1.message(CANCEL)));
+        assert notices.getLast().contains("已有队伍");
+
+        // Case B: guest in WAIT_ACK with buffered invite + in-flight manual /pl -> QUEUED before footer BAR must NOT accept
+        var waitAck = new BroadcastPartyTest();
+        Ticket gt2 = waitAck.request();
+        assert waitAck.line("[MVP+] Alice has invited you to join their party!");
+        waitAck.messages.clear();
+        assert !waitAck.party.manualCommand("pl");
+        assert !waitAck.line(BAR);
+        assert !waitAck.line("Party Members (2)");
+        assert !waitAck.line("Party Leader: [MVP++] Host ●");
+        assert !waitAck.line("Party Members: Eve ●");
+        waitAck.receive("Alice", gt2, QUEUED);
+        waitAck.expect();
+        assert !waitAck.line(BAR);
+        waitAck.expect();
+        assert !waitAck.party.busy();
+        assert waitAck.messages.equals(List.of("Alice " + gt2.message(CANCEL)));
+
+        // Case C: manual /pl explicitly returns EMPTY while invite is buffered -> accepts immediately
+        var emptyManual = new BroadcastPartyTest();
+        Ticket gt3 = emptyManual.request();
+        emptyManual.receive("Alice", gt3, QUEUED);
+        assert !emptyManual.party.manualCommand("pl");
+        assert !emptyManual.line(BAR);
+        assert emptyManual.line("[MVP+] Alice has invited you to join their party!");
+        emptyManual.expect();
+        assert !emptyManual.line(EMPTY);
+        emptyManual.expect("p accept Alice");
+
+        // Case D: manual /pl returns INVALID while invite is buffered -> does NOT accept
+        var invalidManual = new BroadcastPartyTest();
+        Ticket gt4 = invalidManual.request();
+        invalidManual.receive("Alice", gt4, QUEUED);
+        assert !invalidManual.party.manualCommand("pl");
+        assert !invalidManual.line(BAR);
+        assert invalidManual.line("[MVP+] Alice has invited you to join their party!");
+        assert !invalidManual.line("Party Members (2)");
+        assert !invalidManual.line(BAR);
+        invalidManual.expect();
+    }
+
+    private void joinedOtherMidBatchStopsNextInvite() {
+        // After inviting Alice (batch non-empty), "You joined Eve's party!" must abort before inviting Bob
+        receive("Alice", alice, JOIN);
+        receive("Bob", bob, JOIN);
+        tick(801);
+        line(EMPTY);
+        tick(1);
+        expect("pl", "p invite Alice");
+        messages.clear();
+        assert !line("You joined Eve's party!");
+        tick(750);
+        expect();
+        assert !party.busy();
+        assert messages.contains("Alice " + alice.message(FAILED));
+        assert messages.contains("Bob " + bob.message(CLOSED));
+    }
+
+    private void lateServerQueuedFailureAfterInviteAbortsPolling() {
+        // Single applicant moves from queue -> batch (p invite Alice), then unique QUEUED fails on server before Alice joins
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty async = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+
+        async.receive("Alice", parse(alice.message(JOIN)), true);
+        async.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        async.tick("mini1");
+        async.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        async.tick("mini1");
+        assert cmds.equals(List.of("pl", "p invite Alice")) : cmds;
+        cmds.clear();
+        msgs.clear();
+
+        // Late server failure for the unique QUEUED aborts instead of endlessly polling /pl
+        async.serverDeliveryFailed("Alice", parse(alice.message(QUEUED)));
+        assert !async.busy();
+        assert msgs.equals(List.of("Alice " + alice.message(FAILED)));
+        assert notes.getLast().contains("投递失败");
+        clock[0] += 750;
+        async.tick("mini1");
+        clock[0] += 2_100;
+        async.tick("mini1");
+        assert cmds.isEmpty() : "Continued polling after unique QUEUED server failure: " + cmds;
+
+        // If Alice already joined the party before a late failure arrives, do NOT abort
+        cmds.clear();
+        msgs.clear();
+        BroadcastParty alreadyJoined = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+        Ticket t2 = new Ticket(LOBBY.id(), id());
+        alreadyJoined.receive("Alice", parse(t2.message(JOIN)), true);
+        alreadyJoined.deliveryResult("Alice", parse(t2.message(QUEUED)), true);
+        clock[0] += 801;
+        alreadyJoined.tick("mini1");
+        alreadyJoined.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        alreadyJoined.tick("mini1");
+        assert alreadyJoined.onLine("Alice joined the party!", "Host");
+        alreadyJoined.serverDeliveryFailed("Alice", parse(t2.message(QUEUED)));
+        assert alreadyJoined.busy();
     }
 
     public static void main(String[] args) {
@@ -1431,6 +1591,9 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().guestCheckEmptyAbortSendsNoCancel();
         new BroadcastPartyTest().cancelBeforeJoinIgnored();
         new BroadcastPartyTest().queuedDeliveryTracking();
+        new BroadcastPartyTest().manualListBlocksAcceptUntilComplete();
+        new BroadcastPartyTest().joinedOtherMidBatchStopsNextInvite();
+        new BroadcastPartyTest().lateServerQueuedFailureAfterInviteAbortsPolling();
         System.out.println("BroadcastParty checks passed");
     }
 }

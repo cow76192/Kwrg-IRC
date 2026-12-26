@@ -60,8 +60,9 @@ final class BroadcastParty {
         final String player;
         final Ticket ticket;
         final long expires;
-        boolean acked;
-        int queuedReplies;
+        int liveQueued;
+        int writtenQueued;
+        boolean joined;
 
         Request(String player, Ticket ticket, long expires) {
             this.player = player;
@@ -130,7 +131,7 @@ final class BroadcastParty {
     }
 
     private boolean isReady(Request request) {
-        return !awaitQueuedAck || request.acked;
+        return !awaitQueuedAck || request.writtenQueued > 0;
     }
 
     private boolean hasReadyQueue() {
@@ -347,6 +348,19 @@ final class BroadcastParty {
         }
     }
 
+    private static Request matchRequest(Request request, Ticket ticket) {
+        return request != null && request.ticket.equals(ticket) ? request : null;
+    }
+
+    private void handleQueuedFailure(String key, Request waiting, Request active) {
+        if (waiting != null) {
+            queue.remove(key);
+            cancelEmptyInviting();
+        } else if (active != null && !active.joined && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS)) {
+            abort("组队确认投递失败，已停止自动组队，请检查队伍");
+        }
+    }
+
     void deliveryResult(String target, Control control, boolean written) {
         if (control == null) return;
         if (control.action() == JOIN) {
@@ -355,13 +369,15 @@ final class BroadcastParty {
         }
         if (control.action() != QUEUED) return;
         String key = target.toLowerCase(Locale.ROOT);
-        Request waiting = queue.get(key);
-        if (waiting == null || !waiting.ticket.equals(control.ticket())) return;
+        Request waiting = matchRequest(queue.get(key), control.ticket());
+        Request active = waiting == null ? matchRequest(batch.get(key), control.ticket()) : null;
+        Request req = waiting != null ? waiting : active;
+        if (req == null) return;
         if (written) {
-            waiting.acked = true;
-        } else if (!waiting.acked) {
-            queue.remove(key);
-            cancelEmptyInviting();
+            req.writtenQueued++;
+        } else {
+            if (req.liveQueued > 0) req.liveQueued--;
+            if (req.liveQueued == 0) handleQueuedFailure(key, waiting, active);
         }
     }
 
@@ -373,12 +389,13 @@ final class BroadcastParty {
         }
         if (control.action() != QUEUED) return;
         String key = target.toLowerCase(Locale.ROOT);
-        Request waiting = queue.get(key);
-        if (waiting != null && waiting.ticket.equals(control.ticket())
-                && (!waiting.acked || waiting.queuedReplies <= 1)) {
-            queue.remove(key);
-            cancelEmptyInviting();
-        }
+        Request waiting = matchRequest(queue.get(key), control.ticket());
+        Request active = waiting == null ? matchRequest(batch.get(key), control.ticket()) : null;
+        Request req = waiting != null ? waiting : active;
+        if (req == null) return;
+        if (req.liveQueued > 0) req.liveQueued--;
+        if (req.writtenQueued > 0) req.writtenQueued--;
+        if (req.liveQueued == 0) handleQueuedFailure(key, waiting, active);
     }
 
     void receive(String sender, Control message, boolean open) {
@@ -399,7 +416,7 @@ final class BroadcastParty {
                 } else if (active != null || waiting != null) {
                     Request existing = active != null ? active : waiting;
                     if (existing.ticket.equals(ticket)) {
-                        existing.queuedReplies++;
+                        existing.liveQueued++;
                         reply(peer, QUEUED);
                     } else {
                         reply(peer, FAILED);
@@ -411,7 +428,7 @@ final class BroadcastParty {
                         collectUntil = now + 800;
                         queueGeneration++;
                     }
-                    peer.queuedReplies = 1;
+                    peer.liveQueued = 1;
                     queue.put(key, peer);
                     reply(peer, QUEUED);
                 }
@@ -447,8 +464,14 @@ final class BroadcastParty {
                             return;
                         }
                         if (now < pendingInviteUntil) {
-                            notice.accept("对方已确认，正在加入队伍");
-                            acceptInvite(now);
+                            if (query == null && !pendingManualList) {
+                                notice.accept("对方已确认，正在加入队伍");
+                                acceptInvite(now);
+                                return;
+                            }
+                            phase = Phase.WAIT_INVITE;
+                            deadline = guest.expires;
+                            notice.accept("对方已确认，正在排队等待邀请");
                             return;
                         }
                         pendingInviteUntil = 0;
@@ -495,7 +518,6 @@ final class BroadcastParty {
 
     void tick(String server) {
         long now = clock.getAsLong();
-        pruneHandled(now);
         queue.values().removeIf(r -> {
             if (now < r.expires) return false;
             rememberHandled(r, CLOSED, now);
@@ -571,6 +593,7 @@ final class BroadcastParty {
         query = null;
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
+        else pendingInviteUntil = 0;
     }
 
     private boolean hasUnexpectedRoster(PartyListQuery list, String self) {
@@ -621,9 +644,15 @@ final class BroadcastParty {
             abort("等待入队超时，未自动解散，请检查队伍");
             return;
         }
-        if (!empty && hasUnexpectedRoster(list, self)) {
-            abort("队长或成员与预期不符，已停止自动组队");
-            return;
+        if (!empty) {
+            if (hasUnexpectedRoster(list, self)) {
+                abort("队长或成员与预期不符，已停止自动组队");
+                return;
+            }
+            for (String member : list.members) {
+                Request req = batch.get(member.toLowerCase(Locale.ROOT));
+                if (req != null) req.joined = true;
+            }
         }
         if (empty || !list.members.containsAll(batch.keySet())) {
             if (purpose == Check.MEMBERS) nextAction = now + 2_000;
@@ -757,12 +786,19 @@ final class BroadcastParty {
                 if (result == PartyListQuery.Result.INVALID) {
                     quietUntil = now + 4_000;
                     if (check != Check.MANUAL) abort("队伍名单不完整，已停止自动组队");
+                    else pendingInviteUntil = 0;
                     return false;
                 }
                 boolean empty = result == PartyListQuery.Result.EMPTY;
                 if (empty && silent) hideFooterUntil = now + 500;
-                if (check != Check.MANUAL) roster(check, current, empty, self);
-                else if (!empty) observeManualRoster(current, self);
+                if (check != Check.MANUAL) {
+                    roster(check, current, empty, self);
+                } else if (!empty) {
+                    observeManualRoster(current, self);
+                } else if (phase == Phase.WAIT_INVITE && guest != null && !pendingManualList
+                        && now < deadline && now < pendingInviteUntil) {
+                    acceptInvite(now);
+                }
                 maybeRunPendingManualList(now);
                 return silent;
             }
@@ -794,7 +830,7 @@ final class BroadcastParty {
         if ((phase == Phase.WAIT_INVITE || phase == Phase.WAIT_ACK) && guest != null && now < deadline) {
             var invite = INVITE.matcher(line);
             if (invite.matches() && guest.player.equalsIgnoreCase(invite.group(1))) {
-                if (phase == Phase.WAIT_ACK) {
+                if (phase == Phase.WAIT_ACK || query != null || pendingManualList) {
                     pendingInviteUntil = now + INVITE_TTL;
                     return true;
                 }
@@ -832,8 +868,16 @@ final class BroadcastParty {
         if (invited.matches() && batch.containsKey(invited.group(2).toLowerCase(Locale.ROOT))
                 && (invited.group(1) == null || self.equalsIgnoreCase(invited.group(1)))) return true;
         var joined = JOINED.matcher(line);
-        if (joined.matches() && batch.containsKey(joined.group(1).toLowerCase(Locale.ROOT))) return true;
-        if (joined.matches() || CHANGE.matcher(line).matches()) {
+        if (joined.matches()) {
+            Request member = batch.get(joined.group(1).toLowerCase(Locale.ROOT));
+            if (member != null) {
+                member.joined = true;
+                return true;
+            }
+            abort("队伍发生意外变更，已停止自动组队");
+            return false;
+        }
+        if (CHANGE.matcher(line).matches() || JOINED_OTHER.matcher(line).matches()) {
             abort("队伍发生意外变更，已停止自动组队");
         }
         return false;
