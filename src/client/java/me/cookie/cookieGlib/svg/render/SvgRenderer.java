@@ -35,6 +35,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
+import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Point2D;
@@ -410,12 +411,12 @@ public final class SvgRenderer {
         }
 
         float strokeWidth(SvgStyle style) {
-            return (float) SvgNumbers.length(style.get("stroke-width"), diagonal(), 1.0);
+            return (float) style.length(style.get("stroke-width"), diagonal(), 1.0);
         }
 
         // 将视口百分比换算到作者指定的路径单位，绘制时再统一乘回实际路径比例。
         double strokeDashOffset(SvgStyle style, double pathScale) {
-            return SvgNumbers.length(style.get("stroke-dashoffset"), diagonal() / pathScale, 0.0);
+            return style.length(style.get("stroke-dashoffset"), diagonal() / pathScale, 0.0);
         }
 
         float length(SvgNode node, String key, double fallback) {
@@ -423,8 +424,8 @@ public final class SvgRenderer {
         }
 
         float length(SvgNode node, SvgStyle style, String key, double fallback) {
-            String sampled = style == null ? null : style.get(key);
-            return (float) SvgNumbers.length(sampled == null ? node.attribute(key) : sampled, lengthBasis(key), fallback);
+            if (style == null) return (float) SvgNumbers.length(node.attribute(key), lengthBasis(key), fallback);
+            return (float) style.length(style.get(key, node.attribute(key)), lengthBasis(key), fallback);
         }
     }
 
@@ -969,12 +970,14 @@ public final class SvgRenderer {
     private static Rectangle2D shapeBoundsArea(Shape geometry, SvgStyle style, Viewport viewport,
                                                AffineTransform transform, Rectangle2D canvas) {
         Rectangle2D bounds = geometry.getBounds2D();
+        boolean fixedWidth = style.nonScalingStroke();
+        if (fixedWidth) bounds = transform.createTransformedShape(bounds).getBounds2D();
         double pad = SvgScene.strokePad(style, viewport.diagonal());
         Rectangle2D expanded = pad > 0
                 ? new Rectangle2D.Double(bounds.getX() - pad, bounds.getY() - pad,
                         bounds.getWidth() + pad * 2, bounds.getHeight() + pad * 2)
                 : bounds;
-        Rectangle2D pixels = transform.createTransformedShape(expanded).getBounds2D();
+        Rectangle2D pixels = fixedWidth ? expanded : transform.createTransformedShape(expanded).getBounds2D();
         if (!Double.isFinite(pixels.getX() + pixels.getY() + pixels.getWidth() + pixels.getHeight())) {
             return canvas;
         }
@@ -1470,7 +1473,7 @@ public final class SvgRenderer {
                 float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("stroke-opacity", 1.0f) * elementOpacity));
                 g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
                 g.setPaint(paint);
-                g.setStroke(strokeOf(style, pathLengthScale, shape, viewport));
+                g.setStroke(drawingStroke(g, style, pathLengthScale, shape, viewport));
                 g.draw(shape);
                 g.setComposite(saved);
             }
@@ -1519,6 +1522,22 @@ public final class SvgRenderer {
         if (!(steps <= limit)) return false;
         if (frame != null) frame[0] += (int) steps;
         return true;
+    }
+
+    private static Stroke drawingStroke(Graphics2D g, SvgStyle style, double pathLengthScale, Shape shape, Viewport viewport) {
+        if (!style.nonScalingStroke()) return strokeOf(style, pathLengthScale, shape, viewport);
+        // 在视口空间展开描边，再映回局部空间，让渐变、图案和裁剪仍使用原有坐标系。
+        AffineTransform world = g.getTransform();
+        try {
+            AffineTransform inverse = world.createInverse();
+            return source -> {
+                Shape path = world.createTransformedShape(source);
+                BasicStroke stroke = strokeOf(style, pathLengthScale, path, viewport);
+                return inverse.createTransformedShape(stroke.createStrokedShape(path));
+            };
+        } catch (NoninvertibleTransformException ignored) {
+            return path -> new Path2D.Double();
+        }
     }
 
     static BasicStroke strokeOf(SvgStyle style, double pathLengthScale, Shape shape, Viewport viewport) {
@@ -1603,9 +1622,11 @@ public final class SvgRenderer {
             case "ellipse": {
                 float cx = viewport.length(node, style, "cx", 0.0f);
                 float cy = viewport.length(node, style, "cy", 0.0f);
-                float rx = viewport.length(node, style, "rx", 0.0f);
-                float ry = viewport.length(node, style, "ry", 0.0f);
-                if (rx <= 0.0f || ry <= 0.0f) {
+                // auto 取另一轴换算后的使用值，百分比不能按另一轴的视口尺寸再次换算。
+                float rx = viewport.length(node, style, "rx", Double.NaN);
+                float ry = viewport.length(node, style, "ry", rx);
+                if (Float.isNaN(rx)) rx = ry;
+                if (!(rx > 0.0f && ry > 0.0f)) {
                     return null;
                 }
 
@@ -1793,11 +1814,7 @@ public final class SvgRenderer {
         if (raw == null) return 0.0f;
         String trimmed = raw.trim();
         if (trimmed.isEmpty() || "normal".equalsIgnoreCase(trimmed)) return 0.0f;
-        if (trimmed.length() > 2 && trimmed.regionMatches(true, trimmed.length() - 2, "em", 0, 2)) {
-            double em = SvgNumbers.length(trimmed.substring(0, trimmed.length() - 2), Double.NaN, Double.NaN);
-            if (Double.isFinite(em)) return (float) (em * style.number("font-size", 12.0f));
-        }
-        double value = SvgNumbers.length(trimmed, viewport.diagonal(), 0.0);
+        double value = style.length(trimmed, viewport.diagonal(), 0.0);
         return Double.isFinite(value) ? (float) value : 0.0f;
     }
 
@@ -2008,7 +2025,7 @@ public final class SvgRenderer {
         AffineTransform savedTransform = g.getTransform();
         FontRenderContext frc = resolveFrc(g, TEXT_MEASURE);
         Shape outline = glyphs != null ? glyphs.getOutline(x, y) : textOutline(content, font, frc, x, y);
-        Stroke stroke = strokeOf(style, 1.0, outline, viewport);
+        Stroke stroke = drawingStroke(g, style, 1.0, outline, viewport);
 
         if (fillPaint != null && opacity < 0.999f) {
             int[] device = DEVICE.get();

@@ -122,25 +122,31 @@ public final class SvgAnimation {
                 value = base + " " + value;
             }
         } else {
-            double basis = lengthBasis.applyAsDouble(name);
+            double percent = lengthBasis.applyAsDouble(name);
             String previous = result.get(name);
-            String base = previous == null ? defaultBase(node, name, basis, baseStyle) : previous;
-            value = "stroke-dashoffset".equals(name)
-                    ? SvgNumbers.dashOffset(b -> parseScalar(animatedValue(element, name, sample, discrete, b, base), b))
-                    : animatedValue(element, name, sample, discrete, basis, base);
+            String base = previous == null ? defaultBase(node, name, percent, baseStyle) : previous;
+            if ("stroke-dashoffset".equals(name)) {
+                value = SvgNumbers.dashOffset(b -> {
+                    Basis basis = new Basis(b, baseStyle, false);
+                    return basis.scalar(animatedValue(element, name, sample, discrete, basis, base));
+                });
+            } else {
+                Basis basis = new Basis(percent, baseStyle, "font-size".equals(name));
+                value = animatedValue(element, name, sample, discrete, basis, base);
+            }
         }
         if (value != null) result.put(name, value);
     }
 
     private static String animatedValue(SvgNode element, String name, Sample sample, boolean discrete,
-                                        double basis, String base) {
+                                        Basis basis, String base) {
         String value = animateAt(element, name, sample.phase(), discrete, basis, base);
         if (sample.iterations() > 0 && isCumulative(element)) {
             value = accumulateValue(element, name, value, sample.iterations(), basis);
         }
         double offset = additiveOffset(element, base, basis);
         if (offset != 0.0 && Double.isFinite(offset)) {
-            double sum = offset + parseScalar(value, basis);
+            double sum = offset + basis.scalar(value);
             if (Double.isFinite(sum)) return Double.toString(sum);
         }
         return value;
@@ -154,13 +160,13 @@ public final class SvgAnimation {
         return attr(element, "by") != null;
     }
 
-    private static String accumulateValue(SvgNode element, String name, String value, long iterations, double basis) {
+    private static String accumulateValue(SvgNode element, String name, String value, long iterations, Basis basis) {
         if (value == null || iterations <= 0) return value;
         String step = cycleStep(element, name, basis);
         return step == null ? value : addValue(name, value, step, basis, iterations);
     }
 
-    private static String cycleStep(SvgNode element, String name, double basis) {
+    private static String cycleStep(SvgNode element, String name, Basis basis) {
         List<String> values = segments(attr(element, "values"));
         if (!values.isEmpty()) return values.getLast();
         String from = attr(element, "from");
@@ -173,7 +179,7 @@ public final class SvgAnimation {
     }
 
     /** 将单次或多次周期增量叠加到当前采样值，覆盖标量/长度、滤镜向量与颜色通道。 */
-    private static String addValue(String name, String current, String step, double basis, long count) {
+    private static String addValue(String name, String current, String step, Basis basis, long count) {
         if (current == null || step == null || count <= 0) return current;
         boolean blur = "stdDeviation".equals(name);
         if (blur || "values".equals(name)) {
@@ -190,9 +196,9 @@ public final class SvgAnimation {
                 return vectorText(sum, sum.length);
             }
         }
-        if (Double.isFinite(basis)) {
-            double a = SvgNumbers.length(current, basis, Double.NaN);
-            double b = SvgNumbers.length(step, basis, Double.NaN);
+        if (Double.isFinite(basis.percent())) {
+            double a = basis.scalar(current);
+            double b = basis.scalar(step);
             if (Double.isFinite(a) && Double.isFinite(b)) {
                 double sum = a + b * count;
                 if (Double.isFinite(sum)) return Double.toString(sum);
@@ -232,20 +238,27 @@ public final class SvgAnimation {
     }
 
     // 仅有 to 或 by 时采样起点已包含底层值，只有显式的 from 或 values 需要额外叠加。
-    private static double additiveOffset(SvgNode element, String base, double basis) {
+    private static double additiveOffset(SvgNode element, String base, Basis basis) {
         if (base == null || !"sum".equalsIgnoreCase(attr(element, "additive"))
                 || (attr(element, "from") == null && attr(element, "values") == null)) return 0.0;
-        return parseScalar(base, basis);
+        return basis.scalar(base);
     }
 
-    private static double parseScalar(String raw, double lengthBasis) {
-        if (raw == null) return Double.NaN;
-        if (Double.isFinite(lengthBasis)) return SvgNumbers.length(raw, lengthBasis, Double.NaN);
-        Double val = parseNumber(raw);
-        return val == null ? Double.NaN : val;
+    // 软件采样与编译轨道统一在插值前换算长度。字号动画的百分比和 em 都以父字号为基准。
+    private record Basis(double percent, SvgStyle style, boolean fontSize) {
+        double length(String raw, double fallback) {
+            if (fontSize) return SvgNumbers.length(raw, percent, fallback, percent);
+            return style == null ? SvgNumbers.length(raw, percent, fallback) : style.length(raw, percent, fallback);
+        }
+
+        double scalar(String raw) {
+            if (Double.isFinite(percent)) return length(raw, Double.NaN);
+            Double val = parseNumber(raw);
+            return val == null ? Double.NaN : val;
+        }
     }
 
-    private static String animateAt(SvgNode element, String name, double phase, boolean discrete, double basis, String underlying) {
+    private static String animateAt(SvgNode element, String name, double phase, boolean discrete, Basis basis, String underlying) {
         List<String> values = segments(attr(element, "values"));
         if (!values.isEmpty()) {
             List<Double> times = keyTimes(attr(element, "keyTimes"), values.size(), discrete);
@@ -276,9 +289,9 @@ public final class SvgAnimation {
             } else {
                 fraction = Math.clamp(phase, 0.0, 1.0);
             }
-            if (Double.isFinite(basis)) {
-                double base = SvgNumbers.length(baseRaw, basis, 0);
-                double delta = SvgNumbers.length(by, basis, 0);
+            if (Double.isFinite(basis.percent())) {
+                double base = basis.length(baseRaw, 0);
+                double delta = basis.length(by, 0);
                 return Double.toString(base + delta * fraction);
             }
             Double start = parseNumber(baseRaw);
@@ -460,7 +473,7 @@ public final class SvgAnimation {
         return text.toString();
     }
 
-    private static String interpolate(String name, String first, String second, double phase, double basis) {
+    private static String interpolate(String name, String first, String second, double phase, Basis basis) {
         double fraction = Math.clamp(phase, 0.0, 1.0);
         // 双轴模糊和颜色矩阵按分量插值，单个模糊半径同时作用于两轴。
         boolean blur = "stdDeviation".equals(name);
@@ -473,9 +486,9 @@ public final class SvgAnimation {
             }
         }
         // 先把百分比和绝对单位换算到同一视口，再插值，避免在中点直接跳到终值。
-        if (Double.isFinite(basis)) {
-            double a = SvgNumbers.length(first, basis, Double.NaN);
-            double b = SvgNumbers.length(second, basis, Double.NaN);
+        if (Double.isFinite(basis.percent())) {
+            double a = basis.scalar(first);
+            double b = basis.scalar(second);
             if (Double.isFinite(a) && Double.isFinite(b)) return Double.toString(a + (b - a) * fraction);
         }
         Double start = parseNumber(first);
@@ -754,23 +767,24 @@ public final class SvgAnimation {
                 Track track = new Track(element, window, type, points, transformStep(element, points), false);
                 return Double.isFinite(track.maxScale) ? track : null;
             }
+            String key = attr(element, "attributeName");
+            Basis basis = new Basis(lengthBasis, baseStyle, "font-size".equals(key));
             if ("set".equals(tag)) {
-                double val = parseScalar(attr(element, "to"), lengthBasis);
+                double val = basis.scalar(attr(element, "to"));
                 if (!Double.isFinite(val)) return null;
                 return new Track(element, window, "number", new double[][]{{val}}, null, true);
             }
             if (!"animate".equals(tag)) return null;
-            String key = attr(element, "attributeName");
             String underlying = key == null ? null : defaultBase(target, key, lengthBasis, baseStyle);
             // 在构建关键帧时应用偏移，让局部纹理边界和实际采样使用同一范围。
-            double offset = additiveOffset(element, underlying, lengthBasis);
+            double offset = additiveOffset(element, underlying, basis);
             boolean cumulative = isCumulative(element);
             List<String> values = segments(attr(element, "values"));
             if (!values.isEmpty()) {
                 double[][] points = new double[values.size()][1];
                 double lastRaw = 0.0;
                 for (int i = 0; i < points.length; i++) {
-                    double raw = parseScalar(values.get(i), lengthBasis);
+                    double raw = basis.scalar(values.get(i));
                     double val = raw + offset;
                     if (!Double.isFinite(val)) return null;
                     points[i][0] = val;
@@ -782,22 +796,21 @@ public final class SvgAnimation {
             String from = attr(element, "from"), to = attr(element, "to"), by = attr(element, "by");
             String baseRaw = from == null ? underlying : from;
             if (to != null) {
-                double rawEnd = parseScalar(to, lengthBasis);
+                double rawEnd = basis.scalar(to);
                 double endVal = rawEnd + offset;
                 if (!Double.isFinite(endVal)) return null;
                 if (baseRaw == null) {
                     return new Track(element, window, "number", new double[][]{{endVal}}, null, false);
                 }
-                double startVal = parseScalar(baseRaw, lengthBasis) + offset;
+                double startVal = basis.scalar(baseRaw) + offset;
                 if (!Double.isFinite(startVal)) return null;
                 double[] step = cumulative ? new double[]{rawEnd} : null;
                 return new Track(element, window, "number", new double[][]{{startVal}, {endVal}}, step, false);
             }
             if (by != null) {
-                double rawStart = Double.isFinite(lengthBasis)
-                        ? SvgNumbers.length(baseRaw, lengthBasis, 0) : parseScalar(baseRaw, Double.NaN);
+                double rawStart = Double.isFinite(lengthBasis) ? basis.length(baseRaw, 0) : basis.scalar(baseRaw);
                 double startVal = rawStart + offset;
-                double delta = parseScalar(by, lengthBasis);
+                double delta = basis.scalar(by);
                 if (!Double.isFinite(startVal) || !Double.isFinite(delta)) return null;
                 double stepVal = from == null ? delta : rawStart + delta;
                 double[] step = cumulative ? new double[]{stepVal} : null;

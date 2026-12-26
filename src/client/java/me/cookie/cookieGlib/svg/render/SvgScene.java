@@ -94,7 +94,7 @@ public final class SvgScene {
     static double strokePad(SvgStyle style, double viewportDiagonal, double extraWidth) {
         if ("none".equalsIgnoreCase(style.get("stroke", "none").trim())) return 0;
 
-        double width = Math.max(SvgNumbers.length(style.get("stroke-width"), viewportDiagonal, 1), extraWidth);
+        double width = Math.max(style.length(style.get("stroke-width"), viewportDiagonal, 1), extraWidth);
         if (!(width > 0)) return 0;
         String join = style.get("stroke-linejoin", "miter");
         String cap = style.get("stroke-linecap", "butt");

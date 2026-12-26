@@ -255,12 +255,16 @@ public final class SvgFilter {
             BufferedImage produced = switch (tag) {
                 case "fegaussianblur" -> blur(first, deviations(primitive.get("stdDeviation"), 0.0), scale);
                 case "feoffset" -> scale.offset(first, primitive, 0.0);
-                case "feflood", "fedropshadow" -> {
+                case "feflood", "fedropshadow", "fecolormatrix" -> {
                     // 只在需要着色时计算定义处的样式，同一滤镜的图元共享父级变量和颜色。
                     SvgStyle style = primitive.style();
                     if (style == null) {
                         if (filterStyle == null) filterStyle = SvgStyle.definition(filterNode, rules);
                         style = SvgStyle.of(filterStyle, child, rules, Map.of());
+                    }
+                    if ("fecolormatrix".equals(tag)) {
+                        String space = style.get("color-interpolation-filters", "linearRGB").trim();
+                        yield colorMatrix(first, primitive, !"sRGB".equalsIgnoreCase(space));
                     }
                     Color color = style.color("flood-color", Color.BLACK);
                     float opacity = style.opacity("flood-opacity", 1);
@@ -269,7 +273,6 @@ public final class SvgFilter {
                 }
                 case "fecomposite" -> composite(first, resolveInput(primitive, "in2", results, previous, source), primitive);
                 case "femerge" -> merge(child, first, results, source, samples);
-                case "fecolormatrix" -> colorMatrix(first, primitive);
                 case "feblend" -> blend(first, resolveInput(primitive, "in2", results, previous, source), primitive);
                 default -> null;
             };
@@ -423,26 +426,51 @@ public final class SvgFilter {
     private static BufferedImage shift(BufferedImage input, double dx, double dy) {
         int width = input.getWidth();
         int height = input.getHeight();
-        if (!Double.isFinite(dx) || !Double.isFinite(dy)) return new BufferedImage(width, height, IMAGE_TYPE);
-
-        long rx = Math.round(dx);
-        long ry = Math.round(dy);
-        if (rx == 0L && ry == 0L) return copyOf(input);
-        // 超出画布尺寸直接返回空图，防止大位移强转 int 溢出回绕。
-        if (Math.abs(rx) >= width || Math.abs(ry) >= height) return new BufferedImage(width, height, IMAGE_TYPE);
-
-        int offsetX = (int) rx;
-        int offsetY = (int) ry;
+        if (dx == 0 && dy == 0) return copyOf(input);
+        BufferedImage result = new BufferedImage(width, height, IMAGE_TYPE);
+        // 在整数转换前排除非有限和完全越界的偏移，保留边缘不足一个像素的覆盖。
+        if (!(Math.abs(dx) < width && Math.abs(dy) < height)) return result;
+        int offsetX = (int) Math.floor(dx), offsetY = (int) Math.floor(dy);
+        double fx = dx - offsetX, fy = dy - offsetY;
         int[] source = pixelsOf(input);
-        int[] out = new int[source.length];
-
+        int[] out = ((DataBufferInt) result.getRaster().getDataBuffer()).getData();
         int x0 = Math.max(0, offsetX), y0 = Math.max(0, offsetY);
-        int x1 = Math.min(width, width + offsetX), y1 = Math.min(height, height + offsetY);
-        for (int y = y0; y < y1; y++) {
-            int row = y * width, from = (y - offsetY) * width - offsetX;
-            for (int x = x0; x < x1; x++) out[row + x] = source[from + x];
+        int x1 = Math.min(width, width + offsetX + (fx > 0 ? 1 : 0));
+        int y1 = Math.min(height, height + offsetY + (fy > 0 ? 1 : 0));
+        if (fx == 0 && fy == 0) {
+            for (int y = y0; y < y1; y++) {
+                System.arraycopy(source, (y - offsetY) * width + x0 - offsetX, out, y * width + x0, x1 - x0);
+            }
+            return result;
         }
-        return imageOf(out, width, height);
+        // 反向采样四个邻点，画布外视为透明。先预乘再插值，避免半透明边缘混入黑色。
+        double w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        for (int y = y0; y < y1; y++) {
+            int sy = y - offsetY;
+            for (int x = x0; x < x1; x++) {
+                int sx = x - offsetX, i = sy * width + sx;
+                int p = sy < height && sx < width ? source[i] : 0;
+                int q = sy < height && sx > 0 ? source[i - 1] : 0;
+                int r = sy > 0 && sx < width ? source[i - width] : 0;
+                int s = sy > 0 && sx > 0 ? source[i - width - 1] : 0;
+                if (p == q && p == r && p == s) {
+                    out[y * width + x] = (p >>> 24) == 0 ? 0 : p;
+                    continue;
+                }
+                double a = (p >>> 24) * w00, b = (q >>> 24) * w10, c = (r >>> 24) * w01, d = (s >>> 24) * w11;
+                double alpha = a + b + c + d;
+                int opacity = (int) Math.round(alpha);
+                if (opacity == 0) continue;
+                int color = opacity << 24;
+                for (int shift = 0; shift <= 16; shift += 8) {
+                    double channel = ((p >> shift) & 255) * a + ((q >> shift) & 255) * b
+                            + ((r >> shift) & 255) * c + ((s >> shift) & 255) * d;
+                    color |= (int) Math.round(channel / alpha) << shift;
+                }
+                out[y * width + x] = color;
+            }
+        }
+        return result;
     }
     private static BufferedImage flood(Color color, float opacity, int width, int height) {
         int a = Math.round(color.getAlpha() * opacity);
@@ -519,19 +547,46 @@ public final class SvgFilter {
         for (int i = 0; i < top.length; i++) top[i] = over(top[i], i < bottom.length ? bottom[i] : 0);
         return imageOf(top, input.getWidth(), input.getHeight());
     }
-    private static BufferedImage colorMatrix(BufferedImage input, Primitive node) {
+    // 画布使用非预乘 sRGB。矩阵只转换颜色通道，透明度始终参与线性运算。
+    private static final class LinearRgb {
+        static final double[] DECODE = new double[256];
+        private static final byte[] ENCODE = new byte[65536];
+
+        static {
+            for (int i = 0; i < DECODE.length; i++) {
+                double value = i / 255.0;
+                DECODE[i] = value <= .04045 ? value / 12.92 : Math.pow((value + .055) / 1.055, 2.4);
+            }
+            // 用 16 位线性索引保留暗部精度，避免逐像素执行幂运算。
+            for (int i = 0; i < ENCODE.length; i++) {
+                double value = i / 65535.0;
+                double srgb = value <= .0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1.0 / 2.4) - .055;
+                ENCODE[i] = (byte) Math.round(srgb * 255.0);
+            }
+        }
+
+        static int encode(double value) {
+            return ENCODE[(int) Math.round(Math.clamp(value, 0.0, 1.0) * 65535)] & 255;
+        }
+    }
+
+    private static BufferedImage colorMatrix(BufferedImage input, Primitive node, boolean linear) {
         double[] m = matrixFor(lower(node.get("type"), "matrix"), SvgNumbers.list(node.get("values")));
         int[] pixels = pixelsOf(input);
         for (int i = 0; i < pixels.length; i++) {
             int argb = pixels[i];
-            double r = ((argb >> 16) & 0xFF) / 255.0, g = ((argb >> 8) & 0xFF) / 255.0;
-            double b = (argb & 0xFF) / 255.0, a = (argb >>> 24) / 255.0;
-            pixels[i] = pack(
-                    m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4],
-                    m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9],
-                    m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14],
-                    m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]
-            );
+            int red = (argb >> 16) & 255, green = (argb >> 8) & 255, blue = argb & 255;
+            double r = linear ? LinearRgb.DECODE[red] : red / 255.0;
+            double g = linear ? LinearRgb.DECODE[green] : green / 255.0;
+            double b = linear ? LinearRgb.DECODE[blue] : blue / 255.0;
+            double a = (argb >>> 24) / 255.0;
+            double rr = m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4];
+            double gg = m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9];
+            double bb = m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14];
+            double aa = m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19];
+            pixels[i] = linear ? (int) Math.round(Math.clamp(aa, 0.0, 1.0) * 255) << 24
+                    | LinearRgb.encode(rr) << 16 | LinearRgb.encode(gg) << 8 | LinearRgb.encode(bb)
+                    : pack(rr, gg, bb, aa);
         }
         return imageOf(pixels, input.getWidth(), input.getHeight());
     }

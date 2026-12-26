@@ -7,10 +7,16 @@ import java.util.function.DoubleUnaryOperator;
 /** 各类 SVG 语法共用的数字读取器。调用方决定何处允许分隔符和单位。 */
 public final class SvgNumbers {
     private final String text;
+    private final double em;
     private int position;
 
     public SvgNumbers(String text) {
+        this(text, Double.NaN);
+    }
+
+    private SvgNumbers(String text, double em) {
         this.text = text;
+        this.em = em;
         spaces();
     }
 
@@ -83,8 +89,12 @@ public final class SvgNumbers {
     }
 
     public static double length(String raw, double basis, double fallback) {
+        return length(raw, basis, fallback, Double.NaN);
+    }
+
+    public static double length(String raw, double basis, double fallback, double fontSize) {
         if (raw == null || raw.isBlank()) return fallback;
-        SvgNumbers cursor = new SvgNumbers(raw.trim());
+        SvgNumbers cursor = new SvgNumbers(raw.trim(), fontSize);
         double value = cursor.text.regionMatches(true, 0, "calc(", 0, 5) ? cursor.operand(basis, 0) : cursor.dimension(basis);
         return cursor.end() && Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
     }
@@ -110,6 +120,7 @@ public final class SvgNumbers {
         double factor = switch (unit) {
             case "", "px" -> 1;
             case "%" -> basis / 100;
+            case "em" -> em;
             case "in" -> 96;
             case "cm" -> 96 / 2.54;
             case "mm" -> 96 / 25.4;

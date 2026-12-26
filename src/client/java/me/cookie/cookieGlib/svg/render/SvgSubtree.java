@@ -370,6 +370,8 @@ final class SvgSubtree {
         SvgStyle style = styleOf(parent, node);
         boolean container = "g".equals(node.tag()) || "a".equals(node.tag()) || "switch".equals(node.tag());
         if (!SvgRenderer.mayDraw(node, style)) return true;
+        // 图层纹理随祖先一起缩放，固定宽度描边交由逐帧矢量计划或软件渲染。
+        if (!container && style.nonScalingStroke()) return false;
 
         SvgCssAnimation css = layerAnimation(style);
         if (container && css != null && css.changesPaint()) return false;
@@ -504,6 +506,7 @@ final class SvgSubtree {
             node = target;
         }
 
+        if (style.nonScalingStroke()) return null;
         Shape shape = SvgRenderer.shapeOf(node, viewport, style);
         if (shape == null) return null;
 
@@ -595,11 +598,14 @@ final class SvgSubtree {
             case "ellipse" -> {
                 double[] cx = attrRange(node, style, "cx", tracks, 0);
                 double[] cy = attrRange(node, style, "cy", tracks, 0);
-                double[] rx = attrRange(node, style, "rx", tracks, 0);
-                double[] ry = attrRange(node, style, "ry", tracks, 0);
-                if (rx[1] <= 0 || ry[1] <= 0) yield null;
-                yield new Rectangle2D.Double(cx[0] - rx[1], cy[0] - ry[1],
-                        (cx[1] - cx[0]) + rx[1] * 2, (cy[1] - cy[0]) + ry[1] * 2);
+                double rx = attrRange(node, style, "rx", tracks, 0)[1];
+                double ry = attrRange(node, style, "ry", tracks, 0)[1];
+                // 缺省轴跟随另一轴的动画。自身也有轨道时，还要保留其生效期间的最大半径。
+                if (Float.isNaN(viewport.length(node, style, "rx", Double.NaN))) rx = Math.max(rx, ry);
+                if (Float.isNaN(viewport.length(node, style, "ry", Double.NaN))) ry = Math.max(rx, ry);
+                if (rx <= 0 || ry <= 0) yield null;
+                yield new Rectangle2D.Double(cx[0] - rx, cy[0] - ry,
+                        (cx[1] - cx[0]) + rx * 2, (cy[1] - cy[0]) + ry * 2);
             }
             case "line" -> {
                 double[] x1 = attrRange(node, style, "x1", tracks, 0);
@@ -774,6 +780,7 @@ final class SvgSubtree {
     }
 
     private Rectangle2D shapeBounds(SvgNode node, SvgStyle style) {
+        if (style.nonScalingStroke()) return null;
         Rectangle2D rawBox;
         if ("path".equals(node.tag()) || "polygon".equals(node.tag()) || "polyline".equals(node.tag())) {
             rawBox = node.pathBounds();

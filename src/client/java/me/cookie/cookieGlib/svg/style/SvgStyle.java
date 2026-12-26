@@ -22,7 +22,15 @@ public final class SvgStyle {
     private static final int MAX_DECLARATIONS = 256;
 
     public record Rule(String selector, Map<String, String> declarations, Map<String, String> important,
-                       int order, int specificity) {
+                       int order, int specificity, List<String> tokens) {
+        public Rule {
+            tokens = List.copyOf(tokens);
+        }
+
+        public Rule(String selector, Map<String, String> declarations, Map<String, String> important,
+                    int order, int specificity) {
+            this(selector, declarations, important, order, specificity, selectorTokens(selector));
+        }
     }
 
     public static List<Rule> parseCss(String css, Map<String, SvgCssAnimation.Keyframes> definitions) {
@@ -48,7 +56,10 @@ public final class SvgStyle {
                     if (rules.size() >= MAX_RULES) break;
                     String single = selector.trim();
                     if (!single.isEmpty() && seen.add(single)) {
-                        rules.add(new Rule(single, declarations, importantDecls, rules.size(), cssSpecificity(single)));
+                        List<String> tokens = selectorTokens(single);
+                        if (!tokens.isEmpty()) {
+                            rules.add(new Rule(single, declarations, importantDecls, rules.size(), cssSpecificity(tokens), tokens));
+                        }
                     }
                 }
             }
@@ -146,39 +157,44 @@ public final class SvgStyle {
     }
 
     public static boolean matches(SvgNode node, String selector) {
-        if (node == null || selector == null) {
-            return false;
-        }
+        return matches(node, selectorTokens(selector));
+    }
 
-        String value = selector.trim();
-        if (value.isEmpty()) {
-            return false;
+    // 解析时保留子组合符，避免每帧为每个节点重复切分同一条规则。
+    private static List<String> selectorTokens(String selector) {
+        if (selector == null || selector.isBlank()) return List.of();
+        String[] tokens = selector.replace(">", " > ").trim().split("\\s+");
+        for (int i = 0; i < tokens.length; i++) {
+            if (">".equals(tokens[i]) && (i == 0 || i == tokens.length - 1 || ">".equals(tokens[i - 1]))) {
+                return List.of();
+            }
         }
+        return List.of(tokens);
+    }
 
-        String[] compounds = value.split("\\s+");
-        SvgNode current = node;
-        if (!matchCompound(current, compounds[compounds.length - 1])) {
-            return false;
-        }
-
-        int remaining = compounds.length - 2;
-        while (remaining >= 0) {
-            SvgNode walk = current.parent();
-            SvgNode hit = null;
-            while (walk != null) {
-                if (matchCompound(walk, compounds[remaining])) {
-                    hit = walk;
+    private static boolean matches(SvgNode node, List<String> tokens) {
+        if (tokens.isEmpty()) return false;
+        int last = tokens.size() - 1;
+        while (last >= 0) {
+            // 连续的 > 必须逐级匹配。后代组合符左侧的整组匹配失败时，继续尝试更远的祖先。
+            int first = last;
+            while (first >= 2 && ">".equals(tokens.get(first - 1))) first -= 2;
+            while (true) {
+                if (node == null) return false;
+                SvgNode current = node;
+                int i = last;
+                while (i >= first && current != null && matchCompound(current, tokens.get(i))) {
+                    current = current.parent();
+                    i -= 2;
+                }
+                if (i < first) {
+                    node = current;
                     break;
                 }
-                walk = walk.parent();
+                if (last == tokens.size() - 1) return false;
+                node = node.parent();
             }
-
-            if (hit == null) {
-                return false;
-            }
-
-            current = hit;
-            remaining--;
+            last = first - 1;
         }
         return true;
     }
@@ -243,11 +259,12 @@ public final class SvgStyle {
         return true;
     }
 
-    private static int cssSpecificity(String selector) {
+    private static int cssSpecificity(List<String> tokens) {
         int ids = 0;
         int classes = 0;
         int tags = 0;
-        for (String compound : selector.trim().split("\\s+")) {
+        for (String compound : tokens) {
+            if (">".equals(compound)) continue;
             int colon = compound.indexOf(':');
             if (colon >= 0) {
                 classes++;
@@ -281,7 +298,7 @@ public final class SvgStyle {
             "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "letter-spacing",
-            "color", "visibility"
+            "color", "visibility", "color-interpolation-filters"
     );
 
     private static final Map<String, String> INITIAL = Map.ofEntries(
@@ -298,6 +315,7 @@ public final class SvgStyle {
             Map.entry("font-family", "SansSerif"),
             Map.entry("text-anchor", "start"),
             Map.entry("visibility", "visible"),
+            Map.entry("color-interpolation-filters", "linearRGB"),
             Map.entry("color", "black")
     );
 
@@ -306,12 +324,12 @@ public final class SvgStyle {
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
             "opacity", "display", "overflow", "transform", "clip-path", "mask", "mask-type", "filter", "letter-spacing",
-            "stop-color", "stop-opacity", "flood-color", "flood-opacity"
+            "stop-color", "stop-opacity", "flood-color", "flood-opacity", "color-interpolation-filters", "vector-effect"
     );
 
     private static final Map<String, Color> NAMED = namedColors();
 
-    // 根样式包含 14 个继承属性，初始容量 32 可避免每个节点创建样式时立刻扩容。
+    // 初始容量 32 可避免复制根样式继承属性时立刻扩容。
     private final Map<String, String> props = new HashMap<>(32);
     private Set<String> important = Set.of();
     private Map<String, String> variables = Map.of();
@@ -395,7 +413,7 @@ public final class SvgStyle {
         boolean hasRuleImportant = false;
         if (rules != null && !rules.isEmpty()) {
             for (Rule rule : rules) {
-                if (matches(node, rule.selector())) {
+                if (matches(node, rule.tokens())) {
                     if (matched == null) matched = new ArrayList<>();
                     matched.add(rule);
                     if (!rule.important().isEmpty()) hasRuleImportant = true;
@@ -518,11 +536,11 @@ public final class SvgStyle {
             if (parentColor == null) style.props.remove("color");
             else style.props.put("color", parentColor);
         }
-        // 变量和继承解析完毕后再换算百分比，子节点、文字测量和绘制共用计算后的字号。
+        // 字号自身的百分比和 em 都相对于父级，几何属性则使用本节点的计算字号。
         String size = style.get("font-size");
-        if (size != null && size.indexOf('%') >= 0) {
+        if (size != null && (size.indexOf('%') >= 0 || usesEm(size))) {
             double parentSize = parent.number("font-size", 12);
-            style.props.put("font-size", Double.toString(SvgNumbers.length(size, parentSize, parentSize)));
+            style.props.put("font-size", Double.toString(SvgNumbers.length(size, parentSize, parentSize, parentSize)));
         }
         return style;
     }
@@ -540,7 +558,7 @@ public final class SvgStyle {
         for (var entry : overrides.entrySet()) {
             String val = entry.getValue();
             if (entry.getKey().startsWith("--") || SvgVariables.containsVar(val)
-                    || ("font-size".equals(entry.getKey()) && val != null && val.indexOf('%') >= 0)
+                    || ("font-size".equals(entry.getKey()) && val != null && (val.indexOf('%') >= 0 || usesEm(val)))
                     || isCssWideKeyword(val)
                     || ("color".equals(entry.getKey()) && val != null && "currentcolor".equalsIgnoreCase(val.trim()))) {
                 return of(inherited, node, rules, overrides);
@@ -594,6 +612,18 @@ public final class SvgStyle {
         return parseNumber(props.get(key), fallback);
     }
 
+    private static boolean usesEm(String value) {
+        for (int i = 1; i < value.length(); i++) {
+            if ((value.charAt(i) == 'm' || value.charAt(i) == 'M')
+                    && (value.charAt(i - 1) == 'e' || value.charAt(i - 1) == 'E')) return true;
+        }
+        return false;
+    }
+
+    public double length(String raw, double basis, double fallback) {
+        return SvgNumbers.length(raw, basis, fallback, raw != null && usesEm(raw) ? number("font-size", 12) : Double.NaN);
+    }
+
     public float opacity(String key, float fallback) {
         String value = props.get(key);
         if (value == null) return fallback;
@@ -605,6 +635,10 @@ public final class SvgStyle {
     public boolean displayed() {
         String display = props.get("display");
         return display == null || !"none".equalsIgnoreCase(display.trim());
+    }
+
+    public boolean nonScalingStroke() {
+        return "non-scaling-stroke".equalsIgnoreCase(get("vector-effect", "none").trim());
     }
 
     /** 判断当前叶节点自身是否可见；visibility:hidden 仅隐藏自身，不阻止子元素通过 visibility:visible 显示。 */

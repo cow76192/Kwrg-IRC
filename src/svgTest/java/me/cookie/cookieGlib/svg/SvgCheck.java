@@ -22,6 +22,10 @@ public final class SvgCheck {
         pathsAndTransforms();
         viewports();
         referencesAndStyles();
+        relativeGeometryLengths();
+        directChildSelectors();
+        nonScalingStrokes();
+        automaticEllipseRadii();
         customProperties();
         computedTransforms();
         computedAnimationBases();
@@ -72,6 +76,8 @@ public final class SvgCheck {
         numericAndGradientEdges();
         filterRegionsAndPrimitives();
         filterPresentationStyles();
+        filterColorSpaces();
+        fractionalFilterOffsets();
         animatedFilterPrimitives();
         primitiveSubregions();
         primitiveDistances();
@@ -2704,6 +2710,151 @@ public final class SvgCheck {
         check(((focalImg.getRGB(18, 10) >> 16) & 0xff) > 150, "越界焦点沿射线夹紧到圆周右侧");
     }
 
+    private static BufferedImage renderSquare(String body) {
+        return SvgRenderer.render(SvgParser.parse("<svg viewBox='0 0 100 100'>" + body + "</svg>"), 100, 100);
+    }
+
+    private static void relativeGeometryLengths() {
+        pixel(renderSquare("<g font-size='20'><rect width='2em' height='40'/></g>"), 20, 20, 0xff000000);
+        samePixels("""
+                <svg viewBox="0 0 100 50" font-size="10px">
+                  <g style="font-size:2em"><rect x=".5em" y="0.25em" width="calc(60% - 1em)" height="1em"/></g>
+                  <circle font-size="150%" cx="5em" cy="2em" r="1em"/>
+                </svg>""", """
+                <svg viewBox="0 0 100 50">
+                  <rect x="10" y="5" width="40" height="20"/><circle cx="75" cy="30" r="15"/>
+                </svg>""", "几何长度按当前字号解析，字号自身相对于父级");
+        var doc = SvgParser.parse("<svg viewBox='0 0 100 100'><g font-size='20'><rect width='2em' height='40'/></g></svg>");
+        var plan = SvgVectorPlan.compile(doc, 100, 100);
+        check(plan != null && plan.shapeCount() == 1 && plan.covers()[2] == 40, "矢量计划使用继承字号");
+        var moving = SvgParser.parse("""
+                <svg viewBox="0 0 100 50" font-size="20">
+                  <rect width="100" height="50" fill="black"/>
+                  <rect x="1em" width="1em" height="1em" fill="red">
+                    <animate attributeName="x" to="60%" dur="1s"/>
+                  </rect>
+                </svg>""");
+        pixel(SvgRenderer.render(moving, 100, 50, 500, false, false), 45, 10, 0xffff0000);
+        var scene = SvgScene.compile(moving, 100, 50);
+        check(scene != null && scene.needsUpdate(0, 500), "混合 em 和百分比的动画要参与局部重绘");
+    }
+
+    private static void directChildSelectors() {
+        for (String selector : new String[]{"g > rect", "g>rect", "g >rect", "g> rect"}) {
+            var image = renderSquare("<style>" + selector + "{fill:red}</style>"
+                    + "<g><rect width='40' height='80'/><a><rect x='50' width='40' height='80'/></a></g>");
+            pixel(image, 20, 20, 0xffff0000);
+            pixel(image, 70, 20, 0xff000000);
+        }
+        var mixed = renderSquare("""
+                <style>
+                  :root > g > .branch rect { fill:blue }
+                  g > circle { fill:yellow } g circle { fill:red }
+                </style>
+                <g><g class="branch"><g class="branch"><rect width="40" height="40"/></g></g>
+                  <circle cx="70" cy="20" r="10"/></g>""");
+        pixel(mixed, 20, 20, 0xff0000ff);
+        pixel(mixed, 70, 20, 0xffff0000);
+    }
+
+    private static void nonScalingStrokes() {
+        String line = "<path transform='scale(4)' d='M0 10H20' stroke='red' stroke-width='2' vector-effect='non-scaling-stroke'/>";
+        var image = renderSquare(line);
+        pixel(image, 20, 42, 0);
+        pixel(image, 20, 40, 0xffff0000);
+        pixel(renderSquare(line.replace("non-scaling-stroke", "none")), 20, 42, 0xffff0000);
+        String shape = """
+                <svg viewBox="0 0 100 50">
+                  <g transform="translate(10 5)">
+                    <path d="M0 10H20V30" transform="scale(3 .5)" stroke-width="2" stroke="red"
+                          style="vector-effect:non-scaling-stroke" fill="none"/>
+                  </g>
+                </svg>""";
+        samePixels(shape, "<svg viewBox='0 0 100 50'><path d='M10 10H70V20' stroke='red' stroke-width='2' fill='none'/></svg>",
+                "非等比缩放后两个方向的描边宽度都应保持不变");
+        var plan = SvgVectorPlan.compile(SvgParser.parse("<svg viewBox='0 0 100 100'>" + line + "</svg>"), 100, 100);
+        check(plan != null && plan.shapeCount() == 1 && plan.covers()[1] == 39 && plan.covers()[3] == 41,
+                "GPU 矢量描边应在视口空间展开");
+        var animated = SvgParser.parse("""
+                <svg viewBox="0 0 100 100">
+                  <g><animateTransform type="scale" from="1" to="3" dur="1s"/>
+                    <path d="M5 10H40" style="vector-effect:non-scaling-stroke;stroke:red;stroke-width:2"/>
+                  </g>
+                </svg>""");
+        check(SvgScene.compile(animated, 100, 100) == null, "缩放图层不能预烘焙固定宽度的描边");
+        var frame = SvgVectorPlan.compile(animated, 100, 100, 500);
+        check(frame != null && frame.shapeCount() == 1 && frame.covers()[1] == 19 && frame.covers()[3] == 21,
+                "父组缩放动画中仍应保持两像素线宽");
+        var isolated = renderSquare("""
+                <rect transform="scale(.1)" x="200" y="200" width="400" height="400" opacity=".5"
+                      vector-effect="non-scaling-stroke" stroke="red" stroke-width="10" stroke-linejoin="round"/>""");
+        pixel(isolated, 16, 40, 0x80ff0000);
+        pixel(isolated, 14, 40, 0);
+    }
+
+    private static void automaticEllipseRadii() {
+        for (String radii : new String[]{"rx='20'", "ry='20'", "rx='auto' ry='20'", "rx='20' ry='auto'"}) {
+            var image = renderSquare("<ellipse cx='50' cy='50' " + radii + "/>");
+            pixel(image, 50, 50, 0xff000000);
+            pixel(image, 50, 71, 0);
+        }
+        for (String radii : new String[]{"", "rx='0' ry='20'", "rx='20' ry='0'", "rx='auto' ry='auto'"}) {
+            pixel(renderSquare("<ellipse cx='50' cy='50' " + radii + "/>"), 50, 50, 0);
+        }
+        samePixels("<svg viewBox='0 0 100 50'><ellipse cx='50' cy='25' rx='20%'/></svg>",
+                "<svg viewBox='0 0 100 50'><circle cx='50' cy='25' r='20'/></svg>", "先换算百分比再补齐另一轴");
+        var changing = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <rect width="100" height="50" fill="black"/>
+                  <ellipse cx="50" cy="25" rx="5" fill="red"><animate attributeName="rx" to="25" dur="1s"/></ellipse>
+                </svg>""");
+        pixel(SvgRenderer.render(changing, 100, 50, 500, false, false), 50, 37, 0xffff0000);
+        var scene = SvgScene.compile(changing, 100, 50);
+        check(scene != null && scene.needsUpdate(0, 500), "单轴半径动画的重绘区域必须覆盖另一轴");
+        var ellipse = scene.layers().getLast();
+        Point2D origin = ellipse.at(500).transform().transform(new Point2D.Double(), null);
+        pixel(ellipse.texture(500), (int) (50 - origin.getX()), (int) (37 - origin.getY()), 0xffff0000);
+    }
+
+    private static void filterColorSpaces() {
+        String gray = """
+                <filter id="f" %s><feColorMatrix type="luminanceToAlpha" %s/></filter>
+                <rect width="100" height="100" fill="#808080" filter="url(#f)"/>""";
+        pixel(renderSquare(gray.formatted("color-interpolation-filters='linearRGB'", "")), 50, 50, 0x37000000);
+        pixel(renderSquare(gray.formatted("color-interpolation-filters='sRGB'", "")), 50, 50, 0x80000000);
+        pixel(renderSquare(gray.formatted("", "")), 50, 50, 0x37000000);
+        pixel(renderSquare(gray.formatted("", "style='color-interpolation-filters:sRGB'")), 50, 50, 0x80000000);
+        pixel(renderSquare("<style>filter > feColorMatrix {color-interpolation-filters:sRGB}</style>"
+                + gray.formatted("color-interpolation-filters='linearRGB'", "")), 50, 50, 0x80000000);
+    }
+
+    private static void fractionalFilterOffsets() {
+        String shifted = """
+                <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+                  <feOffset %s/>
+                </filter>
+                <rect x="10" y="10" width="40" height="40" fill="red" filter="url(#f)"/>""";
+        var half = renderSquare(shifted.formatted("dx='.5'"));
+        pixel(half, 10, 20, 0x80ff0000);
+        pixel(half, 11, 20, 0xffff0000);
+        pixel(half, 50, 20, 0x80ff0000);
+        var diagonal = renderSquare(shifted.formatted("dx='-.5' dy='.5'"));
+        pixel(diagonal, 9, 10, 0x40ff0000);
+        pixel(diagonal, 9, 15, 0x80ff0000);
+        pixel(renderSquare(shifted.formatted("dx='-1'")), 9, 10, 0xffff0000);
+        pixel(renderSquare(shifted.formatted("dx='-1e30'")), 10, 20, 0);
+        var edge = renderSquare(shifted.formatted("dx='-49.5' dy='-49.5'"));
+        pixel(edge, 0, 0, 0x40ff0000);
+        pixel(edge, 1, 0, 0);
+        var colors = renderSquare("""
+                <filter id="f"><feOffset dx=".5"/></filter>
+                <g filter="url(#f)">
+                  <rect x="10" y="10" width="20" height="20" fill="red"/>
+                  <rect x="30" y="10" width="20" height="20" fill="blue" fill-opacity=".5"/>
+                </g>""");
+        pixel(colors, 30, 20, 0xc0aa0055);
+    }
+
     private static void filterPresentationStyles() {
         String flood = """
                 <svg viewBox="0 0 20 10">
@@ -2812,7 +2963,8 @@ public final class SvgCheck {
                   </filter>
                   <rect width="20" height="10" fill="red" filter="url(#mix)"/>
                 </svg>""");
-        pixel(SvgRenderer.render(matrix, 20, 10, 500, false, false), 10, 5, 0xff800080);
+        // 默认在线性空间各取一半红蓝分量，回写 sRGB 后两个通道均为 188。
+        pixel(SvgRenderer.render(matrix, 20, 10, 500, false, false), 10, 5, 0xffbc00bc);
     }
 
     private static void filterRegionsAndPrimitives() {

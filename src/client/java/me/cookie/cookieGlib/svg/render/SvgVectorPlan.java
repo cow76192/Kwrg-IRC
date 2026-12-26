@@ -378,7 +378,7 @@ public final class SvgVectorPlan {
                 }
             }
 
-            // 2. 描边路径（在局部用户坐标系展开描边轮廓后再变换到目标像素坐标）
+            // 普通描边先展开后变换，固定宽度描边先变换到视口再展开。
             String strokeRaw = style.get("stroke", "none");
             if (!"none".equalsIgnoreCase(strokeRaw.trim()) && viewport.strokeWidth(style) > 0.0f) {
                 if (isPaintServer(strokeRaw)) return false;
@@ -387,9 +387,12 @@ public final class SvgVectorPlan {
                     float alpha = Math.clamp((strokeColor.getAlpha() / 255.0f)
                             * style.opacity("stroke-opacity", 1.0f) * opacity, 0.0f, 1.0f);
                     if (alpha > 0.0f) {
-                        BasicStroke stroke = SvgRenderer.strokeOf(style, node.pathLengthScale(shape), shape, viewport);
-                        Shape stroked = stroke.createStrokedShape(shape);
-                        if (!emitShape(stroked, world, clip, strokeColor, alpha, false)) return false;
+                        boolean fixedWidth = style.nonScalingStroke();
+                        if (fixedWidth && world.getDeterminant() == 0) return true;
+                        Shape path = fixedWidth ? world.createTransformedShape(shape) : shape;
+                        BasicStroke stroke = SvgRenderer.strokeOf(style, node.pathLengthScale(shape), path, viewport);
+                        Shape stroked = stroke.createStrokedShape(path);
+                        if (!emitShape(stroked, fixedWidth ? null : world, clip, strokeColor, alpha, false)) return false;
                     }
                 }
             }
