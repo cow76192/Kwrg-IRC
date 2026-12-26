@@ -27,8 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class WaveyCapeManager {
 
     private static final Map<UUID, WaveyCapeSimulation> SIMULATIONS = new ConcurrentHashMap<>();
-    private static volatile long previousWindTimeMs;
-    private static volatile long windTimeMs;
+    private static long windTicks;
 
     private WaveyCapeManager() {
     }
@@ -44,8 +43,10 @@ public final class WaveyCapeManager {
             clearAll();
             return;
         }
-        sampleWindTime();
-        float partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        if (mc.isPaused()) {
+            return;
+        }
+        windTicks++;
         Set<UUID> active = new HashSet<>();
         for (AbstractClientPlayer player : level.players()) {
             if (!isEligible(mc, player)) {
@@ -58,18 +59,18 @@ public final class WaveyCapeManager {
                 SIMULATIONS.put(id, simulation);
                 simulation.applyMovement(1.0F, 1.0F, 0.0F);
                 for (int i = 0; i < 5; i++) {
-                    step(simulation, player, settings, partialTick);
+                    step(simulation, player, settings);
                 }
             }
-            step(simulation, player, settings, partialTick);
+            step(simulation, player, settings);
             active.add(id);
         }
         SIMULATIONS.keySet().removeIf(id -> !active.contains(id));
     }
 
-    public static WaveyCapeRenderData snapshot(Player player, AvatarRenderState state, boolean hasCustomCape) {
+    public static WaveyCapeRenderData snapshot(Player player, AvatarRenderState state, boolean hasCustomCape, float partialTick) {
         CustomCapeModule.Settings settings = CustomCapeModule.CONFIG.get();
-        if (!settings.waveyCapeEnabled || state == null || state.isInvisible) {
+        if (!settings.waveyCapeEnabled || state.isInvisible || player.isSpectator()) {
             return null;
         }
         if (hasWings(Minecraft.getInstance(), state.chestEquipment, state.isFallFlying)) {
@@ -83,24 +84,12 @@ public final class WaveyCapeManager {
             return null;
         }
         WaveyCapeStyle style = settings.waveyCapeStyle != null ? settings.waveyCapeStyle : WaveyCapeStyle.SMOOTH;
-        return new WaveyCapeRenderData(simulation, style, settings.waveyWindWaves, player.isUnderWater(), previousWindTimeMs, windTimeMs);
+        return new WaveyCapeRenderData(simulation, style, settings.waveyWindWaves, player.isUnderWater(), windTicks, partialTick);
     }
 
     public static void clearAll() {
         SIMULATIONS.clear();
-        previousWindTimeMs = 0L;
-        windTimeMs = 0L;
-    }
-
-    private static void sampleWindTime() {
-        long now = System.currentTimeMillis();
-        if (windTimeMs == 0L) {
-            previousWindTimeMs = now;
-            windTimeMs = now;
-            return;
-        }
-        previousWindTimeMs = windTimeMs;
-        windTimeMs = now;
+        windTicks = 0L;
     }
 
     private static boolean isEligible(Minecraft mc, AbstractClientPlayer player) {
@@ -142,9 +131,10 @@ public final class WaveyCapeManager {
         return !info.getLayers(layerType).isEmpty();
     }
 
-    private static void step(WaveyCapeSimulation simulation, AbstractClientPlayer player, CustomCapeModule.Settings settings, float partialTick) {
-        double cloakX = player.avatarState().getInterpolatedCloakX(partialTick);
-        double cloakZ = player.avatarState().getInterpolatedCloakZ(partialTick);
+    private static void step(WaveyCapeSimulation simulation, AbstractClientPlayer player, CustomCapeModule.Settings settings) {
+        // Physics runs at tick end. Interpolate only the frame handed to the renderer.
+        double cloakX = player.avatarState().getInterpolatedCloakX(1.0F);
+        double cloakZ = player.avatarState().getInterpolatedCloakZ(1.0F);
         double cloakLagX = cloakX - player.getX();
         double cloakLagZ = cloakZ - player.getZ();
         float bodyRot = player.yBodyRot;
@@ -169,7 +159,8 @@ public final class WaveyCapeManager {
         double changeX = (cloakLagX * sinBody + cloakLagZ * cosBody) + fallSwing + (crouching && !wasSneaking ? 3.0 : 0.0);
         double changeY = ((player.getY() - player.yo) * heightMultiplier) + (crouching && !wasSneaking ? 1.0 : 0.0);
         double changeZ = -strafeX * straveMultiplier;
-        float swimRotation = player.isVisuallySwimming() ? player.getXRot() + 90.0F : 0.0F;
+        // Invert AvatarRenderer's model rotation to express world forces in the cape's local frame.
+        float swimRotation = player.getSwimAmount(1.0F) * (90.0F + (player.isInWater() ? player.getXRot() : 0.0F));
         simulation.step(new WaveyCapeSimulation.TickInput((float) changeX, (float) changeY, (float) changeZ, gravity, crouching, swimRotation));
     }
 }

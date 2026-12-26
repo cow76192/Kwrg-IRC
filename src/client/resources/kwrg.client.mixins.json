@@ -73,6 +73,7 @@
 		"cape.CapeLayerMixin",
 		"cape.WingsLayerMixin",
 		"cape.AvatarRenderStateMixin",
+		"cape.AvatarRendererMixin",
 		"cape.PictureInPictureOpacityMixin",
 		"accessor.FontManagerAccessor",
 		"accessor.DrawableGizmoPrimitivesAccessor",

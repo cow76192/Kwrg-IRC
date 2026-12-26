@@ -4,10 +4,8 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import me.cookie.kwrg.duck.KwrgAvatarState;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
 import me.cookie.kwrg.render.PlayerDollHudRenderer;
-import me.cookie.kwrg.render.cape.WaveyCapeManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -33,12 +31,8 @@ public abstract class PlayerScaleMixin {
         if (!(entity instanceof Player player)) return;
         float scale;
         if (state instanceof KwrgAvatarState avatar) {
-            var customCape = PlayerCustomizationManager.getPlayerCapeRenderType(player);
-            avatar.kwrg$setCustomCape(customCape);
+            avatar.kwrg$setCustomCape(PlayerCustomizationManager.getPlayerCapeRenderType(player));
             avatar.kwrg$setCustomElytra(PlayerCustomizationManager.getPlayerElytraTexture(player));
-            avatar.kwrg$setWaveyCape(state instanceof AvatarRenderState avatarState
-                    ? WaveyCapeManager.snapshot(player, avatarState, customCape != null)
-                    : null);
             scale = avatar.kwrg$getAppearance().scale();
         } else {
             scale = PlayerCustomizationManager.resolveAppearance(player).scale();

@@ -13,10 +13,10 @@ public final class WaveyCapeRenderData {
     private final WaveyCapeStyle style;
     private final boolean waves;
     private final boolean underwater;
-    private final long previousWindTimeMs;
-    private final long windTimeMs;
+    private final float partialTick;
+    private final double windTimeMs;
 
-    public WaveyCapeRenderData(WaveyCapeSimulation simulation, WaveyCapeStyle style, boolean waves, boolean underwater, long previousWindTimeMs, long windTimeMs) {
+    public WaveyCapeRenderData(WaveyCapeSimulation simulation, WaveyCapeStyle style, boolean waves, boolean underwater, long windTicks, float partialTick) {
         int count = WaveyCapeSimulation.PART_COUNT;
         this.prevX = new float[count];
         this.prevY = new float[count];
@@ -28,8 +28,8 @@ public final class WaveyCapeRenderData {
         this.style = style;
         this.waves = waves;
         this.underwater = underwater;
-        this.previousWindTimeMs = previousWindTimeMs;
-        this.windTimeMs = windTimeMs;
+        this.partialTick = Mth.clamp(partialTick, 0.0F, 1.0F);
+        this.windTimeMs = (windTicks - 1.0 + this.partialTick) * 50.0;
     }
 
     public float lerpX(int part, float delta) {
@@ -56,7 +56,11 @@ public final class WaveyCapeRenderData {
         return underwater;
     }
 
-    public double windTimeMs(float partialTick) {
-        return Mth.lerp(Mth.clamp(partialTick, 0.0F, 1.0F), (double) previousWindTimeMs, (double) windTimeMs);
+    public float partialTick() {
+        return partialTick;
+    }
+
+    public double windTimeMs() {
+        return windTimeMs;
     }
 }

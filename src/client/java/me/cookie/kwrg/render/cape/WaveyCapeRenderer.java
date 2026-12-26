@@ -28,7 +28,8 @@ public final class WaveyCapeRenderer {
     private WaveyCapeRenderer() {
     }
 
-    public static void render(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data, float partialTick) {
+    public static void render(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data) {
+        float partialTick = data.partialTick();
         if (data.style() == WaveyCapeStyle.BLOCKY) {
             renderBlocky(poseStack, consumer, light, data, partialTick);
         } else {
@@ -63,9 +64,9 @@ public final class WaveyCapeRenderer {
                     -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH,
                     CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, frontNormals[part]);
             normal(scratch, matrices[previousIndex], matrices[previousIndex], matrices[part],
-                    CAPE_WIDTH / 2.0F, top, 0.0F,
-                    -CAPE_WIDTH / 2.0F, top, 0.0F,
-                    CAPE_WIDTH / 2.0F, bottom, 0.0F, backNormals[part]);
+                    -CAPE_WIDTH / 2.0F, bottom, 0.0F,
+                    CAPE_WIDTH / 2.0F, bottom, 0.0F,
+                    -CAPE_WIDTH / 2.0F, top, 0.0F, backNormals[part]);
         }
         Vector3f normalOut = scratch.tempNormal;
         for (int part = 0; part < PART_COUNT; part++) {
@@ -153,7 +154,7 @@ public final class WaveyCapeRenderer {
         float y = data.lerpY(0, delta) - part - data.lerpY(part, delta);
         float z = data.lerpZ(0, delta) - data.lerpZ(part, delta);
         float partRotation = rotation(data, delta, part);
-        float naturalWindSwing = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs(delta));
+        float naturalWindSwing = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs());
         poseStack.mulPose(Axis.XP.rotationDegrees(6.0F + naturalWindSwing));
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
         poseStack.translate(-z / PART_COUNT, y / PART_COUNT, x / PART_COUNT);
@@ -179,7 +180,7 @@ public final class WaveyCapeRenderer {
         if (!waves) {
             return 0.0F;
         }
-        long windPhase = (long) (windTimeMs / (underwater ? 9.0 : 3.0)) % 360L;
+        double windPhase = (windTimeMs / (underwater ? 9.0 : 3.0)) % 360.0;
         float relativePart = (float) (part + 1) / PART_COUNT;
         return (float) (Math.sin(Math.toRadians(relativePart * 360.0 - windPhase)) * 3.0);
     }
@@ -194,7 +195,12 @@ public final class WaveyCapeRenderer {
     }
 
     private static void average(Vector3f first, Vector3f second, Vector3f output) {
-        output.set((first.x + second.x) * 0.5F, (first.y + second.y) * 0.5F, (first.z + second.z) * 0.5F);
+        output.set(first).add(second);
+        if (output.lengthSquared() > 1.0E-12F) {
+            output.normalize();
+        } else {
+            output.set(first);
+        }
     }
 
     private static void normal(Scratch scratch, Matrix4f firstMatrix, Matrix4f secondMatrix, Matrix4f thirdMatrix,
@@ -218,7 +224,7 @@ public final class WaveyCapeRenderer {
         float ny = abz * acx - abx * acz;
         float nz = abx * acy - aby * acx;
         float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (length >= 1.0E-4F) {
+        if (length > 0.0F) {
             nx /= length;
             ny /= length;
             nz /= length;

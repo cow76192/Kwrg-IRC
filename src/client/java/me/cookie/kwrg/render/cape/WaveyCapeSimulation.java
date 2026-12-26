@@ -8,7 +8,8 @@ public final class WaveyCapeSimulation {
     }
     private static final int ITERATIONS = 3;
     private static final float FIXED_DELTA_SECONDS = 0.05F;
-    private static final float MAX_BEND = 20.0F;
+    private static final float MAX_BEND_COS = (float) Math.cos(Math.toRadians(20.0));
+    private static final float MAX_BEND_SIN = (float) Math.sin(Math.toRadians(20.0));
     private static final int MAX_SELF_CLIP_RUNS = 32;
 
     private final Point[] points = new Point[PART_COUNT];
@@ -33,20 +34,13 @@ public final class WaveyCapeSimulation {
         float moveX = input.moveX();
         float moveY = input.moveY();
         float moveZ = input.moveZ();
-        float gx = 0.0F;
-        float gy = -1.0F;
-        float swimRotation = input.swimRotation();
-        if (swimRotation != 0.0F) {
-            float[] rotatedGravity = rotateDegrees(gx, gy, swimRotation);
-            gx = rotatedGravity[0];
-            gy = rotatedGravity[1];
-            float[] rotatedMove = rotateDegrees(moveX, moveY, swimRotation);
-            moveX = rotatedMove[0];
-            moveY = rotatedMove[1];
-        }
-        this.gravityX = gx;
-        this.gravityY = gy;
-        applyMovement(moveX, moveY, moveZ);
+        double angle = Math.toRadians(input.swimRotation());
+        float cos = (float) Math.cos(angle);
+        float sin = (float) Math.sin(angle);
+        // Positive X points into the torso. At full swim the back supports the cape.
+        this.gravityX = sin;
+        this.gravityY = -cos;
+        applyMovement(cos * moveX - sin * moveY, sin * moveX + cos * moveY, moveZ);
         simulate();
     }
 
@@ -82,8 +76,7 @@ public final class WaveyCapeSimulation {
         preventSelfClipping();
         applyMotion();
         preventSelfClipping();
-        preventHardBends();
-        limitLength();
+        constrainSegments();
     }
 
     private void applyGravity() {
@@ -196,68 +189,50 @@ public final class WaveyCapeSimulation {
         }
     }
 
-    private void preventHardBends() {
-        for (int i = 1; i < PART_COUNT - 2; i++) {
-            double angle = angle(points[i], points[i - 1], points[i + 1]);
-            if (angle < -MAX_BEND) {
-                replaceNext(points[i + 1], points[i], points[i - 1], -MAX_BEND * 2.0F);
-            }
-            if (angle > MAX_BEND) {
-                replaceNext(points[i + 1], points[i], points[i - 1], MAX_BEND * 2.0F);
-            }
-        }
-    }
-
-    private void limitLength() {
+    // Finalize links from the anchor down so that correcting length cannot undo the bend limit.
+    private void constrainSegments() {
+        float prevX = 0.0F, prevY = -1.0F, prevZ = 0.0F;
         for (int i = 0; i < PART_COUNT - 1; i++) {
             Point first = points[i];
             Point second = points[i + 1];
-            float dx = first.x - second.x;
-            float dy = first.y - second.y;
-            float dz = first.z - second.z;
+            float dx = second.x - first.x;
+            float dy = second.y - first.y;
+            float dz = second.z - first.z;
             float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            float nx = 0.0F;
-            float ny = 0.0F;
-            float nz = 0.0F;
-            if (length >= 1.0E-4F) {
-                nx = dx / length;
-                ny = dy / length;
-                nz = dz / length;
+            if (length < 1.0E-5F) {
+                dx = prevX;
+                dy = prevY;
+                dz = prevZ;
+            } else {
+                dx /= length;
+                dy /= length;
+                dz /= length;
             }
-            if (!second.locked) {
-                second.x = first.x - nx;
-                second.y = first.y - ny;
-                second.z = first.z - nz;
+            float dot = prevX * dx + prevY * dy + prevZ * dz;
+            if (i > 0 && dot < MAX_BEND_COS) {
+                // Preserve the plane of the turn, including lateral motion.
+                float tx = dx - dot * prevX;
+                float ty = dy - dot * prevY;
+                float tz = dz - dot * prevZ;
+                float tangent = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+                if (tangent > 1.0E-5F) {
+                    float scale = MAX_BEND_SIN / tangent;
+                    dx = prevX * MAX_BEND_COS + tx * scale;
+                    dy = prevY * MAX_BEND_COS + ty * scale;
+                    dz = prevZ * MAX_BEND_COS + tz * scale;
+                } else {
+                    dx = prevX;
+                    dy = prevY;
+                    dz = prevZ;
+                }
             }
+            second.x = first.x + dx;
+            second.y = first.y + dy;
+            second.z = first.z + dz;
+            prevX = dx;
+            prevY = dy;
+            prevZ = dz;
         }
-    }
-
-    private static double angle(Point a, Point b, Point c) {
-        float abx = b.x - a.x;
-        float aby = b.y - a.y;
-        float cbx = b.x - c.x;
-        float cby = b.y - c.y;
-        float dot = abx * cbx + aby * cby;
-        float cross = abx * cby - aby * cbx;
-        return Math.atan2(cross, dot) * 180.0 / Math.PI;
-    }
-
-    private static void replaceNext(Point next, Point middle, Point previous, float targetDegrees) {
-        float dx = middle.x - previous.x;
-        float dy = middle.y - previous.y;
-        float radians = (float) Math.toRadians(targetDegrees);
-        float cosine = (float) Math.cos(radians);
-        float sine = (float) Math.sin(radians);
-        next.x = cosine * dx - sine * dy + middle.x;
-        next.y = sine * dx + cosine * dy + middle.y;
-        next.z = middle.z - previous.z + middle.z;
-    }
-
-    private static float[] rotateDegrees(float x, float y, float degrees) {
-        float radians = (float) Math.toRadians(degrees);
-        float cosine = (float) Math.cos(radians);
-        float sine = (float) Math.sin(radians);
-        return new float[]{cosine * x - sine * y, sine * x + cosine * y};
     }
 
     private static final class Point {

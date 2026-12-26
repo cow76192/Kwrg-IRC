@@ -7,7 +7,6 @@ import me.cookie.kwrg.duck.KwrgAvatarState;
 import me.cookie.kwrg.render.cape.WaveyCapeManager;
 import me.cookie.kwrg.render.cape.WaveyCapeRenderData;
 import me.cookie.kwrg.render.cape.WaveyCapeRenderer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.layers.CapeLayer;
@@ -69,11 +68,10 @@ public abstract class CapeLayerMixin {
             if (WaveyCapeManager.hasEquipmentLayer(chest, EquipmentClientInfo.LayerType.HUMANOID)) {
                 poseStack.translate(0.0F, -0.053125F, 0.06875F);
             }
-            float partialTick = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
             submitNodeCollector.submitCustomGeometry(poseStack, renderType, (pose, vertexConsumer) -> {
                 PoseStack sharedPoseStack = new PoseStack();
                 sharedPoseStack.last().set(pose);
-                WaveyCapeRenderer.render(sharedPoseStack, vertexConsumer, lightCoords, wavey, partialTick);
+                WaveyCapeRenderer.render(sharedPoseStack, vertexConsumer, lightCoords, wavey);
             });
         } finally {
             poseStack.popPose();
