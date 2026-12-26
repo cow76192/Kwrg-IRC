@@ -19,6 +19,7 @@ final class PartyListQuery {
     final Set<String> members = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     String leader;
     boolean shared;
+    boolean swallowed;
     private boolean started;
     private int count = -1;
 
@@ -27,10 +28,14 @@ final class PartyListQuery {
         this.shared = shared;
     }
 
+    boolean hasHeader() {
+        return count >= 0;
+    }
+
     Result read(String line) {
         if (EMPTY.matcher(line).matches()) return count < 0 ? Result.EMPTY : Result.INVALID;
         if (BAR.matcher(line).matches()) {
-            if (!started) {
+            if (count < 0) {
                 started = true;
                 return Result.MORE;
             }
@@ -43,7 +48,10 @@ final class PartyListQuery {
             return Result.MORE;
         }
         var role = ROLE.matcher(line);
-        if (!role.matches()) return Result.OTHER;
+        if (!role.matches()) {
+            if (count < 0) started = false;
+            return Result.OTHER;
+        }
         if (count <= 0) return Result.INVALID;
         boolean isLeader = role.group(1).equalsIgnoreCase("Leader");
         for (String entry : role.group(2).split("[●•]")) {

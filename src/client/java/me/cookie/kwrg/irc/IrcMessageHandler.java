@@ -408,7 +408,7 @@ public class IrcMessageHandler {
         }
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
+    public static java.util.List<ChatNotifier.AnimatedSegment> buildFormattedSegments(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
         java.util.List<ChatNotifier.AnimatedSegment> segments = new java.util.ArrayList<>();
 
         boolean hasChannel = channel != null && !channel.isBlank();
@@ -444,6 +444,15 @@ public class IrcMessageHandler {
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
         if (listing != null) BroadcastManager.appendButton(segments, listing, username);
+        return segments;
+    }
+
+    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
+        java.util.List<ChatNotifier.AnimatedSegment> segments = buildFormattedSegments(channel, rank, nameStyle, username, chatStyle, content, prefix, suffix);
+        boolean hasChannel = channel != null && !channel.isBlank();
+        String body = content != null ? content : "";
+        var listing = hasChannel ? null : BroadcastProtocol.listing(me.cookie.kwrg.util.skyblock.HypixelText.strip(body));
+        if (listing != null) body = BroadcastProtocol.display(body);
 
         ChatNotifier.sendAnimatedInChatScreen(segments);
         ChatModule.playConfiguredSound();

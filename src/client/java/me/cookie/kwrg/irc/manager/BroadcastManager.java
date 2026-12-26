@@ -7,7 +7,6 @@ import me.cookie.kwrg.module.modules.play.BroadcastModule;
 import me.cookie.kwrg.util.ChatButton;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
-import me.cookie.kwrg.util.skyblock.HypixelText;
 import me.cookie.kwrg.util.skyblock.ScoreboardLines;
 import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import me.cookie.kwrg.util.skyblock.TabLines;
@@ -18,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -86,12 +87,14 @@ public final class BroadcastManager {
     private record Advertisement(Listing listing, long posted) {}
     private static final Map<String, Advertisement> ACTIVE = new LinkedHashMap<>();
     private static final Map<String, Listing> ANNOUNCED = new LinkedHashMap<>();
+    private static final Map<String, String> PUBLISHING = new LinkedHashMap<>();
     private static final Map<String, Long> ANNOUNCE_RETRY_AT = new LinkedHashMap<>();
 
     private static String lastIsland = "";
     private static String lastServer = "";
     private static long nextRefresh;
     private static long testExpiry;
+    private static long stateGeneration;
     private static int mineshaftWaitTicks;
 
     private BroadcastManager() {
@@ -109,8 +112,10 @@ public final class BroadcastManager {
         String island = SkyblockLocation.island();
         String server = SkyblockLocation.server();
         if (!island.equals(lastIsland) || !server.equals(lastServer)) {
-            for (String area : List.copyOf(ANNOUNCED.keySet())) close(area);
+            stateGeneration++;
             PARTY.changeLobby();
+            for (String area : List.copyOf(ANNOUNCED.keySet())) close(area);
+            PUBLISHING.clear();
             ANNOUNCE_RETRY_AT.clear();
             mineshaftWaitTicks = 0;
             ScoreboardLines.clear();
@@ -166,42 +171,88 @@ public final class BroadcastManager {
             return;
         }
         long now = System.currentTimeMillis();
-        if (server.isBlank() || ANNOUNCED.containsKey(area) || PARTY.busy()
+        if (server.isBlank() || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area) || PARTY.busy()
                 || now < ANNOUNCE_RETRY_AT.getOrDefault(area, 0L)) return;
 
         // Finite backoff also covers a cancelled check, missing response or an existing party.
         ANNOUNCE_RETRY_AT.put(area, now + 30_000);
         PARTY.checkEmpty(() -> {
             if (!server.equals(SkyblockLocation.server()) || !areaIsland(area).equals(SkyblockLocation.island())
-                    || !BroadcastModule.CONFIG.get().broadcastEnabled || !areaEnabled(area)) return;
+                    || !BroadcastModule.CONFIG.get().broadcastEnabled || !areaEnabled(area)
+                    || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
             String current = areaPayload(area, server);
-            if (current != null && !publish(area, server, current)) {
-                ANNOUNCE_RETRY_AT.put(area, System.currentTimeMillis() + ANNOUNCE_RETRY_MS);
-            }
+            if (current != null) publish(area, server, current);
         });
     }
 
     public static void testBroadcast() {
         String server = SkyblockLocation.server();
-        if (server.isBlank() || Minecraft.getInstance().player == null || PARTY.busy()) {
+        if (server.isBlank() || Minecraft.getInstance().player == null || PARTY.busy() || PUBLISHING.containsKey(TEST)) {
             ChatNotifier.send("§e[IRC] 当前大厅未知或正在组队", NotificationType.WARN);
             return;
         }
         PARTY.checkEmpty(() -> {
-            if (!server.equals(SkyblockLocation.server())) return;
+            if (!server.equals(SkyblockLocation.server()) || PUBLISHING.containsKey(TEST)) return;
             String island = SkyblockLocation.island();
-            if (publish(TEST, server, renderPayload(TEST, island.isBlank() ? "Lobby" : island, "§b", server, ""))) {
-                testExpiry = System.currentTimeMillis() + ACTIVE_TTL_MS;
-            }
+            publish(TEST, server, renderPayload(TEST, island.isBlank() ? "Lobby" : island, "§b", server, ""));
         });
     }
 
-    private static boolean publish(String area, String server, String body) {
+    private static void publish(String area, String server, String body) {
+        if (PUBLISHING.containsKey(area)) return;
         String id = BroadcastProtocol.id();
-        if (!send(BroadcastProtocol.tag(body, id))) return false;
+        long generation = stateGeneration;
+        PUBLISHING.put(area, id);
+        send(BroadcastProtocol.tag(body, id)).thenAccept(written -> Minecraft.getInstance().execute(() -> {
+            boolean stillValid = TEST.equals(area)
+                    ? server.equals(SkyblockLocation.server())
+                    : server.equals(SkyblockLocation.server())
+                            && areaIsland(area).equals(SkyblockLocation.island())
+                            && BroadcastModule.CONFIG.get().broadcastEnabled
+                            && areaEnabled(area)
+                            && areaPayload(area, server) != null;
+            finishPublish(area, server, id, generation, written, stillValid, System.currentTimeMillis(), BroadcastManager::send);
+        }));
+    }
+
+    static void beginPublishForTest(String area, String id) {
+        PUBLISHING.put(area, id);
+    }
+
+    static long stateGeneration() {
+        return stateGeneration;
+    }
+
+    static Listing announcedForTest(String area) {
+        return ANNOUNCED.get(area);
+    }
+
+    static long retryAtForTest(String area) {
+        return ANNOUNCE_RETRY_AT.getOrDefault(area, 0L);
+    }
+
+    static boolean isPublishingForTest(String area) {
+        return PUBLISHING.containsKey(area);
+    }
+
+    static void finishPublish(String area, String server, String id, long generation, boolean written,
+            boolean stillValid, long now, Consumer<String> closeSender) {
+        PUBLISHING.remove(area, id);
+        if (!written) {
+            if (generation == stateGeneration) {
+                ANNOUNCE_RETRY_AT.put(area, now + ANNOUNCE_RETRY_MS);
+            }
+            return;
+        }
+        if (generation != stateGeneration || !stillValid) {
+            closeSender.accept(BroadcastProtocol.tag(closedLine(area, server), id));
+            return;
+        }
         ANNOUNCED.put(area, new Listing(area, server, id, false));
         ANNOUNCE_RETRY_AT.remove(area);
-        return true;
+        if (TEST.equals(area)) {
+            testExpiry = now + ACTIVE_TTL_MS;
+        }
     }
 
     private static void close(String area) {
@@ -327,13 +378,13 @@ public final class BroadcastManager {
         return false;
     }
 
-    private static boolean send(String body) {
-        return IrcClient.sendMessageToPublic(EmojiUtil.replaceShortcodes(body));
+    private static CompletableFuture<Boolean> send(String body) {
+        return IrcClient.sendBroadcastToPublic(EmojiUtil.replaceShortcodes(body));
     }
 
     private static String selfName() {
         Minecraft mc = Minecraft.getInstance();
-        return mc.getUser() == null ? "" : mc.getUser().getName();
+        return mc == null || mc.getUser() == null ? "" : mc.getUser().getName();
     }
 
     private static void expire(long now) {
@@ -341,21 +392,23 @@ public final class BroadcastManager {
     }
 
     public static void reset() {
+        stateGeneration++;
         PARTY.reset();
         ACTIVE.clear();
         ANNOUNCED.clear();
+        PUBLISHING.clear();
         ANNOUNCE_RETRY_AT.clear();
         lastIsland = "";
         lastServer = "";
         nextRefresh = 0L;
+        testExpiry = 0L;
         mineshaftWaitTicks = 0;
         ScoreboardLines.clear();
         TabLines.clear();
     }
 
-    public static void appendButton(List<ChatNotifier.AnimatedSegment> segments, Listing listing, String username) {
-        if (listing == null || username == null || username.equalsIgnoreCase(selfName())
-                || !SAFE_NAME.matcher(username).matches()) return;
+    public static boolean recordAdvertisement(Listing listing, String username, long now) {
+        expire(now);
         String key = username.toLowerCase(Locale.ROOT) + "/" + listing.area();
         Advertisement previous = ACTIVE.get(key);
         if (listing.closed()) {
@@ -363,24 +416,52 @@ public final class BroadcastManager {
                 ACTIVE.remove(key);
                 PARTY.cancelRequest(username, listing.id());
             }
-            return;
+            return false;
         }
-        if (previous != null && !previous.listing().id().equals(listing.id())) {
+        if (previous != null && previous.listing().id().equals(listing.id())) {
+            // Preserve the first-seen timestamp so duplicate broadcasts cannot extend local TTL.
+            return true;
+        }
+        if (previous != null) {
             PARTY.cancelRequest(username, previous.listing().id());
         }
-        ACTIVE.put(key, new Advertisement(listing, System.currentTimeMillis()));
+        // Remove before putting so updated listings move to the tail in recency order.
+        ACTIVE.remove(key);
+        ACTIVE.put(key, new Advertisement(listing, now));
+        return true;
+    }
+
+    public static Listing resolveActive(String target, String id, long now) {
+        expire(now);
+        String prefix = target.toLowerCase(Locale.ROOT) + "/";
+        if (id != null) {
+            return ACTIVE.entrySet().stream()
+                    .filter(e -> e.getKey().startsWith(prefix))
+                    .map(e -> e.getValue().listing())
+                    .filter(l -> l.id().equals(id))
+                    .findFirst().orElse(null);
+        }
+        Advertisement latest = null;
+        for (Map.Entry<String, Advertisement> entry : ACTIVE.entrySet()) {
+            if (!entry.getKey().startsWith(prefix)) continue;
+            Advertisement candidate = entry.getValue();
+            if (latest == null || candidate.posted() >= latest.posted()) {
+                latest = candidate;
+            }
+        }
+        return latest == null ? null : latest.listing();
+    }
+
+    public static void appendButton(List<ChatNotifier.AnimatedSegment> segments, Listing listing, String username) {
+        if (listing == null || username == null || username.equalsIgnoreCase(selfName())
+                || !SAFE_NAME.matcher(username).matches()) return;
+        if (!recordAdvertisement(listing, username, System.currentTimeMillis())) return;
         ChatButton.append(segments, "[join]", "/irc broadcast join " + username + " " + listing.id(),
                 "§a点击请求加入 §f" + username + " §a的大厅");
     }
 
     public static int join(String target, String id) {
-        expire(System.currentTimeMillis());
-        String prefix = target.toLowerCase(Locale.ROOT) + "/";
-        Listing listing = ACTIVE.entrySet().stream()
-                .filter(e -> e.getKey().startsWith(prefix))
-                .map(e -> e.getValue().listing())
-                .filter(l -> id == null || l.id().equals(id))
-                .reduce((first, last) -> last).orElse(null);
+        Listing listing = resolveActive(target, id, System.currentTimeMillis());
         if (listing == null || Minecraft.getInstance().player == null || !SAFE_NAME.matcher(target).matches()) {
             ChatNotifier.send("§e[IRC] 广播已失效或当前不在世界中", NotificationType.WARN);
             return 0;
@@ -422,14 +503,6 @@ public final class BroadcastManager {
     public static boolean onSystemChat(String text) {
         if (Minecraft.getInstance().getConnection() == null) return false;
         if (!PARTY.isGuest() && !lastServer.equals(SkyblockLocation.server())) return false;
-        boolean handled = false;
-        boolean unrelated = false;
-        for (String raw : HypixelText.strip(text).lines().toList()) {
-            String line = raw.strip();
-            if (line.isEmpty()) continue;
-            if (PARTY.onLine(line, selfName())) handled = true;
-            else if (!line.matches("-{3,}")) unrelated = true;
-        }
-        return handled && !unrelated;
+        return PARTY.onChat(text, selfName());
     }
 }

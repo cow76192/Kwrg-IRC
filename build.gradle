@@ -70,8 +70,22 @@ def broadcastTest = tasks.register('broadcastTest', JavaExec) {
     enableAssertions = true
 }
 
+def compileChatFeatureTest = tasks.register('compileChatFeatureTest', JavaCompile) {
+    dependsOn tasks.named('compileClientJava')
+    source = files('tools/ChatFeatureTest.java', 'tools/BroadcastManagerTest.java')
+    classpath = sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('classes/chatFeatureTest')
+    options.encoding = 'UTF-8'
+}
+
+def chatFeatureTest = tasks.register('chatFeatureTest', JavaExec) {
+    classpath = sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath + files(compileChatFeatureTest)
+    mainClass = 'me.cookie.kwrg.irc.ChatFeatureTest'
+    enableAssertions = true
+}
+
 tasks.named('test') {
-    dependsOn broadcastTest
+    dependsOn broadcastTest, chatFeatureTest
 }
 
 def windowHelper = file('src/client/resources/assets/kwrg/window/window-capture.exe')

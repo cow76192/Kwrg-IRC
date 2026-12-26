@@ -30,6 +30,10 @@ public final class BroadcastPartyTest {
         return party.onLine(text, "Host");
     }
 
+    private boolean chat(String text) {
+        return party.onChat(text, "Host");
+    }
+
     private void expect(String... values) {
         if (!commands.equals(List.of(values))) {
             throw new AssertionError("Expected " + List.of(values) + ", got " + commands + ", notices " + notices);
@@ -194,9 +198,13 @@ public final class BroadcastPartyTest {
     }
 
     private void invitePair() {
-        receive("Alice", alice, JOIN);
-        receive("ALICE", alice, JOIN);
-        receive("Bob", bob, JOIN);
+        invitePair(alice, bob);
+    }
+
+    private void invitePair(Ticket first, Ticket second) {
+        receive("Alice", first, JOIN);
+        receive("ALICE", first, JOIN);
+        receive("Bob", second, JOIN);
         tick(801);
         line(EMPTY);
         tick(1);
@@ -265,11 +273,13 @@ public final class BroadcastPartyTest {
         expect("p disband");
         line("You disbanded the party!");
         assert !party.busy();
-        invitePair();
+        Ticket alice2 = new Ticket(LOBBY.id(), id());
+        Ticket bob2 = new Ticket(LOBBY.id(), id());
+        invitePair(alice2, bob2);
         messages.clear();
         roster("Alice ● Bob ●", 3);
         expect("p warp");
-        assert messages.contains("Alice " + alice.message(WARP, 1));
+        assert messages.contains("Alice " + alice2.message(WARP, 1));
     }
 
     private void roundTrip() {
@@ -348,21 +358,23 @@ public final class BroadcastPartyTest {
     }
 
     private void invalidRoster() {
-        invitePair();
+        invitePair(new Ticket(LOBBY.id(), id()), new Ticket(LOBBY.id(), id()));
         roster("Alice ● Stranger ●", 3);
         expect();
-        invitePair();
+        Ticket a2 = new Ticket(LOBBY.id(), id());
+        Ticket b2 = new Ticket(LOBBY.id(), id());
+        invitePair(a2, b2);
         roster("Alice ● Bob ●", 3);
-        receive("Alice", alice, ARRIVED, 1);
-        receive("Bob", bob, ARRIVED, 1);
+        receive("Alice", a2, ARRIVED, 1);
+        receive("Bob", b2, ARRIVED, 1);
         tick(1);
         roster("Alice ● Bob ● Stranger ●", 4);
         expect("p warp", "pl");
-        invitePair();
+        invitePair(new Ticket(LOBBY.id(), id()), new Ticket(LOBBY.id(), id()));
         roster("Alice ● Bob ●", 4);
         tick(5000);
         expect();
-        invitePair();
+        invitePair(new Ticket(LOBBY.id(), id()), new Ticket(LOBBY.id(), id()));
         line(BAR);
         line("Party Members (3)");
         line("Party Leader: Host ●");
@@ -373,7 +385,7 @@ public final class BroadcastPartyTest {
     }
 
     private void manualChecks() {
-        invitePair();
+        invitePair(alice, bob);
         assert party.manualCommand("party list");
         roster("Alice ● Bob ●", 3);
         expect("p warp");
@@ -389,7 +401,7 @@ public final class BroadcastPartyTest {
         party.manualCommand("party invite Someone");
         roster("Alice ● Bob ●", 3);
         expect();
-        invitePair();
+        invitePair(new Ticket(LOBBY.id(), id()), new Ticket(LOBBY.id(), id()));
         party.changeLobby();
         roster("Alice ● Bob ●", 3);
         expect();
@@ -406,6 +418,175 @@ public final class BroadcastPartyTest {
         assert messages.getLast().equals("Eve " + eve.message(CLOSED));
     }
 
+    private void warpFilterSuccess() {
+        // Exact Hypixel SkyBlock Party Warp output with glued trailing dashes (warped)
+        invitePair();
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        assert chat("§9§m-----------------------------\n"
+                + "§bSkyBlock Party Warp §7(1 player)\n"
+                + "§a✔ §b[MVP§c+§b] Alice §ewarped to your server§9§m-----------------------------");
+        assert party.busy();
+        // Unrelated boxed message right after glued trailer must not be hidden
+        assert !chat("§9§m-----------------------------\n§6[Auction] Sold!\n§9§m-----------------------------");
+
+        // Exact Hypixel SkyBlock Party Warp output with newline footer (already on server)
+        assert chat("§9§m-----------------------------\n"
+                + "§bSkyBlock Party Warp §7(1 player)\n"
+                + "§e✮ §b[MVP§c+§b] Bob §eis on your server\n"
+                + "§9§m-----------------------------");
+        assert party.busy();
+
+        // Multi-player box mixing warped + already on server
+        assert chat("-----------------------------\n"
+                + "SkyBlock Party Warp (2 players)\n"
+                + "✔ [MVP+] Alice warped to your server\n"
+                + "✮ [VIP] Bob is on your server-----------------------------");
+        assert !chat("-----------------------------");
+
+        // Split-packet footer bar after non-glued warp box
+        assert chat("SkyBlock Party Warp (1 player)\n✮ [MVP+] Alice is on your server");
+        assert chat("-----------------------------");
+        assert !chat("-----------------------------");
+
+        // Race: guest is already on server -> ARRIVED triggers Check.DISBAND /pl BEFORE warp summary arrives
+        receive("Alice", alice, ARRIVED, 1);
+        receive("Bob", bob, ARRIVED, 1);
+        tick(1);
+        expect("pl");
+        assert chat("§9§m-----------------------------\n"
+                + "§bSkyBlock Party Warp §7(2 players)\n"
+                + "§e✮ §b[MVP§c+§b] Alice §eis on your server\n"
+                + "§e✮ §a[VIP] Bob §eis on your server\n"
+                + "§9§m-----------------------------");
+        // /pl response immediately after must still parse cleanly and disband
+        roster("Alice ● Bob ●", 3);
+        expect("p disband");
+        line("You disbanded the party!");
+        assert !party.busy();
+
+        // Delayed SkyBlock Party Warp arriving shortly after disband is still filtered
+        assert chat("-----------------------------\n"
+                + "SkyBlock Party Warp (1 player)\n"
+                + "✮ [MVP+] Alice is on your server\n"
+                + "-----------------------------");
+        // After TTL expires, manual warp summaries are no longer hidden
+        tick(6_000);
+        assert !chat("-----------------------------\n"
+                + "SkyBlock Party Warp (1 player)\n"
+                + "✔ [MVP+] Alice warped to your server-----------------------------\n");
+    }
+
+    private void warpStranger() {
+        invitePair();
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        assert !chat("-----------------------------\n"
+                + "SkyBlock Party Warp (2 players)\n"
+                + "✔ [MVP+] Alice warped to your server\n"
+                + "✔ [VIP] Stranger warped to your server\n"
+                + "-----------------------------");
+        assert !party.busy();
+        assert messages.contains("Alice " + alice.message(FAILED));
+        assert messages.contains("Bob " + bob.message(FAILED));
+    }
+
+    private void warpFailureHost() {
+        // Single-player SkyBlock Party Warp failure inside box (with and without glued dashes)
+        for (String failedLine : List.of(
+                "§c✖ §b[MVP§c+§b] Alice §cis not allowed on your server!\n§9§m-----------------------------",
+                "§c✖ §b[MVP§c+§b] Alice §ccouldn't be warped!§9§m-----------------------------",
+                "✖ Alice is not on SkyBlock!\n-----------------------------",
+                "✖ [VIP] Alice is offline-----------------------------")) {
+            var scenario = new BroadcastPartyTest();
+            scenario.receive("Alice", scenario.alice, JOIN);
+            scenario.receive("Eve", scenario.eve, JOIN);
+            scenario.tick(801);
+            scenario.line(EMPTY);
+            scenario.tick(1);
+            scenario.tick(750);
+            scenario.tick(750);
+            scenario.expect("pl", "p invite Alice", "p invite Eve", "pl");
+            scenario.roster("Alice ● Eve ●", 3);
+            scenario.expect("p warp");
+            scenario.messages.clear();
+
+            assert scenario.chat("§9§m-----------------------------\n§bSkyBlock Party Warp §7(1 player)\n" + failedLine) : failedLine;
+            assert !scenario.party.busy() : failedLine;
+            assert scenario.messages.contains("Alice " + scenario.alice.message(FAILED)) : failedLine;
+            assert scenario.messages.contains("Eve " + scenario.eve.message(FAILED)) : failedLine;
+            assert scenario.notices.getLast().contains("传送失败") : scenario.notices;
+        }
+
+        // Two-player mixed box: failure BEFORE success must still filter the whole box and abort
+        invitePair();
+        receive("Eve", eve, JOIN);
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        messages.clear();
+        assert chat("-----------------------------\n"
+                + "SkyBlock Party Warp (2 players)\n"
+                + "✖ [MVP+] Bob is not allowed on your server!\n"
+                + "✔ [MVP+] Alice warped to your server-----------------------------");
+        assert !party.busy();
+        assert messages.contains("Alice " + alice.message(FAILED));
+        assert messages.contains("Bob " + bob.message(FAILED));
+        assert messages.contains("Eve " + eve.message(CLOSED));
+        assert notices.getLast().contains("传送失败");
+
+        // Two-player mixed box: success BEFORE failure
+        Ticket a2 = new Ticket(LOBBY.id(), id());
+        Ticket b2 = new Ticket(LOBBY.id(), id());
+        invitePair(a2, b2);
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        messages.clear();
+        assert chat("-----------------------------\n"
+                + "SkyBlock Party Warp (2 players)\n"
+                + "✔ [MVP+] Alice warped to your server\n"
+                + "✖ [VIP] Bob is not on SkyBlock!\n"
+                + "-----------------------------");
+        assert !party.busy();
+        assert messages.contains("Alice " + a2.message(FAILED));
+        assert messages.contains("Bob " + b2.message(FAILED));
+
+        // Standalone host warp failure messages
+        for (String error : List.of(
+                "You cannot warp your party to this server!",
+                "You are not allowed to warp players to this server!",
+                "There are no players in your party to warp!",
+                "Couldn't warp your party!",
+                "You are not currently in a party.",
+                "There was a problem when talking to the SkyBlock service! Try again in a moment.")) {
+            var scenario = new BroadcastPartyTest();
+            scenario.invitePair();
+            scenario.roster("Alice ● Bob ●", 3);
+            scenario.expect("p warp");
+            scenario.messages.clear();
+            assert scenario.chat("§9§m-----------------------------\n§c" + error + "\n§9§m-----------------------------") : error;
+            assert !scenario.party.busy() : error;
+            assert scenario.messages.contains("Alice " + scenario.alice.message(FAILED)) : error;
+            assert scenario.messages.contains("Bob " + scenario.bob.message(FAILED)) : error;
+            assert scenario.notices.getLast().contains("传送失败") : error;
+        }
+    }
+
+    private void warpFailureGuest() {
+        for (String error : List.of(
+                "Oops! You are not on SkyBlock so we couldn't warp you!",
+                "Couldn't warp you! Try again later. (PLAYER_TRANSFER_COOLDOWN)",
+                "You were kicked while joining that server!",
+                "There was a problem when talking to the SkyBlock service!")) {
+            var scenario = new BroadcastPartyTest();
+            Ticket ticket = scenario.guest();
+            scenario.messages.clear();
+            assert scenario.chat("§c" + error) : error;
+            assert !scenario.party.busy() : error;
+            assert scenario.messages.equals(List.of("Alice " + ticket.message(CANCEL))) : error;
+            assert scenario.notices.getLast().contains("传送失败") : error;
+        }
+    }
+
     private void protocol() {
         String body = "[TEST] Hub @ mini1";
         assert listing(body) == null;
@@ -415,6 +596,12 @@ public final class BroadcastPartyTest {
         assert display(tagged).equals(body);
         assert listing("[VOLCANO] CATACLYSMIC @ mini2 | 30s #KW2-" + LOBBY.id()).server().equals("mini2");
         assert listing("[TEST] closed @ mini1 #KW2-" + LOBBY.id()).closed();
+        // Decorated broadcasts (e.g. older client with ChatSuffix followMessageStyle enabled)
+        assert listing("nya [TEST] Hub @ mini1 #KW2-" + LOBBY.id() + "喵~").equals(LOBBY);
+        assert display("nya " + tagged + "喵~").equals("nya " + body + "喵~");
+        assert listing("[VOLCANO] CATACLYSMIC @ mini2 | 30s #KW2-" + LOBBY.id() + " meow~").server().equals("mini2");
+        assert listing("「喵」[TEST] closed @ mini1 #KW2-" + LOBBY.id() + " (´・ω・`)").closed();
+        assert listing("[TEST] Hub @ mini1 #KW2-" + LOBBY.id() + "0") == null : "oversized hex id";
         assert parse("[JOIN] mini1") == null;
         String ids = alice.listing() + " " + alice.request();
         assert parse("[KW1 JOIN " + ids + "]") == null;
@@ -427,6 +614,207 @@ public final class BroadcastPartyTest {
         }
         assert parse("[KW2 JOIN " + ids + " 1]") == null;
         assert parse("[KW2 UNKNOWN " + LOBBY.id() + " " + id() + "]") == null;
+    }
+
+    private void closeListingAbortsBatch() {
+        // Closing a listing while its requests are already in batch must stop p warp / p disband
+        invitePair();
+        receive("Eve", eve, JOIN);
+        messages.clear();
+        party.closeListing(LOBBY.id());
+        roster("Alice ● Bob ●", 3);
+        expect();
+        assert !party.busy();
+        assert messages.contains("Alice " + alice.message(CLOSED));
+        assert messages.contains("Bob " + bob.message(CLOSED));
+        assert messages.contains("Eve " + eve.message(CLOSED));
+        assert notices.getLast().contains("广播已关闭");
+
+        // Closing an unrelated listing must not disrupt the active batch
+        var other = new BroadcastPartyTest();
+        other.invitePair();
+        Ticket otherTicket = new Ticket(id(), id());
+        other.receive("Eve", otherTicket, JOIN);
+        other.messages.clear();
+        other.party.closeListing(otherTicket.listing());
+        assert other.messages.equals(List.of("Eve " + otherTicket.message(CLOSED)));
+        other.roster("Alice ● Bob ●", 3);
+        other.expect("p warp");
+
+        // Closing during WAIT_ARRIVALS must prevent automatic p disband
+        var duringWarp = new BroadcastPartyTest();
+        duringWarp.invitePair();
+        duringWarp.roster("Alice ● Bob ●", 3);
+        duringWarp.expect("p warp");
+        duringWarp.messages.clear();
+        duringWarp.party.closeListing(LOBBY.id());
+        duringWarp.receive("Alice", duringWarp.alice, ARRIVED, 1);
+        duringWarp.receive("Bob", duringWarp.bob, ARRIVED, 1);
+        duringWarp.tick(100);
+        duringWarp.expect();
+        assert !duringWarp.party.busy();
+        assert duringWarp.messages.contains("Alice " + duringWarp.alice.message(CLOSED));
+    }
+
+    private void earlyInviteBeforeQueued() {
+        // Game party invite arriving in WAIT_ACK before IRC QUEUED must be buffered and accepted on matching QUEUED
+        Ticket ticket = request();
+        assert !line("[VIP] Bob has invited you to join their party!");
+        assert line("[MVP+] Alice has invited you to join their party!");
+        expect();
+        // Mismatched ticket must not accept
+        receive("Alice", alice, QUEUED);
+        expect();
+        // Matching ticket immediately accepts the buffered invite
+        receive("Alice", ticket, QUEUED);
+        expect("p accept Alice");
+        receive("Alice", ticket, WARP, 1);
+        tick(1);
+        assert messages.equals(List.of("Alice " + ticket.message(ARRIVED, 1)));
+
+        // Timeout or cancel in WAIT_ACK must clear the buffered invite
+        var timedOut = new BroadcastPartyTest();
+        Ticket t2 = timedOut.request();
+        assert timedOut.line("Alice has invited you to join their party!");
+        timedOut.tick(8100);
+        assert !timedOut.party.busy();
+        timedOut.receive("Alice", t2, QUEUED);
+        timedOut.expect();
+
+        // Expired invite during WAIT_ACK clears buffered invite so QUEUED waits in WAIT_INVITE instead of accepting
+        var expired = new BroadcastPartyTest();
+        Ticket t3 = expired.request();
+        assert expired.line("[MVP+] Alice has invited you to join their party!");
+        assert expired.line("The party invite from [MVP+] Alice has expired.");
+        expired.receive("Alice", t3, QUEUED);
+        expired.expect();
+        assert expired.line("[MVP+] Alice has invited you to join their party!");
+        expired.expect("p accept Alice");
+    }
+
+    private void unrelatedInviteFailureIgnored() {
+        invitePair();
+        // Failures for unrelated players or guest-only errors must not abort the host batch
+        for (String noise : List.of(
+                "Eve is offline.",
+                "[VIP] Eve is already in a party!",
+                "Eve has declined the party invite.",
+                "The party invite to Eve has expired.",
+                "You cannot invite Eve to your party.",
+                "Couldn't find a player with that name: 'Eve'",
+                "You cannot join this party!")) {
+            assert !line(noise) : "Should ignore unrelated failure: " + noise;
+        }
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        // Nameless invite-expired noise during WAIT_ARRIVALS must not abort an already-warping batch
+        assert !line("The party invite has expired.");
+        assert party.busy();
+
+        // Failure naming an actual batch member DOES abort
+        var matching = new BroadcastPartyTest();
+        matching.invitePair();
+        assert matching.line("[VIP] Alice is offline.");
+        assert matching.notices.getLast().contains("邀请或入队失败");
+        matching.roster("Alice ● Bob ●", 3);
+        matching.expect();
+        assert !matching.party.busy();
+
+        // Host nameless invite failure during WAIT_MEMBERS DOES abort
+        var hostUnnamed = new BroadcastPartyTest();
+        hostUnnamed.invitePair();
+        assert hostUnnamed.line("You cannot invite that player since they're not online.");
+        assert hostUnnamed.notices.getLast().contains("邀请或入队失败");
+        hostUnnamed.roster("Alice ● Bob ●", 3);
+        hostUnnamed.expect();
+        assert !hostUnnamed.party.busy();
+
+        // Guest ignores unrelated player's offline message, but aborts on host's offline message
+        var guestCase = new BroadcastPartyTest();
+        Ticket gt = guestCase.request();
+        guestCase.receive("Alice", gt, QUEUED);
+        assert !guestCase.line("Eve is offline.");
+        assert guestCase.party.busy();
+        assert guestCase.line("Alice is offline.");
+        assert !guestCase.party.busy();
+    }
+
+    private void manualListMidSilentQuery() {
+        // Silent /pl has already swallowed header and leader when user manually runs /pl
+        invitePair();
+        assert line(BAR);
+        assert line("Party Members (3)");
+        assert line("Party Leader: [MVP++] Host ●");
+        // Manual /pl is deferred rather than letting only the tail leak through
+        assert party.manualCommand("pl");
+        assert line("Party Members: Alice ● Bob ●");
+        assert line(BAR);
+        // Host warps, and deferred manual /pl runs immediately after silent query completes
+        expect("p warp", "pl");
+        // Every line of the deferred manual /pl is visible to the user (returns false)
+        assert !line(BAR);
+        assert !line("Party Members (3)");
+        assert !line("Party Leader: [MVP++] Host ●");
+        assert !line("Party Members: Alice ● Bob ●");
+        assert !line(BAR);
+
+        // Also verify manual /pl requested right after silent EMPTY waits for footer bar then runs full /pl
+        var emptyCase = new BroadcastPartyTest();
+        emptyCase.party.checkEmpty(() -> emptyCase.commands.add("publish"));
+        emptyCase.expect("pl");
+        assert emptyCase.line(BAR);
+        assert emptyCase.party.manualCommand("pl");
+        assert emptyCase.line(EMPTY);
+        emptyCase.expect("publish");
+        assert emptyCase.line(BAR);
+        emptyCase.expect("pl");
+        assert !emptyCase.line(EMPTY);
+    }
+
+    private void duplicateJoinAfterCompletion() {
+        // Complete a batch for Alice with ticket1
+        Ticket ticket1 = new Ticket(LOBBY.id(), id());
+        receive("Alice", ticket1, JOIN);
+        tick(801);
+        line(EMPTY);
+        tick(1);
+        tick(750);
+        expect("pl", "p invite Alice", "pl");
+        roster("Alice ●", 2);
+        expect("p warp");
+        receive("Alice", ticket1, ARRIVED, 1);
+        tick(1);
+        roster("Alice ●", 2);
+        expect("pl", "p disband");
+        line("You disbanded the party!");
+        assert !party.busy();
+
+        // Re-delivering the exact same completed ticket replies terminal CLOSED and does NOT re-invite
+        messages.clear();
+        receive("Alice", ticket1, JOIN);
+        assert messages.equals(List.of("Alice " + ticket1.message(CLOSED)));
+        tick(1000);
+        expect();
+        assert !party.busy();
+
+        // A fresh request ID from the same player on the same open listing queues normally
+        Ticket ticket2 = new Ticket(LOBBY.id(), id());
+        messages.clear();
+        receive("Alice", ticket2, JOIN);
+        assert messages.equals(List.of("Alice " + ticket2.message(QUEUED)));
+        tick(801);
+        line(EMPTY);
+        tick(1);
+        expect("pl", "p invite Alice");
+
+        // After failure/abort, re-delivering ticket2 replies FAILED and does NOT re-invite
+        assert line("Alice is offline.");
+        assert !party.busy();
+        messages.clear();
+        receive("Alice", ticket2, JOIN);
+        assert messages.equals(List.of("Alice " + ticket2.message(FAILED)));
+        tick(1000);
+        expect();
     }
 
     public static void main(String[] args) {
@@ -448,6 +836,15 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().invalidRoster();
         new BroadcastPartyTest().manualChecks();
         new BroadcastPartyTest().queueBounds();
+        new BroadcastPartyTest().warpFilterSuccess();
+        new BroadcastPartyTest().warpStranger();
+        new BroadcastPartyTest().warpFailureHost();
+        new BroadcastPartyTest().warpFailureGuest();
+        new BroadcastPartyTest().closeListingAbortsBatch();
+        new BroadcastPartyTest().earlyInviteBeforeQueued();
+        new BroadcastPartyTest().unrelatedInviteFailureIgnored();
+        new BroadcastPartyTest().manualListMidSilentQuery();
+        new BroadcastPartyTest().duplicateJoinAfterCompletion();
         System.out.println("BroadcastParty checks passed");
     }
 }

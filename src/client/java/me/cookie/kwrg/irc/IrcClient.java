@@ -438,6 +438,53 @@ public class IrcClient {
         return true;
     }
 
+    /** 公共频道发送广播原文（不应用 ChatSuffix 或快捷替换），返回值确认本次连接写入成功。 */
+    public static CompletableFuture<Boolean> sendBroadcastToPublic(String content) {
+        if (content == null || content.isBlank()) return CompletableFuture.completedFuture(false);
+
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return CompletableFuture.completedFuture(false);
+
+        String username = mc.getUser().getName();
+        String senderId = mc.player.getStringUUID();
+
+        IrcConfig profile = IrcConfig.current();
+        String rank = profile.settings(RankModule.CONFIG).rank;
+        String nameStyle = profile.settings(NameStyleModule.CONFIG).namestyle;
+        String chatStyle = profile.settings(MessageStyleModule.CONFIG).chatstyle;
+
+        JsonObject json = new JsonObject();
+        json.addProperty("senderId", senderId);
+        json.addProperty("username", username);
+        json.addProperty("rank", rank);
+        json.addProperty("namestyle", nameStyle);
+        json.addProperty("chatstyle", chatStyle);
+        json.addProperty("content", content);
+        json.addProperty("channel", "");
+
+        if (!isRunning) {
+            ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
+            connect();
+            return CompletableFuture.completedFuture(false);
+        }
+
+        PrintWriter connection = writer;
+        String payload = GSON.toJson(json);
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (SEND_LOCK) {
+                if (!isRunning || connection == null || connection != writer) return false;
+                connection.println(payload);
+                return !connection.checkError();
+            }
+        }).exceptionally(error -> false).thenApply(written -> {
+            if (written) {
+                mc.execute(() -> IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle,
+                        content, "", ""));
+            }
+            return written;
+        });
+    }
+
     public static void sendPlayFail(String targetPlayer, String rawItem, String reason) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;

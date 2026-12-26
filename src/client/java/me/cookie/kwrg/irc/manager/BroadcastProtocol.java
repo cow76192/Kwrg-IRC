@@ -11,8 +11,8 @@ public final class BroadcastProtocol {
     private static final String ID = "[0-9a-f]{16}";
     private static final Pattern CONTROL = Pattern.compile("\\[" + VERSION + " ([A-Z]+) (" + ID + ") (" + ID + ")(?: ([1-9]))?\\]");
     private static final Pattern PUBLIC = Pattern.compile(
-            "\\[(MINESHAFT|VOLCANO|TEST)] (.+?) @ ([\\w.-]{1,64})(?: \\| .*)? #" + VERSION + "-(" + ID + ")");
-    private static final Pattern TRAILER = Pattern.compile(" (?:§8)?#" + VERSION + "-" + ID + "$");
+            "\\[(MINESHAFT|VOLCANO|TEST)] ([^@|\\r\\n]+?) @ ([\\w.-]{1,64})(?: \\| .*?)? #" + VERSION + "-(" + ID + ")(?![0-9a-fA-F])");
+    private static final Pattern TRAILER = Pattern.compile(" (?:§8)?#" + VERSION + "-" + ID + "(?![0-9a-fA-F])");
 
     enum Action { JOIN, QUEUED, FULL, CLOSED, CANCEL, WARP, ARRIVED, FAILED }
 
@@ -61,8 +61,9 @@ public final class BroadcastProtocol {
     }
 
     public static Listing listing(String plain) {
+        if (plain == null) return null;
         var m = PUBLIC.matcher(plain.strip());
-        return m.matches() ? new Listing(m.group(1), m.group(3), m.group(4), m.group(2).equals("closed")) : null;
+        return m.find() ? new Listing(m.group(1), m.group(3), m.group(4), m.group(2).equals("closed")) : null;
     }
 
     public static String display(String body) {
