@@ -250,14 +250,25 @@ final class BroadcastParty {
         check = Check.MANUAL;
     }
 
-    private void abort(String reason) {
-        long now = clock.getAsLong();
-        if (reason != null) notice.accept(reason);
-        cancelGuest();
+    private void failBatch(long now) {
         for (Request r : batch.values()) {
             rememberHandled(r, FAILED, now);
             reply(r, FAILED);
         }
+    }
+
+    private void abortBatch(String reason) {
+        long now = clock.getAsLong();
+        if (reason != null) notice.accept(reason);
+        failBatch(now);
+        finish();
+    }
+
+    private void abort(String reason) {
+        long now = clock.getAsLong();
+        if (reason != null) notice.accept(reason);
+        cancelGuest();
+        failBatch(now);
         for (Request r : queue.values()) {
             rememberHandled(r, CLOSED, now);
             reply(r, CLOSED);
@@ -285,9 +296,12 @@ final class BroadcastParty {
                     pendingManualList = true;
                 } else {
                     query.shared = true;
+                    pendingManualList = false;
                 }
                 return true;
             }
+            pendingManualList = false;
+            hideFooterUntil = 0;
             query = new PartyListQuery(clock.getAsLong(), true);
             check = Check.MANUAL;
         } else if (MUTATION.matcher(cmd).matches()) {
@@ -357,7 +371,7 @@ final class BroadcastParty {
             queue.remove(key);
             cancelEmptyInviting();
         } else if (active != null && !active.joined && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS)) {
-            abort("组队确认投递失败，已停止自动组队，请检查队伍");
+            abortBatch("组队确认投递失败，已停止自动组队，请检查队伍");
         }
     }
 
@@ -441,7 +455,7 @@ final class BroadcastParty {
                     rememberHandled(waiting, CLOSED, now);
                     cancelEmptyInviting();
                 } else if (active != null && active.ticket.equals(ticket)) {
-                    if (phase != Phase.WAIT_DISBAND) abort("申请者已取消，请检查临时队伍");
+                    if (phase != Phase.WAIT_DISBAND) abortBatch("申请者已取消，请检查临时队伍");
                 } else if (open && !handled.containsKey(new HandledKey(key, ticket))) {
                     rememberHandled(peer, CLOSED, now);
                 }
@@ -590,10 +604,22 @@ final class BroadcastParty {
     }
 
     private void expireQuery(long now) {
+        PartyListQuery expired = query;
         query = null;
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
-        else pendingInviteUntil = 0;
+        else if (expired != null) onIncompleteManualQuery(expired);
+    }
+
+    private void onIncompleteManualQuery(PartyListQuery current) {
+        pendingInviteUntil = 0;
+        if (!current.hasNonEmptyHeader()) return;
+        if (phase == Phase.INVITING && batch.isEmpty()) {
+            phase = Phase.IDLE;
+            nextAction = 0;
+        } else if (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE) {
+            abort("队伍名单不完整，已停止自动组队");
+        }
     }
 
     private boolean hasUnexpectedRoster(PartyListQuery list, String self) {
@@ -602,15 +628,26 @@ final class BroadcastParty {
                 .anyMatch(name -> !self.equalsIgnoreCase(name) && !batch.containsKey(name.toLowerCase(Locale.ROOT)));
     }
 
+    private boolean validateBatchRoster(PartyListQuery list, String self) {
+        if (hasUnexpectedRoster(list, self)) {
+            abort("队长或成员与预期不符，已停止自动组队");
+            return false;
+        }
+        for (String member : list.members) {
+            Request req = batch.get(member.toLowerCase(Locale.ROOT));
+            if (req != null) req.joined = true;
+        }
+        return true;
+    }
+
     private void observeManualRoster(PartyListQuery list, String self) {
         if ((phase == Phase.INVITING && batch.isEmpty())
                 || phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE) {
             abort("已有队伍，已取消广播或组队请求");
             return;
         }
-        if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)
-                && hasUnexpectedRoster(list, self)) {
-            abort("队长或成员与预期不符，已停止自动组队");
+        if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)) {
+            validateBatchRoster(list, self);
         }
     }
 
@@ -644,16 +681,7 @@ final class BroadcastParty {
             abort("等待入队超时，未自动解散，请检查队伍");
             return;
         }
-        if (!empty) {
-            if (hasUnexpectedRoster(list, self)) {
-                abort("队长或成员与预期不符，已停止自动组队");
-                return;
-            }
-            for (String member : list.members) {
-                Request req = batch.get(member.toLowerCase(Locale.ROOT));
-                if (req != null) req.joined = true;
-            }
-        }
+        if (!empty && !validateBatchRoster(list, self)) return;
         if (empty || !list.members.containsAll(batch.keySet())) {
             if (purpose == Check.MEMBERS) nextAction = now + 2_000;
             else abort("队伍成员发生变化，已停止自动组队");
@@ -786,7 +814,7 @@ final class BroadcastParty {
                 if (result == PartyListQuery.Result.INVALID) {
                     quietUntil = now + 4_000;
                     if (check != Check.MANUAL) abort("队伍名单不完整，已停止自动组队");
-                    else pendingInviteUntil = 0;
+                    else onIncompleteManualQuery(current);
                     return false;
                 }
                 boolean empty = result == PartyListQuery.Result.EMPTY;

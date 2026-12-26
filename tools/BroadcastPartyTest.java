@@ -1544,6 +1544,182 @@ public final class BroadcastPartyTest {
         assert alreadyJoined.busy();
     }
 
+    private void incompleteManualHeaderRevokesEmpty() {
+        // Guest: manual /pl with non-empty header missing member line -> INVALID revokes empty assumption; later invite must NOT p accept
+        Ticket gt = request();
+        receive("Alice", gt, QUEUED);
+        messages.clear();
+        assert !party.manualCommand("pl");
+        assert !line(BAR);
+        assert !line("Party Members (2)");
+        assert !line("Party Leader: [MVP++] Host ●");
+        assert !line(BAR);
+        assert messages.equals(List.of("Alice " + gt.message(CANCEL)));
+        assert !line("[MVP+] Alice has invited you to join their party!");
+        expect();
+
+        // Host (awaitQueuedAck = true): incomplete non-empty manual /pl before first invite -> after quietUntil must re-check /pl, not p invite
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+        host.receive("Alice", parse(alice.message(JOIN)), true);
+        host.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        assert host.onLine(EMPTY, "Host");
+        msgs.clear();
+        assert !host.manualCommand("pl");
+        assert !host.onLine(BAR, "Host");
+        assert !host.onLine("Party Members (2)", "Host");
+        assert !host.onLine("Party Leader: [MVP++] Host ●", "Host");
+        assert !host.onLine(BAR, "Host");
+        clock[0] += 4_001;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : "Expected fresh /pl re-check, got: " + cmds;
+        cmds.clear();
+        assert host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("p invite Alice")) : cmds;
+
+        // Timeout variant: manual /pl reads non-empty header and times out at 4.1s -> also revokes empty assumption
+        cmds.clear();
+        BroadcastParty hostTimeout = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+        Ticket t2 = new Ticket(LOBBY.id(), id());
+        hostTimeout.receive("Alice", parse(t2.message(JOIN)), true);
+        hostTimeout.deliveryResult("Alice", parse(t2.message(QUEUED)), true);
+        clock[0] += 801;
+        hostTimeout.tick("mini1");
+        cmds.clear();
+        assert hostTimeout.onLine(EMPTY, "Host");
+        assert !hostTimeout.manualCommand("pl");
+        assert !hostTimeout.onLine(BAR, "Host");
+        assert !hostTimeout.onLine("Party Members (2)", "Host");
+        assert !hostTimeout.onLine("Party Leader: [MVP++] Host ●", "Host");
+        clock[0] += 4_100;
+        hostTimeout.tick("mini1");
+        assert cmds.isEmpty() : cmds;
+        clock[0] += 4_001;
+        hostTimeout.tick("mini1");
+        assert cmds.equals(List.of("pl")) : "Expected /pl after header timeout, got: " + cmds;
+    }
+
+    private void manualRosterMarksBatchMemberJoined() {
+        // Complete manual /pl confirming Alice joined must mark joined=true even without "Alice joined the party!" chat line
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+
+        host.receive("Alice", parse(alice.message(JOIN)), true);
+        host.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        host.tick("mini1");
+        host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl", "p invite Alice")) : cmds;
+        cmds.clear();
+        msgs.clear();
+
+        // Manual /pl shows Host + Alice before next auto /pl
+        assert !host.manualCommand("pl");
+        assert !host.onLine(BAR, "Host");
+        assert !host.onLine("Party Members (2)", "Host");
+        assert !host.onLine("Party Leader: [MVP++] Host ●", "Host");
+        assert !host.onLine("Party Members: Alice ●", "Host");
+        assert !host.onLine(BAR, "Host");
+
+        // Late server failure for unique QUEUED must NOT abort because manual /pl confirmed Alice already joined
+        host.serverDeliveryFailed("Alice", parse(alice.message(QUEUED)));
+        assert msgs.isEmpty() : "Unexpected FAILED after manual /pl confirmed join: " + msgs;
+        assert host.busy();
+        clock[0] += 750;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        host.onLine(BAR, "Host");
+        host.onLine("Party Members (2)", "Host");
+        host.onLine("Party Leader: [MVP++] Host ●", "Host");
+        host.onLine("Party Members: Alice ●", "Host");
+        host.onLine(BAR, "Host");
+        assert cmds.equals(List.of("p warp")) : cmds;
+    }
+
+    private void activeCancelPreservesOtherListingQueue() {
+        // Alice cancels while in listing A's batch; Eve queued under listing B must NOT receive CLOSED and re-checks empty party
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+
+        host.receive("Alice", parse(alice.message(JOIN)), true);
+        host.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        host.tick("mini1");
+        host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl", "p invite Alice")) : cmds;
+        cmds.clear();
+
+        Ticket listingB = new Ticket(id(), id());
+        host.receive("Eve", parse(listingB.message(JOIN)), true);
+        host.deliveryResult("Eve", parse(listingB.message(QUEUED)), true);
+        msgs.clear();
+
+        host.receive("Alice", parse(alice.message(CANCEL)), true);
+        assert msgs.contains("Alice " + alice.message(FAILED)) : msgs;
+        assert !msgs.contains("Eve " + listingB.message(CLOSED)) : "Cancelled unrelated listing B request: " + msgs;
+
+        // Eve waits her collect window, re-verifies empty party, and gets invited
+        clock[0] += 801;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("p invite Eve")) : cmds;
+    }
+
+    private void secondManualListClearsPendingDeferredPl() {
+        // Deferred manual /pl from swallowed silent query must be satisfied when user manually runs /pl again before hideFooterUntil
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add, (t, b) -> { }, notes::add, true);
+
+        host.checkEmpty(() -> cmds.add("publish"));
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        assert host.onLine(BAR, "Host");
+        assert host.manualCommand("pl"); // deferred -> pendingManualList = true
+        assert host.onLine(EMPTY, "Host");
+        assert cmds.equals(List.of("publish")) : cmds;
+        cmds.clear();
+
+        // 100ms later (before 500ms hideFooterUntil), user runs /pl again -> allowed through and returns visible EMPTY
+        clock[0] += 100;
+        assert !host.manualCommand("pl");
+        assert !host.onLine(EMPTY, "Host");
+        // 401ms later (past hideFooterUntil), no extra redundant /pl is issued
+        clock[0] += 401;
+        host.tick("mini1");
+        assert cmds.isEmpty() : "Unexpected duplicate /pl after manual /pl already ran: " + cmds;
+        assert !host.busy();
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -1594,6 +1770,10 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().manualListBlocksAcceptUntilComplete();
         new BroadcastPartyTest().joinedOtherMidBatchStopsNextInvite();
         new BroadcastPartyTest().lateServerQueuedFailureAfterInviteAbortsPolling();
+        new BroadcastPartyTest().incompleteManualHeaderRevokesEmpty();
+        new BroadcastPartyTest().manualRosterMarksBatchMemberJoined();
+        new BroadcastPartyTest().activeCancelPreservesOtherListingQueue();
+        new BroadcastPartyTest().secondManualListClearsPendingDeferredPl();
         System.out.println("BroadcastParty checks passed");
     }
 }

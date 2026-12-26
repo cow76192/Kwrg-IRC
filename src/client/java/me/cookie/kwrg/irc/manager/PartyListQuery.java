@@ -32,6 +32,10 @@ final class PartyListQuery {
         return count >= 0;
     }
 
+    boolean hasNonEmptyHeader() {
+        return count > 0;
+    }
+
     Result read(String line) {
         if (EMPTY.matcher(line).matches()) return count < 0 ? Result.EMPTY : Result.INVALID;
         if (BAR.matcher(line).matches()) {
