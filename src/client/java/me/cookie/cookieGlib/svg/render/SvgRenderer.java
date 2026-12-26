@@ -1453,31 +1453,17 @@ public final class SvgRenderer {
                            double pathLengthScale, Viewport viewport, long timeMs) {
         Rectangle2D bounds = shape.getBounds2D();
         String fillRaw = style.get("fill", "black");
-        if (!"none".equalsIgnoreCase(fillRaw.trim())) {
-            Paint paint = shapePaint(document, style, fillRaw, bounds, viewport, timeMs);
-            if (paint != null) {
-                Composite saved = g.getComposite();
-                float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("fill-opacity", 1.0f) * elementOpacity));
-                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                g.setPaint(paint);
-                g.fill(fillShape(shape, style));
-                g.setComposite(saved);
-            }
-        }
-
+        Paint fill = "none".equalsIgnoreCase(fillRaw.trim()) ? null
+                : shapePaint(document, style, fillRaw, bounds, viewport, timeMs);
         String strokeRaw = style.get("stroke", "none");
-        if (!"none".equalsIgnoreCase(strokeRaw.trim()) && viewport.strokeWidth(style) > 0.0f) {
-            Paint paint = shapePaint(document, style, strokeRaw, bounds, viewport, timeMs);
-            if (paint != null) {
-                Composite saved = g.getComposite();
-                float alpha = Math.max(0.0f, Math.min(1.0f, style.opacity("stroke-opacity", 1.0f) * elementOpacity));
-                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-                g.setPaint(paint);
-                g.setStroke(drawingStroke(g, style, pathLengthScale, shape, viewport));
-                g.draw(shape);
-                g.setComposite(saved);
-            }
-        }
+        Paint stroke = !"none".equalsIgnoreCase(strokeRaw.trim()) && viewport.strokeWidth(style) > 0.0f
+                ? shapePaint(document, style, strokeRaw, bounds, viewport, timeMs) : null;
+        if (fill == null && stroke == null) return;
+        float opacity = Math.clamp(elementOpacity, 0.0f, 1.0f);
+        float fillAlpha = fill == null ? 0 : style.opacity("fill-opacity", 1.0f) * opacity;
+        float strokeAlpha = stroke == null ? 0 : style.opacity("stroke-opacity", 1.0f) * opacity;
+        Stroke pen = stroke == null ? null : drawingStroke(g, style, pathLengthScale, shape, viewport);
+        paintOutline(g, fill == null ? shape : fillShape(shape, style), style, fill, fillAlpha, stroke, strokeAlpha, pen);
     }
 
     // 贝塞尔曲线长度不会超过控制折线的长度，直接遍历控制点即可估算上界。
@@ -2043,7 +2029,7 @@ public final class SvgRenderer {
                 ig.setRenderingHints(g.getRenderingHints());
                 ig.translate(-area.getX(), -area.getY());
                 ig.transform(savedTransform);
-                paintTextOutline(ig, outline, fillPaint, fillAlpha, strokePaint, strokeAlpha, stroke);
+                paintOutline(ig, outline, style, fillPaint, fillAlpha, strokePaint, strokeAlpha, stroke);
             } finally {
                 ig.dispose();
             }
@@ -2059,28 +2045,32 @@ public final class SvgRenderer {
             return;
         }
 
-        paintTextOutline(g, outline, fillPaint, fillAlpha * opacity, strokePaint, strokeAlpha * opacity, stroke);
+        paintOutline(g, outline, style, fillPaint, fillAlpha * opacity, strokePaint, strokeAlpha * opacity, stroke);
     }
 
-    private static void paintTextOutline(Graphics2D g, Shape outline, Paint fillPaint, float fillAlpha,
-                                         Paint strokePaint, float strokeAlpha, Stroke stroke) {
+    private static void paintOutline(Graphics2D g, Shape outline, SvgStyle style, Paint fillPaint, float fillAlpha,
+                                     Paint strokePaint, float strokeAlpha, Stroke stroke) {
         Composite savedComposite = g.getComposite();
         Stroke savedStroke = g.getStroke();
+        int strokePass = fillPaint != null && strokePaint != null && style.strokeFirst() ? 0 : 1;
         try {
-            if (fillPaint != null && fillAlpha > 0.0f) {
-                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, fillAlpha));
-                g.setPaint(fillPaint);
-                g.fill(outline);
-            }
-            if (strokePaint != null && strokeAlpha > 0.0f) {
-                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, strokeAlpha));
-                g.setPaint(strokePaint);
-                g.setStroke(stroke);
-                g.draw(outline);
+            for (int pass = 0; pass < 2; pass++) {
+                boolean drawStroke = pass == strokePass;
+                Paint paint = drawStroke ? strokePaint : fillPaint;
+                float alpha = drawStroke ? strokeAlpha : fillAlpha;
+                if (paint == null || alpha <= 0.0f) continue;
+                g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+                g.setPaint(paint);
+                if (drawStroke) {
+                    g.setStroke(stroke);
+                    g.draw(outline);
+                } else {
+                    g.fill(outline);
+                }
             }
         } finally {
             g.setComposite(savedComposite);
-            g.setStroke(savedStroke);
+            if (stroke != null) g.setStroke(savedStroke);
         }
     }
 

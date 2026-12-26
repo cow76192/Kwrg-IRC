@@ -298,7 +298,7 @@ public final class SvgStyle {
             "fill", "fill-opacity", "fill-rule", "clip-rule", "stroke", "stroke-width", "stroke-opacity",
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "letter-spacing",
-            "color", "visibility", "color-interpolation-filters"
+            "color", "visibility", "paint-order", "color-interpolation", "color-interpolation-filters"
     );
 
     private static final Map<String, String> INITIAL = Map.ofEntries(
@@ -315,6 +315,8 @@ public final class SvgStyle {
             Map.entry("font-family", "SansSerif"),
             Map.entry("text-anchor", "start"),
             Map.entry("visibility", "visible"),
+            Map.entry("paint-order", "normal"),
+            Map.entry("color-interpolation", "sRGB"),
             Map.entry("color-interpolation-filters", "linearRGB"),
             Map.entry("color", "black")
     );
@@ -324,7 +326,8 @@ public final class SvgStyle {
             "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-miterlimit", "stroke-dashoffset",
             "font-size", "font-family", "font-weight", "font-style", "text-anchor", "color", "visibility",
             "opacity", "display", "overflow", "transform", "clip-path", "mask", "mask-type", "filter", "letter-spacing",
-            "stop-color", "stop-opacity", "flood-color", "flood-opacity", "color-interpolation-filters", "vector-effect"
+            "stop-color", "stop-opacity", "flood-color", "flood-opacity", "color-interpolation-filters", "vector-effect",
+            "paint-order", "color-interpolation"
     );
 
     private static final Map<String, Color> NAMED = namedColors();
@@ -641,6 +644,31 @@ public final class SvgStyle {
         return "non-scaling-stroke".equalsIgnoreCase(get("vector-effect", "none").trim());
     }
 
+    // 未列出的步骤按默认顺序补在末尾。标记不影响填充和描边的相对顺序。
+    public boolean strokeFirst() {
+        String order = get("paint-order", "normal").trim();
+        if ("normal".equalsIgnoreCase(order)) return false;
+        boolean stroke = false, fill = false, markers = false;
+        for (String step : order.toLowerCase(Locale.ROOT).split("\\s+", 4)) {
+            switch (step) {
+                case "stroke" -> {
+                    if (stroke || fill) return false;
+                    stroke = true;
+                }
+                case "fill" -> {
+                    if (fill) return false;
+                    fill = true;
+                }
+                case "markers" -> {
+                    if (markers) return false;
+                    markers = true;
+                }
+                default -> { return false; }
+            }
+        }
+        return stroke;
+    }
+
     /** 判断当前叶节点自身是否可见；visibility:hidden 仅隐藏自身，不阻止子元素通过 visibility:visible 显示。 */
     public boolean visible() {
         if (!displayed()) {
@@ -688,6 +716,9 @@ public final class SvgStyle {
 
         if (value.startsWith("rgb(") || value.startsWith("rgba(")) {
             return parseRgb(value);
+        }
+        if (value.startsWith("hsl(") || value.startsWith("hsla(")) {
+            return parseHsl(value);
         }
         return NAMED.get(value);
     }
@@ -748,6 +779,60 @@ public final class SvgStyle {
             return null;
         }
         return new Color(clamp255(channels[0]), clamp255(channels[1]), clamp255(channels[2]), clamp255(channels[3] * 255.0f));
+    }
+
+    private static Color parseHsl(String raw) {
+        if (!raw.endsWith(")")) return null;
+        String body = raw.substring(raw.indexOf('(') + 1, raw.length() - 1).trim();
+        boolean legacy = body.indexOf(',') >= 0;
+        int slash = body.indexOf('/');
+        if (legacy && slash >= 0) return null;
+        String components = slash < 0 ? body : body.substring(0, slash).trim();
+        String[] parts = components.split(legacy ? "," : "\\s+", 5);
+        if (parts.length != 3 && !(legacy && parts.length == 4)) return null;
+        double hue = hueDegrees(parts[0].trim(), legacy);
+        double saturation = hslFraction(parts[1].trim(), legacy, false);
+        double lightness = hslFraction(parts[2].trim(), legacy, false);
+        double alpha = slash >= 0 ? hslFraction(body.substring(slash + 1).trim(), false, true)
+                : parts.length == 4 ? hslFraction(parts[3].trim(), true, true) : 1;
+        if (!Double.isFinite(hue + saturation + lightness + alpha)) return null;
+
+        // 色相按 360 度循环，三个通道在同一条色相曲线上相差 120 度。
+        double h = ((hue % 360 + 360) % 360) / 30;
+        double amplitude = saturation * Math.min(lightness, 1 - lightness);
+        return new Color(hslChannel(h, lightness, amplitude), hslChannel(h + 8, lightness, amplitude),
+                hslChannel(h + 4, lightness, amplitude), (int) Math.round(alpha * 255));
+    }
+
+    private static double hueDegrees(String token, boolean legacy) {
+        if (!legacy && "none".equals(token)) return 0;
+        int end = token.length();
+        while (end > 0 && Character.isLetter(token.charAt(end - 1))) end--;
+        SvgNumbers input = new SvgNumbers(token.substring(0, end));
+        double hue = input.number();
+        if (!input.end()) return Double.NaN;
+        return switch (token.substring(end)) {
+            case "", "deg" -> hue;
+            case "grad" -> hue * 0.9;
+            case "rad" -> Math.toDegrees(hue);
+            case "turn" -> hue * 360;
+            default -> Double.NaN;
+        };
+    }
+
+    private static double hslFraction(String token, boolean legacy, boolean alpha) {
+        if (!legacy && "none".equals(token)) return 0;
+        SvgNumbers input = new SvgNumbers(token);
+        double value = input.number();
+        boolean percent = input.take('%');
+        if (!input.end() || (legacy && !alpha && !percent)) return Double.NaN;
+        return Math.clamp(alpha && !percent ? value : value / 100, 0, 1);
+    }
+
+    private static int hslChannel(double phase, double lightness, double amplitude) {
+        double k = phase % 12;
+        double wave = Math.clamp(Math.min(k - 3, 9 - k), -1, 1);
+        return (int) Math.round(255 * (lightness - amplitude * wave));
     }
 
     private static int clamp255(float value) {

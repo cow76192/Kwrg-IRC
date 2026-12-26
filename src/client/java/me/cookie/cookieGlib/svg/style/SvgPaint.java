@@ -12,6 +12,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -71,32 +72,38 @@ public final class SvgPaint {
             return null;
         }
 
-        List<Color> colors = new ArrayList<>();
-        List<Float> stops = new ArrayList<>();
         // 逐级查找缺省属性，色标只采用最近一组。限制引用深度并截断循环。
         boolean initialUnits = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
         List<Gradient> chain = new ArrayList<>();
+        Gradient stopSource = null;
         for (SvgNode current = node; current != null && chain.size() < 32; ) {
             if (!("lineargradient".equals(current.tag()) || "radialgradient".equals(current.tag()))) break;
             Gradient entry = sampler == null ? new Gradient(current, Map.of())
                     : sampler.gradient(current, initialUnits ? viewportWidth : 1, initialUnits ? viewportHeight : 1);
             if (chain.contains(entry)) break;
             chain.add(entry);
-            if (colors.isEmpty()) collectStops(current, rules, colors, stops, sampler);
+            if (stopSource == null && current.children().stream().anyMatch(child -> "stop".equals(child.tag()))) {
+                stopSource = entry;
+            }
             String href = entry.values().getOrDefault("href", entry.values().getOrDefault("xlink:href", current.href()));
             String trimmedHref = href == null ? null : href.trim();
             current = trimmedHref != null && trimmedHref.startsWith("#") ? root.index().get(trimmedHref.substring(1)) : null;
         }
-        if (colors.isEmpty()) {
-            return null;
-        }
-
+        if (stopSource == null) return null;
+        // 引用可复用色标，插值空间仍取自当前渐变的计算样式。
+        SvgStyle style = SvgStyle.definition(node, rules, chain.getFirst().values());
+        SvgStyle parent = stopSource.node() == node ? style
+                : SvgStyle.definition(stopSource.node(), rules, stopSource.values());
+        List<Color> colors = new ArrayList<>();
+        List<Float> stops = new ArrayList<>();
+        collectStops(stopSource.node(), parent, colors, stops, sampler);
         if (colors.size() == 1) {
             return colors.get(0);
         }
 
-        float[] fractions = normalizeStops(stops);
-        Color[] array = colors.toArray(new Color[0]);
+        String interpolation = style.get("color-interpolation", "sRGB").trim();
+        MultipleGradientPaint.ColorSpaceType space = "linearRGB".equalsIgnoreCase(interpolation)
+                ? MultipleGradientPaint.ColorSpaceType.LINEAR_RGB : MultipleGradientPaint.ColorSpaceType.SRGB;
         boolean userSpace = "userSpaceOnUse".equals(attribute(chain, "gradientUnits"));
         // 继承或动画可能改变 gradientUnits，混合单位插值要以最终坐标系为准。
         double width = userSpace ? viewportWidth : 1;
@@ -118,7 +125,7 @@ public final class SvgPaint {
             double bw = box.getWidth();
             double bh = box.getHeight();
             if (!(bw > 0.0) && !(bh > 0.0)) {
-                return array[0];
+                return colors.getFirst();
             }
             // objectBoundingBox 渐变坐标与 gradientTransform 均位于 [0, 1] 归一化空间，复合后再映射到对象包围盒。
             paintTransform = new AffineTransform(bw > 0.0 ? bw : 1.0, 0.0, 0.0, bh > 0.0 ? bh : 1.0,
@@ -130,7 +137,7 @@ public final class SvgPaint {
 
         double det = paintTransform.getDeterminant();
         if (!Double.isFinite(det) || Math.abs(det) <= 1.0e-12) {
-            return array[0];
+            return colors.getFirst();
         }
 
         // 包围盒渐变已由 paintTransform 缩放，只有用户空间渐变需要按当前视口解析百分比。
@@ -139,24 +146,40 @@ public final class SvgPaint {
             float cx = coord(chain, "cx", width, width / 2);
             float cy = coord(chain, "cy", height, height / 2);
             float radius = coord(chain, "r", diagonal, diagonal / 2);
+            float startRadius = Math.max(0, coord(chain, "fr", diagonal, 0));
             float fx = coord(chain, "fx", width, cx);
             float fy = coord(chain, "fy", height, cy);
             if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(radius) || !(radius > 0.0f)) {
-                return array[array.length - 1];
+                return colors.getLast();
             }
 
             Point2D center = new Point2D.Float(cx, cy);
             Point2D focus = new Point2D.Float(fx, fy);
+            if (startRadius == radius && center.equals(focus)) return new Color(0, true);
+            // 起始圆更大时交换两圆，并反向映射色标。
+            boolean reverse = startRadius > radius;
+            if (reverse) {
+                Point2D outerCenter = focus;
+                focus = center;
+                center = outerCenter;
+                float outer = startRadius;
+                startRadius = radius;
+                radius = outer;
+                Collections.reverse(colors);
+            }
+            // AWT 从半径为零的焦点出发。沿两圆圆心连线反推焦点，让起始圆恰好对应 fr/r。
+            double start = startRadius < radius ? (double) startRadius / radius : 0;
             double dist = focus.distance(center);
-            if (dist >= radius) {
-                // 按 SVG 1.1 规范将越界焦点沿中心到焦点的射线钳制到圆内边界，而非退回圆心。
-                double scale = (radius * 0.9999) / dist;
-                focus = new Point2D.Float((float) (cx + (fx - cx) * scale), (float) (cy + (fy - cy) * scale));
+            if (dist > 0 && (start > 0 || dist >= radius)) {
+                // AWT 要求焦点在圆内，越界时沿圆心到焦点的射线移到内边界。
+                double scale = 1 / (1 - start);
+                if (dist * scale >= radius) scale = radius * 0.9999 / dist;
+                focus = new Point2D.Double(center.getX() + (focus.getX() - center.getX()) * scale,
+                        center.getY() + (focus.getY() - center.getY()) * scale);
             }
 
-            return new RadialGradientPaint(center, radius, focus, fractions, array,
-                    cycle, MultipleGradientPaint.ColorSpaceType.SRGB,
-                    paintTransform);
+            return new RadialGradientPaint(center, radius, focus, normalizeStops(stops, start, reverse),
+                    colors.toArray(Color[]::new), cycle, space, paintTransform);
         }
 
         float x1 = coord(chain, "x1", width, 0);
@@ -165,15 +188,14 @@ public final class SvgPaint {
         float y2 = coord(chain, "y2", height, 0);
         if (!Float.isFinite(x1) || !Float.isFinite(y1) || !Float.isFinite(x2) || !Float.isFinite(y2)
                 || (Math.abs(x1 - x2) < 1.0e-6f && Math.abs(y1 - y2) < 1.0e-6f)) {
-            return array[array.length - 1];
+            return colors.getLast();
         }
 
-        return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2), fractions, array,
-                cycle, MultipleGradientPaint.ColorSpaceType.SRGB,
-                paintTransform);
+        return new LinearGradientPaint(new Point2D.Float(x1, y1), new Point2D.Float(x2, y2),
+                normalizeStops(stops, 0, false), colors.toArray(Color[]::new), cycle, space, paintTransform);
     }
 
-    private static float[] normalizeStops(List<Float> stops) {
+    private static float[] normalizeStops(List<Float> stops, double start, boolean reverse) {
         int n = stops.size();
         float[] fractions = new float[n];
         float prev = 0.0f;
@@ -181,7 +203,8 @@ public final class SvgPaint {
             Float raw = stops.get(i);
             float value = raw == null || !Float.isFinite(raw) ? prev : Math.clamp(raw, 0.0f, 1.0f);
             if (value < prev) value = prev;
-            fractions[i] = value;
+            // 先映射到两圆之间，再处理浮点舍入后重合的色标。
+            fractions[reverse ? n - 1 - i : i] = (float) (start + (1 - start) * (reverse ? 1 - value : value));
             prev = value;
         }
         // 保证严格递增且不超过 1.0：前向微调重复值、末位超 1.0 时反向微调，避免整体缩放引发浮点碰撞。
@@ -224,7 +247,7 @@ public final class SvgPaint {
                 return switch (name) {
                     case "x1", "x2", "cx", "fx" -> width;
                     case "y1", "y2", "cy", "fy" -> height;
-                    case "r" -> Math.hypot(width, height) / Math.sqrt(2);
+                    case "r", "fr" -> Math.hypot(width, height) / Math.sqrt(2);
                     default -> Double.NaN;
                 };
             }
@@ -259,10 +282,9 @@ public final class SvgPaint {
         }
     }
 
-    private static void collectStops(SvgNode gradient, List<SvgStyle.Rule> rules,
+    private static void collectStops(SvgNode gradient, SvgStyle parent,
                                      List<Color> colors, List<Float> stops, StopSampler sampler) {
-        if (gradient.children().stream().noneMatch(child -> "stop".equals(child.tag()))) return;
-        SvgStyle parent = SvgStyle.definition(gradient, rules);
+        List<SvgStyle.Rule> rules = parent.rules();
         for (SvgNode child : gradient.children()) {
             if (!"stop".equals(child.tag())) {
                 continue;

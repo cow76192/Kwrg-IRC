@@ -363,7 +363,16 @@ public final class SvgVectorPlan {
             if (shape == null) return true;
             if (!SvgRenderer.allowPathSegments(node.pathSegments())) return true;
 
-            // 1. 填充路径
+            if (style.strokeFirst()) {
+                return emitStroke(node, style, shape, world, viewport, clip, opacity)
+                        && emitFill(tag, style, shape, world, clip, opacity);
+            }
+            return emitFill(tag, style, shape, world, clip, opacity)
+                    && emitStroke(node, style, shape, world, viewport, clip, opacity);
+        }
+
+        private boolean emitFill(String tag, SvgStyle style, Shape shape, AffineTransform world,
+                                 ClipRect clip, float opacity) {
             String fillRaw = style.get("fill", "black");
             if (!"line".equals(tag) && !"none".equalsIgnoreCase(fillRaw.trim())) {
                 if (isPaintServer(fillRaw)) return false;
@@ -377,7 +386,11 @@ public final class SvgVectorPlan {
                     }
                 }
             }
+            return true;
+        }
 
+        private boolean emitStroke(SvgNode node, SvgStyle style, Shape shape, AffineTransform world,
+                                   SvgRenderer.Viewport viewport, ClipRect clip, float opacity) {
             // 普通描边先展开后变换，固定宽度描边先变换到视口再展开。
             String strokeRaw = style.get("stroke", "none");
             if (!"none".equalsIgnoreCase(strokeRaw.trim()) && viewport.strokeWidth(style) > 0.0f) {

@@ -41,6 +41,10 @@ public final class SvgCheck {
         animatedDashPercentages();
         dashBudget();
         filterBudget();
+        hslColors();
+        paintOrder();
+        gradientColorSpaces();
+        radialStartRadius();
         gradientTransforms();
         gradientReferences();
         gradientPercentages();
@@ -1354,6 +1358,8 @@ public final class SvgCheck {
         samePixels(template.formatted("radialGradient", ""),
                 template.formatted("radialGradient", "cx='100' cy='50' r='79.0569415'"),
                 "径向渐变默认半径为归一化对角线的一半");
+        samePixels(template.formatted("radialGradient", "fr='25%'"),
+                template.formatted("radialGradient", "fr='39.52847075'"), "起始半径与外半径使用相同的百分比基准");
         samePixels(template.formatted("radialGradient", "cx='40%' cy='60%' fx='30%' fy='50%' r='40%'"),
                 template.formatted("radialGradient", "cx='80' cy='60' fx='60' fy='50' r='63.2455532'"),
                 "径向渐变的焦点和半径使用各自的基准");
@@ -2200,6 +2206,77 @@ public final class SvgCheck {
         pixel(image, 12, 5, 18 << 24);
         pixel(image, 17, 5, 27 << 24);
         pixel(render(colors.replace("<mask ", "<mask mask-type='alpha' ")), 2, 5, 0xff000000);
+    }
+
+    private static void hslColors() {
+        String rect = "<rect width='100' height='100' fill='%s'/>";
+        pixel(renderSquare(rect.formatted("hsl(120,100%,50%)")), 50, 50, 0xff00ff00);
+        pixel(renderSquare(rect.formatted("hsla(-120,100%,50%,.5)")), 50, 50, 0x800000ff);
+        pixel(renderSquare(rect.formatted("hsl(1.5turn 100% 50% / 25%)")), 50, 50, 0x4000ffff);
+        pixel(renderSquare(rect.formatted("hsl(0deg 100% 75%)")), 50, 50, 0xffff8080);
+        pixel(renderSquare(rect.formatted("hsl(0rad 0% 50%)")), 50, 50, 0xff808080);
+        pixel(renderSquare(rect.formatted("hsl(200grad 100 50)")), 50, 50, 0xff00ffff);
+        pixel(renderSquare(rect.formatted("hsl(0,100%,50% / .5)")), 50, 50, 0);
+        pixel(renderSquare(rect.formatted("hsl(0px 100% 50%)")), 50, 50, 0);
+    }
+
+    private static void paintOrder() {
+        String rect = "<rect x='10' y='10' width='80' height='80' fill='red' stroke='blue' stroke-width='20' %s/>";
+        pixel(renderSquare(rect.formatted("")), 15, 50, 0xff0000ff);
+        pixel(renderSquare(rect.formatted("paint-order='stroke stroke'")), 15, 50, 0xff0000ff);
+        var reversed = renderSquare(rect.formatted("paint-order='stroke fill'"));
+        pixel(reversed, 15, 50, 0xffff0000);
+        pixel(reversed, 5, 50, 0xff0000ff);
+        String group = "<style>g { paint-order: markers stroke }</style><g>" + rect.formatted("") + "</g>";
+        pixel(renderSquare(group), 15, 50, 0xffff0000);
+        var plan = SvgVectorPlan.compile(SvgParser.parse("<svg viewBox='0 0 100 100'>" + group + "</svg>"), 100, 100);
+        check(plan != null && plan.shapeCount() == 2 && plan.covers()[10] == 1
+                && plan.covers()[SvgVectorPlan.COVER_FLOATS + 8] == 1, "矢量计划也应先绘制蓝色描边，再绘制红色填充");
+
+        var text = renderSquare("""
+                <text x="20" y="75" font-size="70" fill="red" stroke="blue" stroke-width="20"
+                      opacity=".5" style="paint-order:stroke">H</text>""");
+        check(Arrays.stream(text.getRGB(0, 0, 100, 100, null, 0, 100)).anyMatch(p -> p == 0x80ff0000),
+                "半透明文字应在合成前按指定顺序绘制描边和填充");
+    }
+
+    private static void gradientColorSpaces() {
+        String gradient = """
+                <defs %s>
+                  <linearGradient id="gray" %s><stop/><stop offset="1" stop-color="white"/></linearGradient>
+                  <radialGradient id="radial" href="#gray"/>
+                </defs>
+                <rect width="100" height="100" fill="url(#%s)"/>""";
+        int normal = renderSquare(gradient.formatted("", "", "gray")).getRGB(50, 50) & 255;
+        int linear = renderSquare(gradient.formatted("", "color-interpolation='linearRGB'", "gray")).getRGB(50, 50) & 255;
+        int radial = renderSquare(gradient.formatted("style='color-interpolation:linearRGB'",
+                "color-interpolation='sRGB'", "radial")).getRGB(75, 50) & 255;
+        check(normal >= 126 && normal <= 129, "默认按 sRGB 插值");
+        check(linear >= 186 && linear <= 190, "线性渐变的 linearRGB 黑白中点应约为 188，实际为 " + linear);
+        check(radial >= 186 && radial <= 190, "径向渐变从定义处继承插值空间，实际为 " + radial);
+    }
+
+    private static void radialStartRadius() {
+        String gradient = """
+                <radialGradient id="base" r="50%%" %s>
+                  <stop stop-color="red"/><stop offset="1" stop-color="blue"/>%s
+                </radialGradient>
+                <radialGradient id="g" href="#base"/>
+                <rect width="100" height="100" fill="url(#g)"/>""";
+        var image = renderSquare(gradient.formatted("fr='25%'", ""));
+        pixel(image, 65, 50, 0xffff0000);
+        int blue = image.getRGB(88, 50) & 255;
+        check(blue >= 128 && blue <= 136, "径向色标应映射到起始圆和终止圆之间");
+        var offset = renderSquare(gradient.formatted("fx='40%' fr='20%'", ""));
+        pixel(offset, 22, 50, 0xffff0000);
+        check(Math.abs((offset.getRGB(80, 50) & 255) - 128) <= 3, "偏心起始圆的右侧中点应位于两圆边界之间");
+        pixel(renderSquare(gradient.formatted("fr='75%'", "")), 65, 50, 0xff0000ff);
+        pixel(renderSquare(gradient.formatted("fr='50%'", "")), 65, 50, 0);
+        pixel(renderSquare(gradient.formatted("fr='49.99999%'", "<stop offset='1'/>")), 65, 50, 0xffff0000);
+        var animated = renderSquare(gradient.formatted("", """
+                <animate attributeName="fr" from="0" to="50%" begin="-.5s" dur="1s"/>"""));
+        pixel(animated, 65, 50, 0xffff0000);
+        pixel(animated, 88, 50, image.getRGB(88, 50));
     }
 
     private static void gradientTransforms() {
