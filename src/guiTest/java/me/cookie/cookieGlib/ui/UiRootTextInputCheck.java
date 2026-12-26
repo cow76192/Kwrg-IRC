@@ -24,6 +24,7 @@ public final class UiRootTextInputCheck {
     public static void main(String[] args) {
         slotClickFocusEnablesTextInputAndEdits();
         slotTabCycleAndMultiSlotEditing();
+        slotRangeConstructorEditingDraggingAndNormalization();
         slotLeftEditableUnicodeAndPreedit();
         textInputPaneAndReadOnlyButtonMode();
         nonTextFocusableDoesNotEnableTextInput();
@@ -138,6 +139,87 @@ public final class UiRootTextInputCheck {
         check(root.keyPressed(key(GLFW.GLFW_KEY_KP_ENTER)), "Numpad Enter 应触发提交");
         check(submits.get() == 2 && Arrays.equals(lastSubmit.get(), new String[]{"128", "94", "255"}),
                 "提交回调应收到最新槽位值");
+    }
+
+    private static void slotRangeConstructorEditingDraggingAndNormalization() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 160);
+
+        AtomicReference<int[]> lastSubmit = new AtomicReference<>();
+        AtomicReference<int[]> lastChanged = new AtomicReference<>();
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        // 传入倒序初始值与超界值，构造时应自动钳制并规范为 min <= max。
+        SlotInputPaneComponent intRange = new SlotInputPaneComponent(
+                "抛竿延迟",
+                700,
+                300,
+                50,
+                5000,
+                "ms",
+                (min, max) -> lastSubmit.set(new int[]{min, max}),
+                (min, max) -> lastChanged.set(new int[]{min, max})
+        ).dragStep(50.0).dragSensitivity(2.0);
+        panel.child(intRange);
+        root.child(panel);
+        layout(root);
+
+        check(Arrays.equals(intRange.getSlotValues(), new String[]{"300", "700"}),
+                "整数范围构造应自动规范初始值顺序: " + Arrays.toString(intRange.getSlotValues()));
+
+        // Tab 聚焦第一个槽位（最小值），向右拖拽超过最大值时应联动推高最大值。
+        check(root.keyPressed(key(GLFW.GLFW_KEY_TAB)), "Tab 应聚焦到范围组件最小值槽");
+        MouseButtonEvent dragEvent = new MouseButtonEvent(intRange.x() + 100, intRange.y() + 12,
+                new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
+        check(intRange.onMouseDrag(dragEvent, 20.0, 0.0), "拖拽范围槽应生效");
+        intRange.onMouseUp(dragEvent);
+        check(Arrays.equals(intRange.getSlotValues(), new String[]{"800", "800"}),
+                "拖动最小值超过最大值时应联动推高最大值: " + Arrays.toString(intRange.getSlotValues()));
+        check(lastChanged.get() != null && Arrays.equals(lastChanged.get(), new int[]{800, 800}),
+                "拖拽联动后应通知变更回调");
+
+        // Tab 切换到第二个槽位（最大值），向左拖拽低于最小值时应联动拉低最小值。
+        check(root.keyPressed(key(GLFW.GLFW_KEY_TAB)), "Tab 应切换到范围组件最大值槽");
+        check(intRange.onMouseDrag(dragEvent, -6.0, 0.0), "向左拖拽最大值槽应生效");
+        intRange.onMouseUp(dragEvent);
+        check(Arrays.equals(intRange.getSlotValues(), new String[]{"650", "650"}),
+                "拖动最大值低于最小值时应联动拉低最小值: " + Arrays.toString(intRange.getSlotValues()));
+
+        // 输入倒序区间并回车，应自动规范顺序并回调 (min, max)。
+        check(root.keyPressed(key(GLFW.GLFW_KEY_TAB)), "Tab 应切回最小值槽");
+        textInput.typeText(root, "900");
+        check(root.keyPressed(key(GLFW.GLFW_KEY_TAB)), "Tab 应切到最大值槽");
+        textInput.typeText(root, "400");
+        check(root.keyPressed(key(GLFW.GLFW_KEY_ENTER)), "Enter 应提交并规范倒序范围");
+        check(Arrays.equals(intRange.getSlotValues(), new String[]{"400", "900"}),
+                "回车提交倒序范围后应规范为 [400, 900]: " + Arrays.toString(intRange.getSlotValues()));
+        check(lastSubmit.get() != null && Arrays.equals(lastSubmit.get(), new int[]{400, 900}),
+                "提交回调应收到规范后的整数范围");
+
+        // 小数范围构造并指定小数位精度应准确保留区间值。
+        AtomicReference<double[]> lastDoubleSubmit = new AtomicReference<>();
+        SlotInputPaneComponent doubleRange = new SlotInputPaneComponent(
+                "距离",
+                0.25,
+                0.75,
+                0.0,
+                2.0,
+                2,
+                "m",
+                (min, max) -> lastDoubleSubmit.set(new double[]{min, max})
+        );
+        check(Arrays.equals(doubleRange.getSlotValues(), new String[]{"0.25", "0.75"}),
+                "小数范围构造应准确保留精度: " + Arrays.toString(doubleRange.getSlotValues()));
+        panel.child(doubleRange);
+        layout(root);
+        check(leftClick(root, doubleRange.x() + 140, doubleRange.y() + 12), "点击小数范围组件应命中");
+        check(root.keyPressed(key(GLFW.GLFW_KEY_ENTER)), "小数范围回车提交应生效");
+        check(lastDoubleSubmit.get() != null
+                        && Math.abs(lastDoubleSubmit.get()[0] - 0.25) < 1e-6
+                        && Math.abs(lastDoubleSubmit.get()[1] - 0.75) < 1e-6,
+                "小数范围提交回调应收到精确区间");
     }
 
     private static void slotLeftEditableUnicodeAndPreedit() {
