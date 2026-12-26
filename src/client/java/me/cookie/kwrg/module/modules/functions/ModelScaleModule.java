@@ -47,8 +47,16 @@ public class ModelScaleModule extends Module {
         }
     }
 
+    public static boolean isEnabled() {
+        Settings settings = CONFIG.get();
+        return Math.abs(settings.myScale - 1.0f) > 0.001f
+                || settings.upsideDown
+                || settings.spinEnabled
+                || settings.wineEnabled;
+    }
+
     public ModelScaleModule() {
-        super("modelScale", Category.FUNCTIONS, PanelItemComponent.ItemType.TRIGGER, CONFIG);
+        super("modelScale", Category.FUNCTIONS, PanelItemComponent.ItemType.TRIGGER, ModelScaleModule::isEnabled, CONFIG);
     }
 
     @Override
@@ -90,7 +98,8 @@ public class ModelScaleModule extends Module {
                 () -> CONFIG.get().upsideDown
         ));
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] scaleInput = new SlotInputPaneComponent[1];
+        scaleInput[0] = new SlotInputPaneComponent(
                 "自定义大小",
                 new String[]{String.valueOf(Math.round(PlayerCustomizationManager.getMyScale() * 100))},
                 new String[]{"%"},
@@ -101,13 +110,16 @@ public class ModelScaleModule extends Module {
                         float scale = v / 100.0f;
                         setMyScale(scale);
                         ChatNotifier.send("§a[Scale] 模型大小已设为: §f" + v + "%", NotificationType.SUCCESS);
-                        renderScaleUI(panel);
+                        if (scaleInput[0] != null) {
+                            scaleInput[0].setSlotValues(new String[]{String.valueOf(v)});
+                        }
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c[Scale] 请输入有效的数字", NotificationType.ERR);
                     } catch (Exception ignored) {}
                 },
                 null
-        ).bounds(new int[][]{{10, 500}}).dragStep(5).precision(0).dragSensitivity(8.0));
+        ).bounds(new int[][]{{10, 500}}).dragStep(5).precision(0).dragSensitivity(8.0);
+        panel.child(scaleInput[0]);
 
         panel.child(TextInfoPaneComponent.header("挡位预设 (左键应用)"));
         for (float step : PlayerCustomizationManager.SCALE_STEPS) {
@@ -118,38 +130,50 @@ public class ModelScaleModule extends Module {
                     () -> {
                         setMyScale(step);
                         ChatNotifier.send("§a[Scale] 模型大小已设为: §f" + label, NotificationType.SUCCESS);
-                        renderScaleUI(panel);
+                        if (scaleInput[0] != null) {
+                            scaleInput[0].setSlotValues(new String[]{String.valueOf(Math.round(step * 100))});
+                        }
                     },
                     null,
                     () -> Math.abs(PlayerCustomizationManager.getMyScale() - step) < 0.001f
             ));
         }
 
+        addSpinSection(panel);
+        addWineToggle(panel);
+    }
+
+    private void addSpinSection(TertiaryPanelComponent panel) {
         panel.child(new PanelItemComponent(
                 "模型旋转",
                 PanelItemComponent.ItemType.TOGGLE,
-                () -> {
+                (button, click) -> {
                     CONFIG.update(settings -> settings.spinEnabled = !settings.spinEnabled);
                     IrcClient.sendScaleSync();
-                    renderScaleUI(panel);
+                    panel.clearAfter(button);
+                    addSpinControls(panel);
+                    addWineToggle(panel);
                 },
                 null,
                 () -> CONFIG.get().spinEnabled
         ));
+        addSpinControls(panel);
+    }
 
-        if (CONFIG.get().spinEnabled) {
-            panel.child(spinSlider("X 轴旋转速度", () -> CONFIG.get().spinX, v -> CONFIG.get().spinX = v));
-            panel.child(spinSlider("Y 轴旋转速度", () -> CONFIG.get().spinY, v -> CONFIG.get().spinY = v));
-            panel.child(spinSlider("Z 轴旋转速度", () -> CONFIG.get().spinZ, v -> CONFIG.get().spinZ = v));
-        }
+    private void addSpinControls(TertiaryPanelComponent panel) {
+        if (!CONFIG.get().spinEnabled) return;
+        panel.child(spinSlider("X 轴旋转速度", () -> CONFIG.get().spinX, v -> CONFIG.get().spinX = v));
+        panel.child(spinSlider("Y 轴旋转速度", () -> CONFIG.get().spinY, v -> CONFIG.get().spinY = v));
+        panel.child(spinSlider("Z 轴旋转速度", () -> CONFIG.get().spinZ, v -> CONFIG.get().spinZ = v));
+    }
 
+    private void addWineToggle(TertiaryPanelComponent panel) {
         panel.child(new PanelItemComponent(
                 "朋友的酒",
                 PanelItemComponent.ItemType.TOGGLE,
                 () -> {
                     CONFIG.update(settings -> settings.wineEnabled = !settings.wineEnabled);
                     IrcClient.sendScaleSync();
-                    renderScaleUI(panel);
                 },
                 null,
                 () -> CONFIG.get().wineEnabled

@@ -73,6 +73,7 @@
 		"cape.CapeLayerMixin",
 		"cape.WingsLayerMixin",
 		"cape.AvatarRenderStateMixin",
+		"cape.AvatarRendererMixin",
 		"cape.PictureInPictureOpacityMixin",
 		"accessor.FontManagerAccessor",
 		"accessor.DrawableGizmoPrimitivesAccessor",
@@ -85,6 +86,7 @@
 		"accessor.SoundEngineAccessor",
 		"accessor.SoundManagerAccessor",
 		"accessor.MinecraftAccessor",
+		"accessor.EntityRenderDispatcherAccessor",
 		"accessor.NativeImageAccessor",
 		"accessor.TitleBrowserServerPoolAccessor",
 		"accessor.TitleBrowserLanServerAccessor"

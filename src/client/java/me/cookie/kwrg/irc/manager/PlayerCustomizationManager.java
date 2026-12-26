@@ -126,8 +126,7 @@ public class PlayerCustomizationManager {
     }
 
     public static Identifier getPlayerElytraTexture(Player player) {
-        Minecraft mc = Minecraft.getInstance();
-        String capeName = (player == mc.player) ? getMyCape() : IRC_PLAYER_CAPES.get(capeKey(player.getGameProfile().name()));
+        String capeName = getPlayerCapeName(player);
         if (capeName == null || capeName.isBlank()) return null;
 
         if (!Boolean.TRUE.equals(CAPE_HAS_ELYTRA.get(capeName))) {
@@ -370,15 +369,21 @@ public class PlayerCustomizationManager {
         return username == null ? "" : username.toLowerCase(Locale.ROOT);
     }
 
-    public static RenderType getPlayerCapeRenderType(Player player) {
+    public static String getPlayerCapeName(Player player) {
         Minecraft mc = Minecraft.getInstance();
-        String capeName;
         if (player == mc.player) {
-            capeName = getMyCape();
-        } else {
-            capeName = IRC_PLAYER_CAPES.get(capeKey(player.getGameProfile().name()));
+            return getMyCape();
         }
+        return IRC_PLAYER_CAPES.get(capeKey(player.getGameProfile().name()));
+    }
 
+    public static boolean isPlayerCapeLoaded(Player player) {
+        String capeName = getPlayerCapeName(player);
+        return capeName != null && !capeName.isBlank() && CAPE_TYPE_CACHE.containsKey(capeName);
+    }
+
+    public static RenderType getPlayerCapeRenderType(Player player) {
+        String capeName = getPlayerCapeName(player);
         if (capeName == null || capeName.isBlank()) return null;
 
         RenderType type = CAPE_TYPE_CACHE.get(capeName);

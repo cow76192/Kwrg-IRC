@@ -1,12 +1,14 @@
 package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.*;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
+import me.cookie.kwrg.render.cape.WaveyCapeStyle;
 import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
@@ -27,6 +29,12 @@ public class CustomCapeModule extends Module {
         public int capeCanvasSize = 2048;
         public int capeAnimFps = 10;
         public int capeRenderMaxFps = 120;
+        public boolean waveyCapeEnabled = false;
+        public WaveyCapeStyle waveyCapeStyle = WaveyCapeStyle.SMOOTH;
+        public boolean waveyWindWaves = false;
+        public int waveyGravity = 25;
+        public int waveyHeightMultiplier = 6;
+        public int waveyStraveMultiplier = 2;
 
         private void sanitize() {
             if (myCape == null) myCape = "";
@@ -35,11 +43,19 @@ public class CustomCapeModule extends Module {
             if (capeRenderMaxFps <= 0) capeRenderMaxFps = 120;
             capeRenderMaxFps = Math.min(capeRenderMaxFps, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT);
             capeAnimFps = Math.min(capeAnimFps, capeRenderMaxFps);
+            if (waveyCapeStyle == null) waveyCapeStyle = WaveyCapeStyle.SMOOTH;
+            waveyGravity = Math.max(5, Math.min(32, waveyGravity));
+            waveyHeightMultiplier = Math.max(4, Math.min(16, waveyHeightMultiplier));
+            waveyStraveMultiplier = Math.max(0, Math.min(8, waveyStraveMultiplier));
         }
     }
 
+    public static boolean isEnabled() {
+        return PlayerCustomizationManager.getMyCape() != null || CONFIG.get().waveyCapeEnabled;
+    }
+
     public CustomCapeModule() {
-        super("customCape", Category.FUNCTIONS, PanelItemComponent.ItemType.TRIGGER, CONFIG);
+        super("customCape", Category.FUNCTIONS, PanelItemComponent.ItemType.TRIGGER, CustomCapeModule::isEnabled, CONFIG);
     }
 
     @Override
@@ -52,11 +68,82 @@ public class CustomCapeModule extends Module {
 
     private void renderCapeUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
-        String current = PlayerCustomizationManager.getMyCape();
         panel.child(new TextInfoPaneComponent("当前披风",
-                () -> current == null ? "无 (原版)" : current, false, false));
+                () -> {
+                    String current = PlayerCustomizationManager.getMyCape();
+                    return current == null ? "无 (原版)" : current;
+                }, false, false));
 
-        panel.child(new SlotInputPaneComponent(
+        renderWaveySettings(panel);
+        addCapeSettings(panel);
+    }
+
+    private void renderWaveySettings(TertiaryPanelComponent panel) {
+        panel.child(new PanelItemComponent(
+                "Wavey 披风",
+                PanelItemComponent.ItemType.TOGGLE,
+                (button, click) -> {
+                    CONFIG.update(settings -> settings.waveyCapeEnabled = !settings.waveyCapeEnabled);
+                    panel.clearAfter(button);
+                    addWaveyControls(panel);
+                    addCapeSettings(panel);
+                },
+                null,
+                () -> CONFIG.get().waveyCapeEnabled
+        ));
+        addWaveyControls(panel);
+    }
+
+    private void addWaveyControls(TertiaryPanelComponent panel) {
+        if (!CONFIG.get().waveyCapeEnabled) {
+            return;
+        }
+        panel.child(TextInfoPaneComponent.header("披风样式"));
+        panel.child(new PanelItemComponent(
+                "平滑",
+                PanelItemComponent.ItemType.TOGGLE,
+                () -> CONFIG.update(settings -> settings.waveyCapeStyle = WaveyCapeStyle.SMOOTH),
+                null,
+                () -> CONFIG.get().waveyCapeStyle == WaveyCapeStyle.SMOOTH
+        ));
+        panel.child(new PanelItemComponent(
+                "块状",
+                PanelItemComponent.ItemType.TOGGLE,
+                () -> CONFIG.update(settings -> settings.waveyCapeStyle = WaveyCapeStyle.BLOCKY),
+                null,
+                () -> CONFIG.get().waveyCapeStyle == WaveyCapeStyle.BLOCKY
+        ));
+        panel.child(TextInfoPaneComponent.header("风模式"));
+        panel.child(new PanelItemComponent(
+                "随风飘扬",
+                PanelItemComponent.ItemType.TOGGLE,
+                () -> CONFIG.update(settings -> settings.waveyWindWaves = !settings.waveyWindWaves),
+                null,
+                () -> CONFIG.get().waveyWindWaves
+        ));
+        panel.child(SliderPaneComponent.ofInt(
+                "重力", 5, 32, 25,
+                () -> CONFIG.get().waveyGravity,
+                value -> CONFIG.get().waveyGravity = value,
+                value -> String.valueOf(value)
+        ));
+        panel.child(SliderPaneComponent.ofInt(
+                "垂直幅度乘数", 4, 16, 6,
+                () -> CONFIG.get().waveyHeightMultiplier,
+                value -> CONFIG.get().waveyHeightMultiplier = value,
+                value -> String.valueOf(value)
+        ));
+        panel.child(SliderPaneComponent.ofInt(
+                "横向摆动乘数", 0, 8, 2,
+                () -> CONFIG.get().waveyStraveMultiplier,
+                value -> CONFIG.get().waveyStraveMultiplier = value,
+                value -> String.valueOf(value)
+        ));
+    }
+
+    private void addCapeSettings(TertiaryPanelComponent panel) {
+        SlotInputPaneComponent[] canvasInput = new SlotInputPaneComponent[1];
+        canvasInput[0] = new SlotInputPaneComponent(
                 "画布尺寸",
                 new String[]{String.valueOf(CONFIG.get().capeCanvasSize)},
                 new String[]{"px"},
@@ -80,15 +167,19 @@ public class CustomCapeModule extends Module {
                         PlayerCustomizationManager.reloadCurrentCape();
                         PlayerCustomizationManager.setMyCape(PlayerCustomizationManager.getMyCape());
                         ChatNotifier.send("§e[Cape] 画布尺寸已修正并应用: §f" + closest, NotificationType.SUCCESS);
-                        renderCapeUI(panel);
+                        if (canvasInput[0] != null) {
+                            canvasInput[0].setSlotValues(new String[]{String.valueOf(closest)});
+                        }
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
                     } catch (Exception ignored) {}
                 },
                 null
-        ).presets(64, 128, 256, 512, 1024, 2048, 4096, 8192));
+        ).presets(64, 128, 256, 512, 1024, 2048, 4096, 8192);
+        panel.child(canvasInput[0]);
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] remoteCanvasInput = new SlotInputPaneComponent[1];
+        remoteCanvasInput[0] = new SlotInputPaneComponent(
                 "其余玩家画布尺寸",
                 new String[]{String.valueOf(CONFIG.get().remoteCapeCanvasSize)},
                 new String[]{"px"},
@@ -111,15 +202,19 @@ public class CustomCapeModule extends Module {
                         IrcConfig.save();
                         PlayerCustomizationManager.reloadRemoteCapes();
                         ChatNotifier.send("§a[Cape] 其余玩家画布尺寸已设为: §f" + closest + "px", NotificationType.SUCCESS);
-                        renderCapeUI(panel);
+                        if (remoteCanvasInput[0] != null) {
+                            remoteCanvasInput[0].setSlotValues(new String[]{String.valueOf(closest)});
+                        }
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
                     } catch (Exception ignored) {}
                 },
                 null
-        ).presets(64, 128, 256, 512, 1024, 2048, 4096));
+        ).presets(64, 128, 256, 512, 1024, 2048, 4096);
+        panel.child(remoteCanvasInput[0]);
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] animFpsInput = new SlotInputPaneComponent[1];
+        animFpsInput[0] = new SlotInputPaneComponent(
                 "披风未指定帧率时动画帧率",
                 new String[]{String.valueOf(CONFIG.get().capeAnimFps)},
                 new String[]{"FPS"},
@@ -130,15 +225,19 @@ public class CustomCapeModule extends Module {
                         IrcConfig.save();
                         PlayerCustomizationManager.refreshFrameTiming();
                         ChatNotifier.send("§e[Cape] 动画帧率已设为: §f" + v + " FPS", NotificationType.INFO);
-                        renderCapeUI(panel);
+                        if (animFpsInput[0] != null) {
+                            animFpsInput[0].setSlotValues(new String[]{String.valueOf(v)});
+                        }
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
                     } catch (Exception ignored) {}
                 },
                 null
-        ).bounds(new int[][]{{1, CONFIG.get().capeRenderMaxFps}}));
+        ).bounds(new int[][]{{1, CONFIG.get().capeRenderMaxFps}});
+        panel.child(animFpsInput[0]);
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] maxFpsInput = new SlotInputPaneComponent[1];
+        maxFpsInput[0] = new SlotInputPaneComponent(
                 "全局披风渲染最大帧率",
                 new String[]{String.valueOf(CONFIG.get().capeRenderMaxFps)},
                 new String[]{"FPS"},
@@ -151,13 +250,20 @@ public class CustomCapeModule extends Module {
                         IrcConfig.save();
                         PlayerCustomizationManager.refreshFrameTiming();
                         ChatNotifier.send("§e[Cape] 全局披风渲染最大帧率已设为: §f" + v + " FPS", NotificationType.INFO);
-                        renderCapeUI(panel);
+                        if (maxFpsInput[0] != null) {
+                            maxFpsInput[0].setSlotValues(new String[]{String.valueOf(v)});
+                        }
+                        if (animFpsInput[0] != null) {
+                            animFpsInput[0].setSlotValues(new String[]{String.valueOf(CONFIG.get().capeAnimFps)});
+                            animFpsInput[0].bounds(new int[][]{{1, v}});
+                        }
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
                     } catch (Exception ignored) {}
                 },
                 null
-        ).bounds(new int[][]{{1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT}}));
+        ).bounds(new int[][]{{1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT}});
+        panel.child(maxFpsInput[0]);
 
         panel.child(TextInfoPaneComponent.header("披风文件 (建议 PNG/JPG, 比例 5:8)\n@数字 = 图片总帧数\n#数字 = 预设帧率\nShift+左键打开目录", (pane, click) -> {
             boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
@@ -177,7 +283,6 @@ public class CustomCapeModule extends Module {
                         () -> {
                             PlayerCustomizationManager.setMyCape(f);
                             ChatNotifier.send("§a[Cape] 披风已设为: §e" + f, NotificationType.SUCCESS);
-                            renderCapeUI(panel);
                         },
                         null,
                         () -> f.equals(PlayerCustomizationManager.getMyCape())
@@ -192,7 +297,6 @@ public class CustomCapeModule extends Module {
                 (btn, click) -> {
                     PlayerCustomizationManager.setMyCape(null);
                     ChatNotifier.send("§e[Cape] 已恢复原版", NotificationType.INFO);
-                    renderCapeUI(panel);
                 }, null, () -> false));
     }
 

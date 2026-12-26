@@ -1,0 +1,220 @@
+package me.cookie.kwrg.render.cape;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
+
+public final class WaveyCapeRenderer {
+
+    private static final int PART_COUNT = WaveyCapeSimulation.PART_COUNT;
+    private static final float CAPE_WIDTH = 10.0F / 16.0F;
+    private static final float CAPE_HEIGHT = 1.0F;
+    private static final float CAPE_DEPTH = 1.0F / 16.0F;
+    private static final float TEXEL_U = 1.0F / 64.0F;
+    private static final float TEXEL_V = 1.0F / 32.0F;
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    private WaveyCapeRenderer() {
+    }
+
+    public static void render(PoseStack poseStack, VertexConsumer consumer, int light, int color, WaveyCapeRenderData data) {
+        boolean blocky = data.style() == WaveyCapeStyle.BLOCKY;
+        Scratch scratch = SCRATCH.get();
+        Matrix4f[] matrices = scratch.matrices;
+        Vector3f[] frontNormals = scratch.frontNormals;
+        Vector3f[] backNormals = scratch.backNormals;
+        buildTransforms(poseStack.last().pose(), data, scratch);
+        for (int part = 0; part < PART_COUNT; part++) {
+            int previousIndex = blocky ? part : Math.max(part - 1, 0);
+            float bottom = part * CAPE_HEIGHT / PART_COUNT;
+            float top = (part + 1) * CAPE_HEIGHT / PART_COUNT;
+            normal(scratch, matrices[previousIndex], matrices[previousIndex], matrices[part],
+                    CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH,
+                    -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH,
+                    CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, frontNormals[part]);
+            normal(scratch, matrices[previousIndex], matrices[previousIndex], matrices[part],
+                    -CAPE_WIDTH / 2.0F, bottom, 0.0F,
+                    CAPE_WIDTH / 2.0F, bottom, 0.0F,
+                    -CAPE_WIDTH / 2.0F, top, 0.0F, backNormals[part]);
+        }
+        Vector3f normalOut = scratch.tempNormal;
+        for (int part = 0; part < PART_COUNT; part++) {
+            Matrix4f current = matrices[part];
+            // Smooth shares edges and normals. Each block instead has two end caps and flat faces.
+            int previousIndex = blocky ? part : Math.max(part - 1, 0);
+            int nextIndex = blocky ? part : Math.min(part + 1, PART_COUNT - 1);
+            Matrix4f previous = matrices[previousIndex];
+            float bottom = part * CAPE_HEIGHT / PART_COUNT;
+            float top = (part + 1) * CAPE_HEIGHT / PART_COUNT;
+            if (blocky || part == 0) {
+                endCap(scratch, consumer, current, bottom, false, light, color);
+            }
+            if (blocky || part == PART_COUNT - 1) {
+                endCap(scratch, consumer, current, top, true, light, color);
+            }
+            float minU = 0.0F;
+            float maxU = TEXEL_U;
+            float minV = TEXEL_V * (part + 1);
+            float maxV = minV + TEXEL_V;
+            normal(scratch, current, current, previous,
+                    -CAPE_WIDTH / 2.0F, top, 0.0F,
+                    -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH,
+                    -CAPE_WIDTH / 2.0F, bottom, 0.0F, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, color, normalOut);
+            minU = 11.0F * TEXEL_U;
+            maxU = 12.0F * TEXEL_U;
+            normal(scratch, current, current, previous,
+                    CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH,
+                    CAPE_WIDTH / 2.0F, top, 0.0F,
+                    CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, color, normalOut);
+            minU = TEXEL_U;
+            maxU = 11.0F * TEXEL_U;
+            average(frontNormals[part], frontNormals[previousIndex], normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, color, normalOut);
+            average(frontNormals[part], frontNormals[nextIndex], normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, color, normalOut);
+            minU = 12.0F * TEXEL_U;
+            maxU = 22.0F * TEXEL_U;
+            average(backNormals[part], backNormals[previousIndex], normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, color, normalOut);
+            average(backNormals[part], backNormals[nextIndex], normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, color, normalOut);
+        }
+    }
+
+    private static void endCap(Scratch scratch, VertexConsumer consumer, Matrix4f matrix, float y, boolean lower, int light, int color) {
+        // Vanilla reserves row zero for both ends, independent of the segment's side texture.
+        float minU = (lower ? 11 : 1) * TEXEL_U;
+        float maxU = minU + 10 * TEXEL_U;
+        float z0 = lower ? -CAPE_DEPTH : 0;
+        float z1 = lower ? 0 : -CAPE_DEPTH;
+        float v0 = lower ? TEXEL_V : 0;
+        float v1 = lower ? 0 : TEXEL_V;
+        float half = CAPE_WIDTH / 2;
+        Vector3f n = scratch.tempNormal;
+        normal(scratch, matrix, matrix, matrix, half, y, z0, -half, y, z0, half, y, z1, n);
+        vertex(consumer, matrix, half, y, z0, maxU, v0, light, color, n);
+        vertex(consumer, matrix, -half, y, z0, minU, v0, light, color, n);
+        vertex(consumer, matrix, -half, y, z1, minU, v1, light, color, n);
+        vertex(consumer, matrix, half, y, z1, maxU, v1, light, color, n);
+    }
+
+    private static void buildTransforms(Matrix4f pose, WaveyCapeRenderData data, Scratch scratch) {
+        Matrix4f root = scratch.root.set(pose).translate(0, 0, 0.125F)
+                .rotateX((float) Math.toRadians(6)).rotateY((float) Math.PI);
+        float height = CAPE_HEIGHT / PART_COUNT;
+        float center = -CAPE_DEPTH / 2;
+        Vector3f hinge = scratch.hinge.set(0, 0, center);
+        for (int part = 0; part < PART_COUNT; part++) {
+            float back = Math.min(0, data.x(part + 1)) - Math.min(0, data.x(part));
+            float down = data.y(part) - data.y(part + 1);
+            float wind = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs());
+            float pitch = (float) (Math.atan2(back, down) - Math.toRadians(wind));
+            // Shear laterally so both ends of a hinge stay parallel to the shoulders.
+            float side = Math.clamp(data.z(part + 1) - data.z(part), -0.99F, 0.99F);
+            float length = (float) Math.sqrt(1.0F - side * side);
+            Matrix4f link = scratch.link.translation(hinge).rotateX(pitch)
+                    .mul(scratch.shear.identity().m10(side).m11(length))
+                    .translate(0, -part * height, -center);
+            root.mul(link, scratch.matrices[part]);
+            // Start the next block exactly at this one's end, including its wind displacement.
+            link.transformPosition(0, (part + 1) * height, center, hinge);
+        }
+    }
+
+    private static float naturalWindSwing(int part, boolean underwater, boolean waves, double windTimeMs) {
+        if (!waves) {
+            return 0.0F;
+        }
+        double windPhase = (windTimeMs / (underwater ? 9.0 : 3.0)) % 360.0;
+        float relativePart = (float) (part + 1) / PART_COUNT;
+        return (float) (Math.sin(Math.toRadians(relativePart * 360.0 - windPhase)) * 3.0);
+    }
+
+    private static void vertex(VertexConsumer consumer, Matrix4f matrix, float x, float y, float z, float u, float v, int light, int color, Vector3f normal) {
+        consumer.addVertex(matrix, x, y, z)
+                .setColor(color)
+                .setUv(u, v)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(light)
+                .setNormal(normal.x, normal.y, normal.z);
+    }
+
+    private static void average(Vector3f first, Vector3f second, Vector3f output) {
+        output.set(first).add(second);
+        if (output.lengthSquared() > 1.0E-12F) {
+            output.normalize();
+        } else {
+            output.set(first);
+        }
+    }
+
+    private static void normal(Scratch scratch, Matrix4f firstMatrix, Matrix4f secondMatrix, Matrix4f thirdMatrix,
+                               float x1, float y1, float z1,
+                               float x2, float y2, float z2,
+                               float x3, float y3, float z3,
+                               Vector3f output) {
+        Vector4f first = scratch.first.set(x1, y1, z1, 1.0F);
+        Vector4f second = scratch.second.set(x2, y2, z2, 1.0F);
+        Vector4f third = scratch.third.set(x3, y3, z3, 1.0F);
+        firstMatrix.transform(first);
+        secondMatrix.transform(second);
+        thirdMatrix.transform(third);
+        float abx = second.x - first.x;
+        float aby = second.y - first.y;
+        float abz = second.z - first.z;
+        float acx = third.x - first.x;
+        float acy = third.y - first.y;
+        float acz = third.z - first.z;
+        float nx = aby * acz - abz * acy;
+        float ny = abz * acx - abx * acz;
+        float nz = abx * acy - aby * acx;
+        float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (length > 0.0F) {
+            nx /= length;
+            ny /= length;
+            nz /= length;
+        } else {
+            nx = 0.0F;
+            ny = 0.0F;
+            nz = 0.0F;
+        }
+        output.set(nx, ny, nz);
+    }
+
+    private static final class Scratch {
+        private final Matrix4f root = new Matrix4f();
+        private final Matrix4f link = new Matrix4f();
+        private final Matrix4f shear = new Matrix4f();
+        private final Vector3f hinge = new Vector3f();
+        private final Matrix4f[] matrices = new Matrix4f[PART_COUNT];
+        private final Vector3f[] frontNormals = new Vector3f[PART_COUNT];
+        private final Vector3f[] backNormals = new Vector3f[PART_COUNT];
+        private final Vector4f first = new Vector4f();
+        private final Vector4f second = new Vector4f();
+        private final Vector4f third = new Vector4f();
+        private final Vector3f tempNormal = new Vector3f();
+
+        private Scratch() {
+            for (int i = 0; i < PART_COUNT; i++) {
+                matrices[i] = new Matrix4f();
+                frontNormals[i] = new Vector3f();
+                backNormals[i] = new Vector3f();
+            }
+        }
+    }
+}

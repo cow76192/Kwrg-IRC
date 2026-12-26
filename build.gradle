@@ -94,8 +94,17 @@ tasks.register('checkGuiInput', JavaExec) {
 	}
 }
 
+tasks.register('checkWaveyCape', JavaExec) {
+	dependsOn tasks.named('guiTestClasses')
+	classpath = sourceSets.guiTest.runtimeClasspath
+	mainClass = 'me.cookie.kwrg.render.cape.WaveyCapeCheck'
+	systemProperty 'java.awt.headless', 'true'
+	workingDir = layout.buildDirectory.dir('capeTest').get().asFile
+	doFirst { workingDir.mkdirs() }
+}
+
 tasks.named('check') {
-	dependsOn tasks.named('checkGuiInput')
+	dependsOn tasks.named('checkGuiInput'), tasks.named('checkWaveyCape')
 }
 
 // Local regression checks are optional and are not distributed with the project.
