@@ -55,6 +55,39 @@ java {
 	targetCompatibility = JavaVersion.VERSION_25
 }
 
+// Plain Java regression suite. Keep the client classes off the server/main classpath.
+def compileBroadcastTest = tasks.register('compileBroadcastTest', JavaCompile) {
+    dependsOn tasks.named('compileClientJava')
+    source = files('tools/BroadcastPartyTest.java')
+    classpath = sourceSets.client.output.classesDirs
+    destinationDirectory = layout.buildDirectory.dir('classes/broadcastTest')
+    options.encoding = 'UTF-8'
+}
+
+def broadcastTest = tasks.register('broadcastTest', JavaExec) {
+    classpath = sourceSets.client.output.classesDirs + files(compileBroadcastTest)
+    mainClass = 'me.cookie.kwrg.irc.manager.BroadcastPartyTest'
+    enableAssertions = true
+}
+
+def compileChatFeatureTest = tasks.register('compileChatFeatureTest', JavaCompile) {
+    dependsOn tasks.named('compileClientJava')
+    source = files('tools/ChatFeatureTest.java', 'tools/BroadcastManagerTest.java')
+    classpath = sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('classes/chatFeatureTest')
+    options.encoding = 'UTF-8'
+}
+
+def chatFeatureTest = tasks.register('chatFeatureTest', JavaExec) {
+    classpath = sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath + files(compileChatFeatureTest)
+    mainClass = 'me.cookie.kwrg.irc.ChatFeatureTest'
+    enableAssertions = true
+}
+
+tasks.named('test') {
+    dependsOn broadcastTest, chatFeatureTest
+}
+
 def windowHelper = file('src/client/resources/assets/kwrg/window/window-capture.exe')
 
 tasks.register('buildWindowHelper', Exec) {

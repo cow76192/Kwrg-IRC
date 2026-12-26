@@ -3,6 +3,7 @@ package me.cookie.kwrg.util;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.manager.WaypointManager;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -62,12 +63,9 @@ public class ChatNotifier {
         List<UrlRange> ranges = new ArrayList<>();
         matcher.reset();
         while (matcher.find()) {
-            String rawUrl = matcher.group();
-            String cleanUrl = rawUrl.replaceAll("§[0-9a-fk-or]", "").trim();
-            try {
-                URI uri = URI.create(cleanUrl);
-                ranges.add(new UrlRange(matcher.start(), matcher.end(), cleanUrl, uri));
-            } catch (Exception ignored) {
+            UrlRange range = extractUrlRange(fullText, matcher.start(), matcher.end());
+            if (range != null) {
+                ranges.add(range);
             }
         }
 
@@ -88,6 +86,7 @@ public class ChatNotifier {
 
         for (StyledPart part : parts) {
             Style baseStyle = part.style();
+            Style activeStyle = baseStyle;
             String text = part.text();
             int textLen = text.length();
             int partStart = globalIndex;
@@ -111,11 +110,14 @@ public class ChatNotifier {
                     int subLength = subEndInGlobal - currentGlobal;
                     String slice = text.substring(localOffset, localOffset + subLength);
 
-                    Style urlStyle = baseStyle
-                            .withClickEvent(new ClickEvent.OpenUrl(activeRange.uri()))
-                            .withHoverEvent(new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + activeRange.cleanUrl())));
+                    Style sliceStyle = activeStyle.getClickEvent() == null
+                            ? activeStyle
+                                    .withClickEvent(new ClickEvent.OpenUrl(activeRange.uri()))
+                                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + activeRange.cleanUrl())))
+                            : activeStyle;
 
-                    root.append(Component.literal(slice).setStyle(urlStyle));
+                    root.append(Component.literal(slice).setStyle(sliceStyle));
+                    activeStyle = advanceLegacyStyle(activeStyle, baseStyle, slice);
                     localOffset += subLength;
                 } else {
                     int nextUrlStart = partEnd;
@@ -127,13 +129,86 @@ public class ChatNotifier {
                     int subLength = nextUrlStart - currentGlobal;
                     String slice = text.substring(localOffset, localOffset + subLength);
 
-                    root.append(Component.literal(slice).setStyle(baseStyle));
+                    root.append(Component.literal(slice).setStyle(activeStyle));
+                    activeStyle = advanceLegacyStyle(activeStyle, baseStyle, slice);
                     localOffset += subLength;
                 }
             }
         }
 
         return root;
+    }
+
+    private static UrlRange extractUrlRange(String text, int start, int rawEnd) {
+        int end = trimUrlEnd(text, start, rawEnd);
+        UrlRange range = tryCreateUrlRange(text, start, end);
+        if (range != null) return range;
+
+        int schemeEnd = text.indexOf("://", start);
+        if (schemeEnd < 0 || schemeEnd + 3 >= end) return null;
+        int hostStart = schemeEnd + 3;
+        for (char delimiter : new char[]{'[', '('}) {
+            for (int i = hostStart; i < end; i++) {
+                if (text.charAt(i) == delimiter && (delimiter != '[' || i > hostStart)) {
+                    int candidateEnd = trimUrlEnd(text, start, i);
+                    range = tryCreateUrlRange(text, start, candidateEnd);
+                    if (range != null) return range;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static UrlRange tryCreateUrlRange(String text, int start, int end) {
+        if (end <= start) return null;
+        String cleanUrl = text.substring(start, end);
+        try {
+            URI uri = URI.create(cleanUrl);
+            if (uri.getScheme() == null || uri.getHost() == null || uri.getHost().isBlank()) return null;
+            return new UrlRange(start, end, cleanUrl, uri);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static int trimUrlEnd(String text, int start, int end) {
+        while (end > start) {
+            char last = text.charAt(end - 1);
+            if (last == '.' || last == ',' || last == ';' || last == ':' || last == '!'
+                    || last == '?' || last == '\'' || last == '"' || last == '(' || last == '[') {
+                end--;
+                continue;
+            }
+            if (last == ')' && countChar(text, start, end, ')') > countChar(text, start, end, '(')) {
+                end--;
+                continue;
+            }
+            if (last == ']' && countChar(text, start, end, ']') > countChar(text, start, end, '[')) {
+                end--;
+                continue;
+            }
+            break;
+        }
+        return end;
+    }
+
+    private static int countChar(String text, int start, int end, char target) {
+        int count = 0;
+        for (int i = start; i < end; i++) {
+            if (text.charAt(i) == target) count++;
+        }
+        return count;
+    }
+
+    private static Style advanceLegacyStyle(Style current, Style base, String slice) {
+        Style result = current;
+        for (int i = 0; i < slice.length() - 1; i++) {
+            if (slice.charAt(i) != '§') continue;
+            ChatFormatting fmt = ChatFormatting.getByCode(slice.charAt(++i));
+            if (fmt == null) continue;
+            result = fmt == ChatFormatting.RESET ? base : result.applyLegacyFormat(fmt);
+        }
+        return result;
     }
 
     public static void send(String message, NotificationType type) {
@@ -232,20 +307,27 @@ public class ChatNotifier {
     private static final Queue<List<AnimatedSegment>> PENDING_ANIMATIONS = new ConcurrentLinkedQueue<>();
     private static final java.util.Map<net.minecraft.client.multiplayer.chat.GuiMessage, List<AnimatedSegment>> ACTIVE_ANIMATIONS = new java.util.concurrent.ConcurrentHashMap<>();
 
+    public static Component buildSegmentsComponent(List<AnimatedSegment> segments) {
+        MutableComponent root = Component.empty();
+        if (segments == null || segments.isEmpty()) return root;
+        for (AnimatedSegment seg : segments) {
+            root.append(buildSegment(seg));
+        }
+        return parseUrls(root);
+    }
+
     public static void sendAnimatedInChatScreen(List<AnimatedSegment> segments) {
         if (segments == null || segments.isEmpty()) return;
 
-        MutableComponent root = Component.empty();
         boolean hasAnimation = false;
-
         for (AnimatedSegment seg : segments) {
-            root.append(buildSegment(seg));
             if (!seg.isRaw() && ColorUtil.isAnimatedStyle(seg.styleConfig())) {
                 hasAnimation = true;
+                break;
             }
         }
 
-        Component parsed = parseUrls(root);
+        Component parsed = buildSegmentsComponent(segments);
 
         if (hasAnimation) {
             PENDING_ANIMATIONS.offer(segments);
@@ -269,11 +351,7 @@ public class ChatNotifier {
         List<AnimatedSegment> segs = ACTIVE_ANIMATIONS.get(msg);
         if (segs == null) return null;
 
-        MutableComponent root = Component.empty();
-        for (AnimatedSegment seg : segs) {
-            root.append(buildSegment(seg));
-        }
-        return parseUrls(root);
+        return buildSegmentsComponent(segs);
     }
 
     public static void updateMessageBinding(net.minecraft.client.multiplayer.chat.GuiMessage oldMsg, net.minecraft.client.multiplayer.chat.GuiMessage newMsg) {
@@ -297,7 +375,7 @@ public class ChatNotifier {
         if (chatScale <= 0.0) chatScale = 1.0;
 
         int chatWidth = net.minecraft.client.gui.components.ChatComponent.getWidth(chatWidthOpt);
-        return net.minecraft.util.Mth.ceil((float) chatWidth / (float) chatScale);
+        return net.minecraft.util.Mth.floor((double) chatWidth / chatScale);
     }
 
     public static boolean hasAnimation(net.minecraft.client.multiplayer.chat.GuiMessage msg) {
