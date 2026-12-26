@@ -21,7 +21,7 @@ public final class WaveyCapeRenderer {
     private WaveyCapeRenderer() {
     }
 
-    public static void render(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data) {
+    public static void render(PoseStack poseStack, VertexConsumer consumer, int light, int color, WaveyCapeRenderData data) {
         float partialTick = data.partialTick();
         boolean blocky = data.style() == WaveyCapeStyle.BLOCKY;
         Scratch scratch = SCRATCH.get();
@@ -56,10 +56,10 @@ public final class WaveyCapeRenderer {
             float bottom = part * CAPE_HEIGHT / PART_COUNT;
             float top = (part + 1) * CAPE_HEIGHT / PART_COUNT;
             if (blocky || part == 0) {
-                endCap(scratch, consumer, current, bottom, false, light);
+                endCap(scratch, consumer, current, bottom, false, light, color);
             }
             if (blocky || part == PART_COUNT - 1) {
-                endCap(scratch, consumer, current, top, true, light);
+                endCap(scratch, consumer, current, top, true, light, color);
             }
             float minU = 0.0F;
             float maxU = TEXEL_U;
@@ -69,40 +69,40 @@ public final class WaveyCapeRenderer {
                     -CAPE_WIDTH / 2.0F, top, 0.0F,
                     -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH,
                     -CAPE_WIDTH / 2.0F, bottom, 0.0F, normalOut);
-            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, normalOut);
-            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, normalOut);
-            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, normalOut);
-            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, color, normalOut);
             minU = 11.0F * TEXEL_U;
             maxU = 12.0F * TEXEL_U;
             normal(scratch, current, current, previous,
                     CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH,
                     CAPE_WIDTH / 2.0F, top, 0.0F,
                     CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, normalOut);
-            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, normalOut);
-            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, normalOut);
-            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, normalOut);
-            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, color, normalOut);
             minU = TEXEL_U;
             maxU = 11.0F * TEXEL_U;
             average(frontNormals[part], frontNormals[previousIndex], normalOut);
-            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, normalOut);
-            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, color, normalOut);
             average(frontNormals[part], frontNormals[nextIndex], normalOut);
-            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, normalOut);
-            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, color, normalOut);
             minU = 12.0F * TEXEL_U;
             maxU = 22.0F * TEXEL_U;
             average(backNormals[part], backNormals[previousIndex], normalOut);
-            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, normalOut);
-            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, normalOut);
+            vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, color, normalOut);
+            vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, color, normalOut);
             average(backNormals[part], backNormals[nextIndex], normalOut);
-            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, normalOut);
-            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, normalOut);
+            vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, color, normalOut);
+            vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, color, normalOut);
         }
     }
 
-    private static void endCap(Scratch scratch, VertexConsumer consumer, Matrix4f matrix, float y, boolean lower, int light) {
+    private static void endCap(Scratch scratch, VertexConsumer consumer, Matrix4f matrix, float y, boolean lower, int light, int color) {
         // Vanilla reserves row zero for both ends, independent of the segment's side texture.
         float minU = (lower ? 11 : 1) * TEXEL_U;
         float maxU = minU + 10 * TEXEL_U;
@@ -113,10 +113,10 @@ public final class WaveyCapeRenderer {
         float half = CAPE_WIDTH / 2;
         Vector3f n = scratch.tempNormal;
         normal(scratch, matrix, matrix, matrix, half, y, z0, -half, y, z0, half, y, z1, n);
-        vertex(consumer, matrix, half, y, z0, maxU, v0, light, n);
-        vertex(consumer, matrix, -half, y, z0, minU, v0, light, n);
-        vertex(consumer, matrix, -half, y, z1, minU, v1, light, n);
-        vertex(consumer, matrix, half, y, z1, maxU, v1, light, n);
+        vertex(consumer, matrix, half, y, z0, maxU, v0, light, color, n);
+        vertex(consumer, matrix, -half, y, z0, minU, v0, light, color, n);
+        vertex(consumer, matrix, -half, y, z1, minU, v1, light, color, n);
+        vertex(consumer, matrix, half, y, z1, maxU, v1, light, color, n);
     }
 
     private static void applySimulationTransform(PoseStack poseStack, WaveyCapeRenderData data, float delta, int part) {
@@ -157,9 +157,9 @@ public final class WaveyCapeRenderer {
         return (float) (Math.sin(Math.toRadians(relativePart * 360.0 - windPhase)) * 3.0);
     }
 
-    private static void vertex(VertexConsumer consumer, Matrix4f matrix, float x, float y, float z, float u, float v, int light, Vector3f normal) {
+    private static void vertex(VertexConsumer consumer, Matrix4f matrix, float x, float y, float z, float u, float v, int light, int color, Vector3f normal) {
         consumer.addVertex(matrix, x, y, z)
-                .setColor(255, 255, 255, 255)
+                .setColor(color)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(light)

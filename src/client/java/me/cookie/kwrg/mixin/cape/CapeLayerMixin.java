@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.resources.model.EquipmentClientInfo;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.player.PlayerSkin;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,46 +38,56 @@ public abstract class CapeLayerMixin {
             return;
         }
         RenderType customType = avatarState.kwrg$getCustomCape();
-        if (customType != null) {
-            PlayerSkin skin = state.skin;
-            if (skin != null && skin.body() != null) {
+        PlayerSkin skin = state.skin;
+        WaveyCapeRenderData wavey = avatarState.kwrg$getWaveyCape();
+        if (wavey == null) {
+            // Only vanilla's submit path requires a non-null cape texture for a custom cape.
+            if (customType != null && skin != null && skin.body() != null) {
                 if (skin.cape() == null) {
                     state.skin = new PlayerSkin(skin.body(), skin.body(), skin.elytra(), skin.model(), skin.secure());
                 }
                 state.showCape = true;
                 kwrg$pendingCustomType.set(customType);
             }
-        }
-
-        WaveyCapeRenderData wavey = avatarState.kwrg$getWaveyCape();
-        if (wavey == null) {
             return;
         }
-        PlayerSkin skin = state.skin;
-        if (skin == null || skin.cape() == null) {
+        if (state.isInvisible || (customType == null && (!state.showCape || skin == null || skin.cape() == null))) {
             return;
         }
         ItemStack chest = state.chestEquipment;
         RenderType renderType = customType != null ? customType : RenderTypes.entitySolid(skin.cape().texturePath());
-        kwrg$pendingCustomType.remove();
         poseStack.pushPose();
         try {
+            // Vanilla offsets the layer for armor before applying model-space transforms.
+            if (WaveyCapeManager.hasEquipmentLayer(chest, EquipmentClientInfo.LayerType.HUMANOID)) {
+                poseStack.translate(0.0F, -0.053125F, 0.06875F);
+            }
             CapeLayer layer = (CapeLayer) (Object) this;
             PlayerModel parentModel = layer.getParentModel();
             parentModel.root().translateAndRotate(poseStack);
             parentModel.body.translateAndRotate(poseStack);
-            if (WaveyCapeManager.hasEquipmentLayer(chest, EquipmentClientInfo.LayerType.HUMANOID)) {
-                poseStack.translate(0.0F, -0.053125F, 0.06875F);
+            kwrg$submitWavey(submitNodeCollector, poseStack, renderType, wavey, lightCoords, -1);
+            // submitCustomGeometry does not create the extra outline pass that submitModel does.
+            if (state.outlineColor != 0) {
+                RenderType outline = renderType.outline().orElse(null);
+                if (outline != null) {
+                    kwrg$submitWavey(submitNodeCollector, poseStack, outline, wavey, LightCoordsUtil.FULL_BRIGHT, state.outlineColor);
+                }
             }
-            submitNodeCollector.submitCustomGeometry(poseStack, renderType, (pose, vertexConsumer) -> {
-                PoseStack sharedPoseStack = new PoseStack();
-                sharedPoseStack.last().set(pose);
-                WaveyCapeRenderer.render(sharedPoseStack, vertexConsumer, lightCoords, wavey);
-            });
         } finally {
             poseStack.popPose();
         }
         ci.cancel();
+    }
+
+    @Unique
+    private static void kwrg$submitWavey(SubmitNodeCollector collector, PoseStack stack, RenderType type,
+                                         WaveyCapeRenderData wavey, int light, int color) {
+        collector.submitCustomGeometry(stack, type, (pose, vertices) -> {
+            PoseStack copy = new PoseStack();
+            copy.last().set(pose);
+            WaveyCapeRenderer.render(copy, vertices, light, color, wavey);
+        });
     }
 
     @Inject(method = "submit", at = @At("RETURN"))

@@ -27,6 +27,8 @@ public final class WaveyCapeCheck {
             int quads = style == WaveyCapeStyle.SMOOTH ? PART_COUNT * 4 + 2 : PART_COUNT * 6;
             require(mesh.vertices.size() == quads * 4 && mesh.normals.size() == quads * 4, "missing cape faces");
             mesh.checkNormals();
+            Mesh outline = render(frame, 0.1F, 0xFF48A1CE);
+            require(mesh.vertices.equals(outline.vertices), "glowing outline differs from cape");
             cape.step(new WaveyCapeSimulation.TickInput(2, 1, 0, 25, false, 0));
             require(mesh.vertices.equals(render(frame, 0.1F).vertices), "deferred geometry read live simulation");
         }
@@ -80,12 +82,18 @@ public final class WaveyCapeCheck {
     }
 
     private static Mesh render(WaveyCapeRenderData frame, float scale) {
+        return render(frame, scale, -1);
+    }
+
+    private static Mesh render(WaveyCapeRenderData frame, float scale, int color) {
         PoseStack pose = new PoseStack();
         pose.scale(scale, scale, scale);
         PoseStack.Pose initial = pose.last();
         Mesh mesh = new Mesh();
-        WaveyCapeRenderer.render(pose, mesh, 0, frame);
+        WaveyCapeRenderer.render(pose, mesh, 0, color, frame);
         require(pose.last() == initial, "unbalanced pose stack");
+        require(mesh.colors.size() == mesh.vertices.size() && mesh.colors.stream().allMatch(c -> c == color),
+                "wrong cape or outline tint");
         return mesh;
     }
 
@@ -97,6 +105,7 @@ public final class WaveyCapeCheck {
         final List<Vector3f> vertices = new ArrayList<>();
         final List<Vector3f> normals = new ArrayList<>();
         final List<Float> v = new ArrayList<>();
+        final List<Integer> colors = new ArrayList<>();
 
         void checkNormals() {
             for (int i = 0; i < vertices.size(); i += 4) {
@@ -120,7 +129,7 @@ public final class WaveyCapeCheck {
             return this;
         }
         public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
-        public VertexConsumer setColor(int color) { return this; }
+        public VertexConsumer setColor(int color) { colors.add(color); return this; }
         public VertexConsumer setUv(float u, float v) { this.v.add(v); return this; }
         public VertexConsumer setUv1(int u, int v) { return this; }
         public VertexConsumer setUv2(int u, int v) { return this; }
