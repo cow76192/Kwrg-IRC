@@ -53,15 +53,7 @@ public final class WaveyCapeManager {
                 continue;
             }
             UUID id = player.getUUID();
-            WaveyCapeSimulation simulation = SIMULATIONS.get(id);
-            if (simulation == null) {
-                simulation = new WaveyCapeSimulation();
-                SIMULATIONS.put(id, simulation);
-                simulation.applyMovement(1.0F, 1.0F, 0.0F);
-                for (int i = 0; i < 5; i++) {
-                    step(simulation, player, settings);
-                }
-            }
+            WaveyCapeSimulation simulation = SIMULATIONS.computeIfAbsent(id, ignored -> new WaveyCapeSimulation());
             step(simulation, player, settings);
             active.add(id);
         }

@@ -3,12 +3,6 @@ package me.cookie.kwrg.render.cape;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
-import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.PartPose;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.CubeListBuilder;
-import net.minecraft.client.model.geom.builders.MeshDefinition;
-import net.minecraft.client.model.geom.builders.PartDefinition;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -22,7 +16,6 @@ public final class WaveyCapeRenderer {
     private static final float CAPE_DEPTH = 1.0F / 16.0F;
     private static final float TEXEL_U = 1.0F / 64.0F;
     private static final float TEXEL_V = 1.0F / 32.0F;
-    private static final ModelPart[] BLOCKY_PARTS = buildBlockyParts();
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
     private WaveyCapeRenderer() {
@@ -30,22 +23,7 @@ public final class WaveyCapeRenderer {
 
     public static void render(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data) {
         float partialTick = data.partialTick();
-        if (data.style() == WaveyCapeStyle.BLOCKY) {
-            renderBlocky(poseStack, consumer, light, data, partialTick);
-        } else {
-            renderSmooth(poseStack, consumer, light, data, partialTick);
-        }
-    }
-
-    private static void renderBlocky(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data, float partialTick) {
-        for (int part = 0; part < PART_COUNT; part++) {
-            applySimulationTransform(poseStack, data, partialTick, part);
-            BLOCKY_PARTS[part].render(poseStack, consumer, light, OverlayTexture.NO_OVERLAY);
-            poseStack.popPose();
-        }
-    }
-
-    private static void renderSmooth(PoseStack poseStack, VertexConsumer consumer, int light, WaveyCapeRenderData data, float partialTick) {
+        boolean blocky = data.style() == WaveyCapeStyle.BLOCKY;
         Scratch scratch = SCRATCH.get();
         Matrix4f[] matrices = scratch.matrices;
         Vector3f[] frontNormals = scratch.frontNormals;
@@ -56,7 +34,7 @@ public final class WaveyCapeRenderer {
             poseStack.popPose();
         }
         for (int part = 0; part < PART_COUNT; part++) {
-            int previousIndex = Math.max(part - 1, 0);
+            int previousIndex = blocky ? part : Math.max(part - 1, 0);
             float bottom = part * CAPE_HEIGHT / PART_COUNT;
             float top = (part + 1) * CAPE_HEIGHT / PART_COUNT;
             normal(scratch, matrices[previousIndex], matrices[previousIndex], matrices[part],
@@ -71,37 +49,17 @@ public final class WaveyCapeRenderer {
         Vector3f normalOut = scratch.tempNormal;
         for (int part = 0; part < PART_COUNT; part++) {
             Matrix4f current = matrices[part];
-            int previousIndex = Math.max(part - 1, 0);
+            // Smooth shares edges and normals. Each block instead has two end caps and flat faces.
+            int previousIndex = blocky ? part : Math.max(part - 1, 0);
+            int nextIndex = blocky ? part : Math.min(part + 1, PART_COUNT - 1);
             Matrix4f previous = matrices[previousIndex];
             float bottom = part * CAPE_HEIGHT / PART_COUNT;
             float top = (part + 1) * CAPE_HEIGHT / PART_COUNT;
-            if (part == 0) {
-                float minU = TEXEL_U;
-                float maxU = 11.0F * TEXEL_U;
-                float minV = 0.0F;
-                float maxV = TEXEL_V;
-                normal(scratch, matrices[0], matrices[0], matrices[0],
-                        CAPE_WIDTH / 2.0F, 0.0F, 0.0F,
-                        CAPE_WIDTH / 2.0F, 0.0F, CAPE_DEPTH,
-                        -CAPE_WIDTH / 2.0F, 0.0F, 0.0F, normalOut);
-                vertex(consumer, matrices[0], CAPE_WIDTH / 2.0F, 0.0F, 0.0F, maxU, maxV, light, normalOut);
-                vertex(consumer, matrices[0], -CAPE_WIDTH / 2.0F, 0.0F, 0.0F, minU, maxV, light, normalOut);
-                vertex(consumer, matrices[0], -CAPE_WIDTH / 2.0F, 0.0F, -CAPE_DEPTH, minU, minV, light, normalOut);
-                vertex(consumer, matrices[0], CAPE_WIDTH / 2.0F, 0.0F, -CAPE_DEPTH, maxU, minV, light, normalOut);
+            if (blocky || part == 0) {
+                endCap(scratch, consumer, current, bottom, false, light);
             }
-            if (part == PART_COUNT - 1) {
-                float minU = 11.0F * TEXEL_U;
-                float maxU = 21.0F * TEXEL_U;
-                float minV = 0.0F;
-                float maxV = TEXEL_V;
-                normal(scratch, matrices[part], matrices[part], matrices[part],
-                        CAPE_WIDTH / 2.0F, CAPE_HEIGHT, -CAPE_DEPTH,
-                        -CAPE_WIDTH / 2.0F, CAPE_HEIGHT, -CAPE_DEPTH,
-                        CAPE_WIDTH / 2.0F, CAPE_HEIGHT, 0.0F, normalOut);
-                vertex(consumer, matrices[part], CAPE_WIDTH / 2.0F, CAPE_HEIGHT, -CAPE_DEPTH, maxU, minV, light, normalOut);
-                vertex(consumer, matrices[part], -CAPE_WIDTH / 2.0F, CAPE_HEIGHT, -CAPE_DEPTH, minU, minV, light, normalOut);
-                vertex(consumer, matrices[part], -CAPE_WIDTH / 2.0F, CAPE_HEIGHT, 0.0F, minU, maxV, light, normalOut);
-                vertex(consumer, matrices[part], CAPE_WIDTH / 2.0F, CAPE_HEIGHT, 0.0F, maxU, maxV, light, normalOut);
+            if (blocky || part == PART_COUNT - 1) {
+                endCap(scratch, consumer, current, top, true, light);
             }
             float minU = 0.0F;
             float maxU = TEXEL_U;
@@ -130,7 +88,7 @@ public final class WaveyCapeRenderer {
             average(frontNormals[part], frontNormals[previousIndex], normalOut);
             vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, maxU, minV, light, normalOut);
             vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, -CAPE_DEPTH, minU, minV, light, normalOut);
-            average(frontNormals[part], frontNormals[Math.min(part + 1, PART_COUNT - 1)], normalOut);
+            average(frontNormals[part], frontNormals[nextIndex], normalOut);
             vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, minU, maxV, light, normalOut);
             vertex(consumer, current, CAPE_WIDTH / 2.0F, top, -CAPE_DEPTH, maxU, maxV, light, normalOut);
             minU = 12.0F * TEXEL_U;
@@ -138,21 +96,35 @@ public final class WaveyCapeRenderer {
             average(backNormals[part], backNormals[previousIndex], normalOut);
             vertex(consumer, previous, -CAPE_WIDTH / 2.0F, bottom, 0.0F, maxU, minV, light, normalOut);
             vertex(consumer, previous, CAPE_WIDTH / 2.0F, bottom, 0.0F, minU, minV, light, normalOut);
-            average(backNormals[part], backNormals[Math.min(part + 1, PART_COUNT - 1)], normalOut);
+            average(backNormals[part], backNormals[nextIndex], normalOut);
             vertex(consumer, current, CAPE_WIDTH / 2.0F, top, 0.0F, minU, maxV, light, normalOut);
             vertex(consumer, current, -CAPE_WIDTH / 2.0F, top, 0.0F, maxU, maxV, light, normalOut);
         }
     }
 
+    private static void endCap(Scratch scratch, VertexConsumer consumer, Matrix4f matrix, float y, boolean lower, int light) {
+        // Vanilla reserves row zero for both ends, independent of the segment's side texture.
+        float minU = (lower ? 11 : 1) * TEXEL_U;
+        float maxU = minU + 10 * TEXEL_U;
+        float z0 = lower ? -CAPE_DEPTH : 0;
+        float z1 = lower ? 0 : -CAPE_DEPTH;
+        float v0 = lower ? TEXEL_V : 0;
+        float v1 = lower ? 0 : TEXEL_V;
+        float half = CAPE_WIDTH / 2;
+        Vector3f n = scratch.tempNormal;
+        normal(scratch, matrix, matrix, matrix, half, y, z0, -half, y, z0, half, y, z1, n);
+        vertex(consumer, matrix, half, y, z0, maxU, v0, light, n);
+        vertex(consumer, matrix, -half, y, z0, minU, v0, light, n);
+        vertex(consumer, matrix, -half, y, z1, minU, v1, light, n);
+        vertex(consumer, matrix, half, y, z1, maxU, v1, light, n);
+    }
+
     private static void applySimulationTransform(PoseStack poseStack, WaveyCapeRenderData data, float delta, int part) {
         poseStack.pushPose();
         poseStack.translate(0.0F, 0.0F, 0.125F);
-        float x = data.lerpX(part, delta) - data.lerpX(0, delta);
-        if (x > 0.0F) {
-            x = 0.0F;
-        }
-        float y = data.lerpY(0, delta) - part - data.lerpY(part, delta);
-        float z = data.lerpZ(0, delta) - data.lerpZ(part, delta);
+        float x = Math.min(0.0F, data.lerpX(part, delta));
+        float y = -part - data.lerpY(part, delta);
+        float z = -data.lerpZ(part, delta);
         float partRotation = rotation(data, delta, part);
         float naturalWindSwing = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs());
         poseStack.mulPose(Axis.XP.rotationDegrees(6.0F + naturalWindSwing));
@@ -169,9 +141,9 @@ public final class WaveyCapeRenderer {
         if (part == PART_COUNT - 1) {
             return rotation(data, delta, part - 1);
         }
-        float ax = data.lerpX(part, delta);
+        float ax = Math.min(0.0F, data.lerpX(part, delta));
         float ay = data.lerpY(part, delta);
-        float bx = data.lerpX(part + 1, delta);
+        float bx = Math.min(0.0F, data.lerpX(part + 1, delta));
         float by = data.lerpY(part + 1, delta);
         return (float) (Math.toDegrees(Math.atan2(bx - ax, by - ay)) + 180.0);
     }
@@ -254,19 +226,4 @@ public final class WaveyCapeRenderer {
         }
     }
 
-    private static ModelPart[] buildBlockyParts() {
-        MeshDefinition mesh = new MeshDefinition();
-        PartDefinition root = mesh.getRoot();
-        for (int i = 0; i < PART_COUNT; i++) {
-            root.addOrReplaceChild("wavey_part_" + i,
-                    CubeListBuilder.create().texOffs(0, i).addBox(-5.0F, i, -1.0F, 10.0F, 1.0F, 1.0F, CubeDeformation.NONE, 1.0F, 0.5F),
-                    PartPose.offset(0.0F, 0.0F, 0.0F));
-        }
-        ModelPart baked = root.bake(64, 64);
-        ModelPart[] parts = new ModelPart[PART_COUNT];
-        for (int i = 0; i < PART_COUNT; i++) {
-            parts[i] = baked.getChild("wavey_part_" + i);
-        }
-        return parts;
-    }
 }

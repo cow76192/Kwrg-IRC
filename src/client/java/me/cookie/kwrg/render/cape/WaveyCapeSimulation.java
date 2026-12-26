@@ -13,23 +13,18 @@ public final class WaveyCapeSimulation {
     private static final int MAX_SELF_CLIP_RUNS = 32;
 
     private final Point[] points = new Point[PART_COUNT];
-    private float gravity;
-    private float gravityX;
-    private float gravityY = -1.0F;
     private boolean sneaking;
 
     public WaveyCapeSimulation() {
         for (int i = 0; i < PART_COUNT; i++) {
             Point point = new Point();
-            point.x = -i;
-            point.y = -i;
+            point.prevY = point.y = -i;
             point.locked = i == 0;
             points[i] = point;
         }
     }
 
     public void step(TickInput input) {
-        this.gravity = input.gravity();
         this.sneaking = input.sneaking();
         float moveX = input.moveX();
         float moveY = input.moveY();
@@ -38,20 +33,16 @@ public final class WaveyCapeSimulation {
         float cos = (float) Math.cos(angle);
         float sin = (float) Math.sin(angle);
         // Positive X points into the torso. At full swim the back supports the cape.
-        this.gravityX = sin;
-        this.gravityY = -cos;
-        applyMovement(cos * moveX - sin * moveY, sin * moveX + cos * moveY, moveZ);
-        simulate();
-    }
-
-    public void applyMovement(float moveX, float moveY, float moveZ) {
-        Point anchor = points[0];
-        anchor.prevX = anchor.x;
-        anchor.prevY = anchor.y;
-        anchor.prevZ = anchor.z;
-        anchor.x += moveX;
-        anchor.y += moveY;
-        anchor.z += moveZ;
+        float vertical = moveY + input.gravity() * FIXED_DELTA_SECONDS;
+        // Keep the anchor at the origin instead of accumulating world motion in floats.
+        movePoints(sin * vertical - cos * moveX, -cos * vertical - sin * moveX, -moveZ);
+        preventClipping();
+        preventSelfClipping();
+        applyMotion();
+        preventSelfClipping();
+        // Collision separation may have pushed the shoulder link through the back.
+        preventClipping();
+        constrainSegments();
     }
 
     public boolean isSneaking() {
@@ -70,18 +61,7 @@ public final class WaveyCapeSimulation {
         }
     }
 
-    private void simulate() {
-        applyGravity();
-        preventClipping();
-        preventSelfClipping();
-        applyMotion();
-        preventSelfClipping();
-        constrainSegments();
-    }
-
-    private void applyGravity() {
-        float stepX = gravityX * gravity * FIXED_DELTA_SECONDS;
-        float stepY = gravityY * gravity * FIXED_DELTA_SECONDS;
+    private void movePoints(float stepX, float stepY, float stepZ) {
         for (int i = 1; i < PART_COUNT; i++) {
             Point point = points[i];
             point.prevX = point.x;
@@ -89,6 +69,7 @@ public final class WaveyCapeSimulation {
             point.prevZ = point.z;
             point.x += stepX;
             point.y += stepY;
+            point.z += stepZ;
         }
     }
 
@@ -198,6 +179,11 @@ public final class WaveyCapeSimulation {
             float dx = second.x - first.x;
             float dy = second.y - first.y;
             float dz = second.z - first.z;
+            if (i == 0 && dy >= 0.0F) {
+                // A sudden drop can flip the attachment straight up through the player's head.
+                dx = -1.0F;
+                dy = 0.0F;
+            }
             float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (length < 1.0E-5F) {
                 dx = prevX;
@@ -220,6 +206,11 @@ public final class WaveyCapeSimulation {
                     dx = prevX * MAX_BEND_COS + tx * scale;
                     dy = prevY * MAX_BEND_COS + ty * scale;
                     dz = prevZ * MAX_BEND_COS + tz * scale;
+                    // Near a reversal the tangent is tiny. Don't propagate its rounding error.
+                    float norm = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                    dx /= norm;
+                    dy /= norm;
+                    dz /= norm;
                 } else {
                     dx = prevX;
                     dy = prevY;

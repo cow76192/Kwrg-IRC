@@ -12,6 +12,7 @@ import static me.cookie.kwrg.render.cape.WaveyCapeSimulation.PART_COUNT;
 /** Exercise the same simulation and mesh submission as the client without opening a game window. */
 public final class WaveyCapeCheck {
     public static void main(String[] args) {
+        checkLongRun();
         WaveyCapeSimulation cape = new WaveyCapeSimulation();
         for (int tick = 0; tick < 80; tick++) {
             float swim = Math.clamp((tick - 30) * 10, 0, 90);
@@ -20,17 +21,49 @@ public final class WaveyCapeCheck {
             checkLinks(new WaveyCapeRenderData(cape, WaveyCapeStyle.SMOOTH, false, false, tick + 1, 1));
         }
         for (WaveyCapeStyle style : WaveyCapeStyle.values()) {
+            checkWindAndEndCaps(style);
             WaveyCapeRenderData frame = new WaveyCapeRenderData(cape, style, true, true, 81, 0.25F);
             Mesh mesh = render(frame, 0.1F);
             int quads = style == WaveyCapeStyle.SMOOTH ? PART_COUNT * 4 + 2 : PART_COUNT * 6;
             require(mesh.vertices.size() == quads * 4 && mesh.normals.size() == quads * 4, "missing cape faces");
             mesh.checkNormals();
-            WaveyCapeRenderData next = new WaveyCapeRenderData(cape, style, true, true, 81, 0.26F);
-            require(!mesh.vertices.equals(render(next, 0.1F).vertices), "fractional wind phase lost");
             cape.step(new WaveyCapeSimulation.TickInput(2, 1, 0, 25, false, 0));
             require(mesh.vertices.equals(render(frame, 0.1F).vertices), "deferred geometry read live simulation");
         }
         System.out.println("WaveyCapeCheck passed.");
+    }
+
+    private static void checkLongRun() {
+        WaveyCapeSimulation cape = new WaveyCapeSimulation();
+        for (int tick = 0; tick < 24_000; tick++) {
+            float forward = (float) Math.cos(tick * 0.043) * 0.65F + 0.35F;
+            float vertical = tick % 40 < 12 ? (5.4F - tick % 40) * 0.42F : 0;
+            float sideways = (float) Math.sin(tick * 0.05) * 0.45F;
+            cape.step(new WaveyCapeSimulation.TickInput(forward, vertical, sideways, 25, false, 0));
+            WaveyCapeRenderData frame = new WaveyCapeRenderData(cape, WaveyCapeStyle.SMOOTH, false, false, tick + 1, 1);
+            require(frame.lerpX(0, 1) == 0 && frame.lerpY(0, 1) == 0 && frame.lerpZ(0, 1) == 0, "anchor drift");
+            require(frame.lerpY(1, 1) <= 0 && frame.lerpX(1, 1) <= 0, "shoulder folded into player");
+            checkLinks(frame);
+        }
+    }
+
+    private static void checkWindAndEndCaps(WaveyCapeStyle style) {
+        WaveyCapeSimulation still = new WaveyCapeSimulation();
+        // Both instants lie within the same integer degree of the underwater wind cycle.
+        for (boolean wind : new boolean[]{false, true}) {
+            Mesh a = render(new WaveyCapeRenderData(still, style, wind, true, 81, 0.25F), 1);
+            Mesh b = render(new WaveyCapeRenderData(still, style, wind, true, 81, 0.26F), 1);
+            require(a.vertices.equals(b.vertices) == !wind, "wind must be the only source of motion");
+            int ends = 0;
+            for (int i = 0; i < a.normals.size(); i += 4) {
+                if (Math.abs(a.normals.get(i).y) < 0.9F) continue;
+                ends++;
+                for (int j = i; j < i + 4; j++) {
+                    require(a.v.get(j) == 0 || a.v.get(j) == 1.0F / 32, "end cap outside texture row zero");
+                }
+            }
+            require(ends == (style == WaveyCapeStyle.SMOOTH ? 2 : PART_COUNT * 2), "end cap count");
+        }
     }
 
     private static void checkLinks(WaveyCapeRenderData frame) {
@@ -63,6 +96,7 @@ public final class WaveyCapeCheck {
     private static final class Mesh implements VertexConsumer {
         final List<Vector3f> vertices = new ArrayList<>();
         final List<Vector3f> normals = new ArrayList<>();
+        final List<Float> v = new ArrayList<>();
 
         void checkNormals() {
             for (int i = 0; i < vertices.size(); i += 4) {
@@ -87,7 +121,7 @@ public final class WaveyCapeCheck {
         }
         public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
         public VertexConsumer setColor(int color) { return this; }
-        public VertexConsumer setUv(float u, float v) { return this; }
+        public VertexConsumer setUv(float u, float v) { this.v.add(v); return this; }
         public VertexConsumer setUv1(int u, int v) { return this; }
         public VertexConsumer setUv2(int u, int v) { return this; }
         public VertexConsumer setLineWidth(float width) { return this; }
