@@ -817,6 +817,147 @@ public final class BroadcastPartyTest {
         expect();
     }
 
+    private void lateQueuedPastDeadline() {
+        // Repro: JOIN -> early invite -> manual /pl at 7s -> tick at 10s -> late QUEUED must abort, not p accept
+        Ticket ticket = request();
+        assert line("[MVP+] Alice has invited you to join their party!");
+        now += 7_000;
+        assert !party.manualCommand("pl");
+        tick(3_000); // manual /pl is still active so tick returns early at t=10s (> 8s WAIT_ACK deadline)
+        messages.clear();
+        receive("Alice", ticket, QUEUED);
+        expect();
+        assert messages.equals(List.of("Alice " + ticket.message(CANCEL)));
+        assert notices.getLast().contains("未收到对方确认");
+        // Drain manual /pl and confirm party is idle
+        line(EMPTY);
+        assert !party.busy();
+    }
+
+    private void lateArrivedPastDeadline() {
+        // Repro: advance 21s past 20s warp deadline, deliver late ARRIVED receipts before next tick -> must retry, not disband
+        invitePair();
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        now += 21_000;
+        receive("Alice", alice, ARRIVED, 1);
+        receive("Bob", bob, ARRIVED, 1);
+        party.tick("mini1");
+        expect("pl");
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+
+        // On-time receipts received before deadline are preserved and still trigger disband even if tick fires slightly late
+        var onTime = new BroadcastPartyTest();
+        onTime.invitePair();
+        onTime.roster("Alice ● Bob ●", 3);
+        onTime.expect("p warp");
+        onTime.now += 19_000;
+        onTime.receive("Alice", onTime.alice, ARRIVED, 1);
+        onTime.receive("Bob", onTime.bob, ARRIVED, 1);
+        onTime.now += 1_500;
+        onTime.party.tick("mini1");
+        onTime.expect("pl");
+        onTime.roster("Alice ● Bob ●", 3);
+        onTime.expect("p disband");
+    }
+
+    private void guestEarlyLeaveSendsCancel() {
+        // Guest leaving before arrival must notify host with CANCEL so host does not wait for timeout
+        Ticket ticket = guest();
+        messages.clear();
+        assert line("You left the party.");
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + ticket.message(CANCEL)));
+
+        // Guest arriving normally and then seeing party disbanded must NOT send CANCEL
+        var normal = new BroadcastPartyTest();
+        Ticket t2 = normal.guest();
+        normal.receive("Alice", t2, WARP, 1);
+        normal.tick(1);
+        assert normal.messages.removeLast().equals("Alice " + t2.message(ARRIVED, 1));
+        assert normal.line("[MVP+] Alice has disbanded the party!");
+        assert !normal.party.busy();
+        assert normal.messages.isEmpty();
+    }
+
+    private void invitationSpellingExpired() {
+        // Named host invitation expiry
+        invitePair();
+        assert line("The party invitation to Alice has expired.");
+        assert notices.getLast().contains("邀请或入队失败");
+        roster("Alice ● Bob ●", 3);
+        expect();
+        assert !party.busy();
+
+        // Unnamed host invitation expiry
+        var hostUnnamed = new BroadcastPartyTest();
+        hostUnnamed.invitePair();
+        assert hostUnnamed.line("The party invitation has expired.");
+        hostUnnamed.roster("Alice ● Bob ●", 3);
+        hostUnnamed.expect();
+        assert !hostUnnamed.party.busy();
+
+        // Named guest invitation expiry in WAIT_ACK clears buffered invite
+        var guestWaitAck = new BroadcastPartyTest();
+        Ticket t1 = guestWaitAck.request();
+        assert guestWaitAck.line("[MVP+] Alice has invited you to join their party!");
+        assert guestWaitAck.line("The party invitation from [MVP+] Alice has expired.");
+        guestWaitAck.receive("Alice", t1, QUEUED);
+        guestWaitAck.expect();
+
+        // Unnamed guest invitation expiry & missing invitation in WAIT_WARP
+        for (String msg : List.of("The party invitation has expired.", "You don't have a pending invitation.")) {
+            var guestCase = new BroadcastPartyTest();
+            guestCase.guest();
+            assert guestCase.line(msg) : msg;
+            assert !guestCase.party.busy() : msg;
+        }
+    }
+
+    private void changeLobbyNotifiesQueue() {
+        // Queued applicants in the 800ms collect window must receive CLOSED on changeLobby
+        receive("Alice", alice, JOIN);
+        assert messages.removeLast().equals("Alice " + alice.message(QUEUED));
+        party.changeLobby();
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + alice.message(CLOSED)));
+    }
+
+    private void backgroundOccupiedNoticeDeduplicated() {
+        // Repeated background probes while in a party notify once; manual join / checkEmpty still notifies
+        party.checkEmpty(() -> commands.add("publish"), true);
+        expect("pl");
+        roster("Alice ●", 2);
+        assert notices.size() == 1 && notices.getLast().contains("已有队伍");
+
+        party.checkEmpty(() -> commands.add("publish"), true);
+        expect("pl");
+        roster("Alice ●", 2);
+        assert notices.size() == 1 : "duplicate background occupied notice: " + notices;
+
+        // Manual join still reports the occupied party notice
+        party.request("Bob", LOBBY);
+        expect("pl");
+        roster("Alice ●", 2);
+        assert notices.size() == 2 && notices.getLast().contains("已有队伍");
+
+        // Manual non-background checkEmpty (e.g. testBroadcast) also reports the notice
+        party.checkEmpty(() -> commands.add("publish"));
+        expect("pl");
+        roster("Alice ●", 2);
+        assert notices.size() == 3 && notices.getLast().contains("已有队伍");
+
+        // Once party becomes empty, occupied deduplication resets so a future party notifies once again
+        party.checkEmpty(() -> commands.add("publish"), true);
+        line(EMPTY);
+        expect("pl", "publish");
+        party.checkEmpty(() -> commands.add("publish"), true);
+        expect("pl");
+        roster("Alice ●", 2);
+        assert notices.size() == 4;
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -845,6 +986,12 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().unrelatedInviteFailureIgnored();
         new BroadcastPartyTest().manualListMidSilentQuery();
         new BroadcastPartyTest().duplicateJoinAfterCompletion();
+        new BroadcastPartyTest().lateQueuedPastDeadline();
+        new BroadcastPartyTest().lateArrivedPastDeadline();
+        new BroadcastPartyTest().guestEarlyLeaveSendsCancel();
+        new BroadcastPartyTest().invitationSpellingExpired();
+        new BroadcastPartyTest().changeLobbyNotifiesQueue();
+        new BroadcastPartyTest().backgroundOccupiedNoticeDeduplicated();
         System.out.println("BroadcastParty checks passed");
     }
 }

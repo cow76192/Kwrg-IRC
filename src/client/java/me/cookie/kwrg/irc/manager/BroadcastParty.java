@@ -34,10 +34,10 @@ final class BroadcastParty {
     private static final Pattern LEAVE = Pattern.compile("(?i)You (?:left the party|(?:have been|were) (?:kicked|removed) from the party).*");
     private static final Pattern CHANGE = Pattern.compile("(?i)(?:The party was transferred to .*|" + PLAYER + " (?:has left|has been removed from|was kicked from) the party.*)");
     private static final Pattern PEER_INVITE_FAILED = Pattern.compile("(?i)" + PLAYER + " (?:is already in a party|has declined .*|is not online|is offline).*");
-    private static final Pattern NAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invite(?:ation)? (?:to|from) " + PLAYER + "(?:\\s+.*)?(?:has )?expired.*");
+    private static final Pattern NAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invit(?:e|ation) (?:to|from) " + PLAYER + "(?:\\s+.*)?(?:has )?expired.*");
     private static final Pattern HOST_NAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot invite (?!that\\b|yourself\\b)" + PLAYER + "\\b.*|Couldn't find a player with that name:\\s*'?" + PLAYER + "'?\\b.*)");
-    private static final Pattern HOST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:Couldn't find a player with that name[!.]?|You cannot invite (?:that player|yourself).*|You are already in a party.*|(?:The )?(?:party )?invite(?:ation)? (?:has )?expired.*|(?:The )?party is full[!.]?)");
-    private static final Pattern GUEST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot join .*|You are already in a party.*|You (?:do not|don't) have (?:a pending |an )?invite.*|(?:The )?(?:party )?invite(?:ation)? (?:has )?expired.*|(?:The )?party is full[!.]?)");
+    private static final Pattern HOST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:Couldn't find a player with that name[!.]?|You cannot invite (?:that player|yourself).*|You are already in a party.*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
+    private static final Pattern GUEST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot join .*|You are already in a party.*|You (?:do not|don't) have (?:a pending |an )?invit(?:e|ation).*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
     private static final Pattern TRAILING_BAR = Pattern.compile("\\s*-{3,}$");
     private static final Pattern WARP_HEADER = Pattern.compile("(?i)SkyBlock Party Warp \\((\\d{1,3}) players?\\)");
     private static final Pattern WARP_OK = Pattern.compile("(?i)[✔✓]\\s*" + PLAYER + "\\s+warped to your server\\.?");
@@ -83,6 +83,8 @@ final class BroadcastParty {
     private long pendingInviteUntil;
     private boolean sending;
     private Runnable whenEmpty;
+    private boolean dedupeOccupiedNotice;
+    private boolean occupiedNotified;
     private Request guest;
     private String destination;
     // Host and guest roles are mutually exclusive. Zero means no warp has been issued or received.
@@ -161,13 +163,19 @@ final class BroadcastParty {
         recentWarpUntil = 0;
         warpBox = null;
         handled.clear();
-        if (!batch.isEmpty()) abort("大厅已切换，请手动检查临时队伍");
-        else reset();
+        occupiedNotified = false;
+        if (!batch.isEmpty()) {
+            abort("大厅已切换，请手动检查临时队伍");
+        } else {
+            queue.values().forEach(r -> reply(r, CLOSED));
+            reset();
+        }
     }
 
     void reset() {
         queue.clear();
         handled.clear();
+        occupiedNotified = false;
         finish();
         query = null;
         pendingManualList = false;
@@ -177,9 +185,14 @@ final class BroadcastParty {
         warpBox = null;
     }
 
+    void clearOccupiedNotice() {
+        occupiedNotified = false;
+    }
+
     private void finish() {
         phase = Phase.IDLE;
         whenEmpty = null;
+        dedupeOccupiedNotice = false;
         guest = null;
         destination = null;
         pendingInviteUntil = 0;
@@ -193,7 +206,7 @@ final class BroadcastParty {
 
     private void abort(String reason) {
         long now = clock.getAsLong();
-        notice.accept(reason);
+        if (reason != null) notice.accept(reason);
         if (guest != null) reply(guest, CANCEL);
         for (Request r : batch.values()) {
             rememberHandled(r, FAILED, now);
@@ -252,10 +265,15 @@ final class BroadcastParty {
     }
 
     void checkEmpty(Runnable action) {
+        checkEmpty(action, false);
+    }
+
+    void checkEmpty(Runnable action, boolean dedupeOccupied) {
         if (phase != Phase.IDLE || query != null) return;
         phase = Phase.CHECK_EMPTY;
         deadline = clock.getAsLong() + 4_000;
         whenEmpty = action;
+        dedupeOccupiedNotice = dedupeOccupied;
         query(Check.EMPTY);
     }
 
@@ -321,7 +339,8 @@ final class BroadcastParty {
                 if (active != null && active.ticket.equals(ticket)) abort("申请者已取消，请检查临时队伍");
             }
             case ARRIVED -> {
-                if (phase == Phase.WAIT_ARRIVALS && message.warpAttempt() == warpAttempt
+                if (phase == Phase.WAIT_ARRIVALS && clock.getAsLong() < deadline
+                        && message.warpAttempt() == warpAttempt
                         && active != null && active.ticket.equals(ticket)) {
                     arrived.add(key);
                 }
@@ -332,6 +351,10 @@ final class BroadcastParty {
                     case QUEUED -> {
                         if (phase != Phase.WAIT_ACK) return;
                         long now = clock.getAsLong();
+                        if (now >= deadline) {
+                            abort("未收到对方确认，请稍后重试");
+                            return;
+                        }
                         if (now < pendingInviteUntil) {
                             notice.accept("对方已确认，正在加入队伍");
                             acceptInvite(now);
@@ -352,6 +375,7 @@ final class BroadcastParty {
                     }
                     case WARP -> {
                         if ((phase == Phase.WAIT_WARP || phase == Phase.GUEST_ARRIVED)
+                                && clock.getAsLong() < deadline
                                 && message.warpAttempt() > warpAttempt) {
                             warpAttempt = message.warpAttempt();
                             phase = Phase.WAIT_WARP;
@@ -461,9 +485,13 @@ final class BroadcastParty {
         long now = clock.getAsLong();
         if (purpose == Check.EMPTY) {
             if (!empty) {
-                abort("已有队伍，已取消广播或组队请求");
+                boolean suppress = dedupeOccupiedNotice && occupiedNotified;
+                if (dedupeOccupiedNotice) occupiedNotified = true;
+                abort(suppress ? null : "已有队伍，已取消广播或组队请求");
                 return;
             }
+            occupiedNotified = false;
+            dedupeOccupiedNotice = false;
             Runnable action = whenEmpty;
             whenEmpty = null;
             phase = Phase.IDLE;
@@ -645,6 +673,9 @@ final class BroadcastParty {
             if (guest != null || !batch.isEmpty()) {
                 if (phase != Phase.WAIT_DISBAND && phase != Phase.GUEST_ARRIVED) {
                     notice.accept("队伍已结束，已取消传送");
+                    if (guest != null) {
+                        reply(guest, CANCEL);
+                    }
                     for (Request r : batch.values()) {
                         rememberHandled(r, FAILED, now);
                         reply(r, FAILED);

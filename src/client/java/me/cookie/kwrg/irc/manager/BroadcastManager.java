@@ -166,7 +166,7 @@ public final class BroadcastManager {
     private static void announceArea(String area, String server) {
         boolean active = BroadcastModule.CONFIG.get().broadcastEnabled && areaEnabled(area);
         if (!active || areaPayload(area, server) == null) {
-            ANNOUNCE_RETRY_AT.remove(area);
+            if (ANNOUNCE_RETRY_AT.remove(area) != null) PARTY.clearOccupiedNotice();
             close(area);
             return;
         }
@@ -182,7 +182,7 @@ public final class BroadcastManager {
                     || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
             String current = areaPayload(area, server);
             if (current != null) publish(area, server, current);
-        });
+        }, true);
     }
 
     public static void testBroadcast() {
