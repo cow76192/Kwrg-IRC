@@ -13,6 +13,7 @@ import static me.cookie.kwrg.render.cape.WaveyCapeSimulation.PART_COUNT;
 public final class WaveyCapeCheck {
     public static void main(String[] args) {
         checkLongRun();
+        checkMovingHinges();
         WaveyCapeSimulation cape = new WaveyCapeSimulation();
         for (int tick = 0; tick < 80; tick++) {
             float swim = Math.clamp((tick - 30) * 10, 0, 90);
@@ -43,9 +44,28 @@ public final class WaveyCapeCheck {
             float sideways = (float) Math.sin(tick * 0.05) * 0.45F;
             cape.step(new WaveyCapeSimulation.TickInput(forward, vertical, sideways, 25, false, 0));
             WaveyCapeRenderData frame = new WaveyCapeRenderData(cape, WaveyCapeStyle.SMOOTH, false, false, tick + 1, 1);
-            require(frame.lerpX(0, 1) == 0 && frame.lerpY(0, 1) == 0 && frame.lerpZ(0, 1) == 0, "anchor drift");
-            require(frame.lerpY(1, 1) <= 0 && frame.lerpX(1, 1) <= 0, "shoulder folded into player");
+            require(frame.x(0) == 0 && frame.y(0) == 0 && frame.z(0) == 0, "anchor drift");
+            require(frame.y(1) <= 0 && frame.x(1) <= 0, "shoulder folded into player");
             checkLinks(frame);
+        }
+    }
+
+    private static void checkMovingHinges() {
+        WaveyCapeSimulation cape = new WaveyCapeSimulation();
+        for (int i = 0; i < 32; i++) {
+            if (i >= 12) {
+                cape.step(new WaveyCapeSimulation.TickInput(0.7F, 0, 0.5F, 25, false, 0));
+            }
+            Mesh mesh = render(new WaveyCapeRenderData(cape, WaveyCapeStyle.BLOCKY, true, false, i + 1, 0.8F), 1);
+            for (int part = 1; part < PART_COUNT; part++) {
+                // Each block emits upper and lower caps before its four vertical faces.
+                int start = part * 24;
+                int previousEnd = start - 24 + 4;
+                for (int edge = 0; edge < 2; edge++) {
+                    Vector3f end = mesh.hinge(previousEnd, edge);
+                    require(end.distance(mesh.hinge(start, edge)) < 1.0E-5F, "block seam at " + part);
+                }
+            }
         }
     }
 
@@ -70,9 +90,9 @@ public final class WaveyCapeCheck {
 
     private static void checkLinks(WaveyCapeRenderData frame) {
         Vector3f previous = null;
-        for (int i = 1; i < PART_COUNT; i++) {
-            Vector3f link = new Vector3f(frame.lerpX(i, 1) - frame.lerpX(i - 1, 1),
-                    frame.lerpY(i, 1) - frame.lerpY(i - 1, 1), frame.lerpZ(i, 1) - frame.lerpZ(i - 1, 1));
+        for (int i = 1; i <= PART_COUNT; i++) {
+            Vector3f link = new Vector3f(frame.x(i) - frame.x(i - 1),
+                    frame.y(i) - frame.y(i - 1), frame.z(i) - frame.z(i - 1));
             require(Math.abs(link.length() - 1) < 0.0001F, "link length at " + i);
             if (previous != null) {
                 require(previous.dot(link) >= Math.cos(Math.toRadians(20.01)), "bend at " + i);
@@ -106,6 +126,10 @@ public final class WaveyCapeCheck {
         final List<Vector3f> normals = new ArrayList<>();
         final List<Float> v = new ArrayList<>();
         final List<Integer> colors = new ArrayList<>();
+
+        Vector3f hinge(int cap, int edge) {
+            return new Vector3f(vertices.get(cap + edge)).lerp(vertices.get(cap + 3 - edge), 0.5F);
+        }
 
         void checkNormals() {
             for (int i = 0; i < vertices.size(); i += 4) {

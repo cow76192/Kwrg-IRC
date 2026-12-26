@@ -3,6 +3,7 @@ package me.cookie.kwrg.render.cape;
 public final class WaveyCapeSimulation {
 
     public static final int PART_COUNT = 16;
+    static final int POINT_COUNT = PART_COUNT + 1;
 
     public record TickInput(float moveX, float moveY, float moveZ, float gravity, boolean sneaking, float swimRotation) {
     }
@@ -12,11 +13,11 @@ public final class WaveyCapeSimulation {
     private static final float MAX_BEND_SIN = (float) Math.sin(Math.toRadians(20.0));
     private static final int MAX_SELF_CLIP_RUNS = 32;
 
-    private final Point[] points = new Point[PART_COUNT];
+    private final Point[] points = new Point[POINT_COUNT];
     private boolean sneaking;
 
     public WaveyCapeSimulation() {
-        for (int i = 0; i < PART_COUNT; i++) {
+        for (int i = 0; i < POINT_COUNT; i++) {
             Point point = new Point();
             point.prevY = point.y = -i;
             point.locked = i == 0;
@@ -49,20 +50,17 @@ public final class WaveyCapeSimulation {
         return sneaking;
     }
 
-    public void copyFrame(float[] prevX, float[] prevY, float[] prevZ, float[] currentX, float[] currentY, float[] currentZ) {
-        for (int i = 0; i < PART_COUNT; i++) {
+    void copyFrame(float delta, float[] x, float[] y, float[] z) {
+        for (int i = 0; i < POINT_COUNT; i++) {
             Point point = points[i];
-            prevX[i] = point.prevX;
-            prevY[i] = point.prevY;
-            prevZ[i] = point.prevZ;
-            currentX[i] = point.x;
-            currentY[i] = point.y;
-            currentZ[i] = point.z;
+            x[i] = point.prevX + delta * (point.x - point.prevX);
+            y[i] = point.prevY + delta * (point.y - point.prevY);
+            z[i] = point.prevZ + delta * (point.z - point.prevZ);
         }
     }
 
     private void movePoints(float stepX, float stepY, float stepZ) {
-        for (int i = 1; i < PART_COUNT; i++) {
+        for (int i = 1; i < POINT_COUNT; i++) {
             Point point = points[i];
             point.prevX = point.x;
             point.prevY = point.y;
@@ -75,7 +73,7 @@ public final class WaveyCapeSimulation {
 
     private void preventClipping() {
         Point anchor = points[0];
-        for (int i = 1; i < PART_COUNT; i++) {
+        for (int i = 1; i < POINT_COUNT; i++) {
             Point point = points[i];
             if (point.x - anchor.x > 0.0F) {
                 point.x = anchor.x;
@@ -97,8 +95,8 @@ public final class WaveyCapeSimulation {
         int runs = 0;
         do {
             clipped = false;
-            for (int a = 0; a < PART_COUNT; a++) {
-                for (int b = a + 1; b < PART_COUNT; b++) {
+            for (int a = 0; a < POINT_COUNT; a++) {
+                for (int b = a + 1; b < POINT_COUNT; b++) {
                     Point first = points[a];
                     Point second = points[b];
                     float dx = first.x - second.x;
@@ -138,7 +136,7 @@ public final class WaveyCapeSimulation {
 
     private void applyMotion() {
         for (int iteration = 0; iteration < ITERATIONS; iteration++) {
-            for (int i = PART_COUNT - 2; i >= 0; i--) {
+            for (int i = PART_COUNT - 1; i >= 0; i--) {
                 Point first = points[i];
                 Point second = points[i + 1];
                 float centerX = (first.x + second.x) * 0.5F;
@@ -173,7 +171,7 @@ public final class WaveyCapeSimulation {
     // Finalize links from the anchor down so that correcting length cannot undo the bend limit.
     private void constrainSegments() {
         float prevX = 0.0F, prevY = -1.0F, prevZ = 0.0F;
-        for (int i = 0; i < PART_COUNT - 1; i++) {
+        for (int i = 0; i < PART_COUNT; i++) {
             Point first = points[i];
             Point second = points[i + 1];
             float dx = second.x - first.x;

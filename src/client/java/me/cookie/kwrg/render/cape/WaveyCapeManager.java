@@ -129,9 +129,9 @@ public final class WaveyCapeManager {
         double cloakZ = player.avatarState().getInterpolatedCloakZ(1.0F);
         double cloakLagX = cloakX - player.getX();
         double cloakLagZ = cloakZ - player.getZ();
-        float bodyRot = player.yBodyRot;
-        double sinBody = Math.sin(bodyRot * 0.017453292F);
-        double cosBody = -Math.cos(bodyRot * 0.017453292F);
+        double bodyYaw = Math.toRadians(player.yBodyRot);
+        double sinBody = Math.sin(bodyYaw);
+        double cosBody = Math.cos(bodyYaw);
         float heightMultiplier = settings.waveyHeightMultiplier;
         float straveMultiplier = settings.waveyStraveMultiplier;
         boolean underwater = player.isUnderWater();
@@ -142,13 +142,11 @@ public final class WaveyCapeManager {
         float gravity = underwater ? settings.waveyGravity / 10.0F : settings.waveyGravity;
         float moveX = (float) (player.getX() - player.xo);
         float moveZ = (float) (player.getZ() - player.zo);
-        float yawRadians = (float) Math.toRadians(-player.getYRot());
-        float yawCos = (float) Math.cos(yawRadians);
-        float yawSin = (float) Math.sin(yawRadians);
-        float strafeX = yawCos * moveX - yawSin * moveZ;
+        // Both axes follow the torso, including when the rider turns their head independently.
+        double strafeX = cosBody * moveX + sinBody * moveZ;
         boolean crouching = player.isCrouching();
         boolean wasSneaking = simulation.isSneaking();
-        double changeX = (cloakLagX * sinBody + cloakLagZ * cosBody) + fallSwing + (crouching && !wasSneaking ? 3.0 : 0.0);
+        double changeX = (cloakLagX * sinBody - cloakLagZ * cosBody) + fallSwing + (crouching && !wasSneaking ? 3.0 : 0.0);
         double changeY = ((player.getY() - player.yo) * heightMultiplier) + (crouching && !wasSneaking ? 1.0 : 0.0);
         double changeZ = -strafeX * straveMultiplier;
         // Invert AvatarRenderer's model rotation to express world forces in the cape's local frame.

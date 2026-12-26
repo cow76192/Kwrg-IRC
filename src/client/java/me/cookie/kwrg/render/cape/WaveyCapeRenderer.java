@@ -2,7 +2,6 @@ package me.cookie.kwrg.render.cape;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.math.Axis;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -22,17 +21,12 @@ public final class WaveyCapeRenderer {
     }
 
     public static void render(PoseStack poseStack, VertexConsumer consumer, int light, int color, WaveyCapeRenderData data) {
-        float partialTick = data.partialTick();
         boolean blocky = data.style() == WaveyCapeStyle.BLOCKY;
         Scratch scratch = SCRATCH.get();
         Matrix4f[] matrices = scratch.matrices;
         Vector3f[] frontNormals = scratch.frontNormals;
         Vector3f[] backNormals = scratch.backNormals;
-        for (int part = 0; part < PART_COUNT; part++) {
-            applySimulationTransform(poseStack, data, partialTick, part);
-            matrices[part].set(poseStack.last().pose());
-            poseStack.popPose();
-        }
+        buildTransforms(poseStack.last().pose(), data, scratch);
         for (int part = 0; part < PART_COUNT; part++) {
             int previousIndex = blocky ? part : Math.max(part - 1, 0);
             float bottom = part * CAPE_HEIGHT / PART_COUNT;
@@ -119,33 +113,27 @@ public final class WaveyCapeRenderer {
         vertex(consumer, matrix, half, y, z1, maxU, v1, light, color, n);
     }
 
-    private static void applySimulationTransform(PoseStack poseStack, WaveyCapeRenderData data, float delta, int part) {
-        poseStack.pushPose();
-        poseStack.translate(0.0F, 0.0F, 0.125F);
-        float x = Math.min(0.0F, data.lerpX(part, delta));
-        float y = -part - data.lerpY(part, delta);
-        float z = -data.lerpZ(part, delta);
-        float partRotation = rotation(data, delta, part);
-        float naturalWindSwing = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs());
-        poseStack.mulPose(Axis.XP.rotationDegrees(6.0F + naturalWindSwing));
-        poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
-        poseStack.translate(-z / PART_COUNT, y / PART_COUNT, x / PART_COUNT);
-        poseStack.translate(0.0F, 0.48F / 16.0F, -0.48F / 16.0F);
-        poseStack.translate(0.0F, part * 1.0F / PART_COUNT, 0.0F);
-        poseStack.mulPose(Axis.XP.rotationDegrees(-partRotation));
-        poseStack.translate(0.0F, -part * 1.0F / PART_COUNT, 0.0F);
-        poseStack.translate(0.0F, -0.48F / 16.0F, 0.48F / 16.0F);
-    }
-
-    private static float rotation(WaveyCapeRenderData data, float delta, int part) {
-        if (part == PART_COUNT - 1) {
-            return rotation(data, delta, part - 1);
+    private static void buildTransforms(Matrix4f pose, WaveyCapeRenderData data, Scratch scratch) {
+        Matrix4f root = scratch.root.set(pose).translate(0, 0, 0.125F)
+                .rotateX((float) Math.toRadians(6)).rotateY((float) Math.PI);
+        float height = CAPE_HEIGHT / PART_COUNT;
+        float center = -CAPE_DEPTH / 2;
+        Vector3f hinge = scratch.hinge.set(0, 0, center);
+        for (int part = 0; part < PART_COUNT; part++) {
+            float back = Math.min(0, data.x(part + 1)) - Math.min(0, data.x(part));
+            float down = data.y(part) - data.y(part + 1);
+            float wind = naturalWindSwing(part, data.underwater(), data.waves(), data.windTimeMs());
+            float pitch = (float) (Math.atan2(back, down) - Math.toRadians(wind));
+            // Shear laterally so both ends of a hinge stay parallel to the shoulders.
+            float side = Math.clamp(data.z(part + 1) - data.z(part), -0.99F, 0.99F);
+            float length = (float) Math.sqrt(1.0F - side * side);
+            Matrix4f link = scratch.link.translation(hinge).rotateX(pitch)
+                    .mul(scratch.shear.identity().m10(side).m11(length))
+                    .translate(0, -part * height, -center);
+            root.mul(link, scratch.matrices[part]);
+            // Start the next block exactly at this one's end, including its wind displacement.
+            link.transformPosition(0, (part + 1) * height, center, hinge);
         }
-        float ax = Math.min(0.0F, data.lerpX(part, delta));
-        float ay = data.lerpY(part, delta);
-        float bx = Math.min(0.0F, data.lerpX(part + 1, delta));
-        float by = data.lerpY(part + 1, delta);
-        return (float) (Math.toDegrees(Math.atan2(bx - ax, by - ay)) + 180.0);
     }
 
     private static float naturalWindSwing(int part, boolean underwater, boolean waves, double windTimeMs) {
@@ -209,6 +197,10 @@ public final class WaveyCapeRenderer {
     }
 
     private static final class Scratch {
+        private final Matrix4f root = new Matrix4f();
+        private final Matrix4f link = new Matrix4f();
+        private final Matrix4f shear = new Matrix4f();
+        private final Vector3f hinge = new Vector3f();
         private final Matrix4f[] matrices = new Matrix4f[PART_COUNT];
         private final Vector3f[] frontNormals = new Vector3f[PART_COUNT];
         private final Vector3f[] backNormals = new Vector3f[PART_COUNT];
@@ -225,5 +217,4 @@ public final class WaveyCapeRenderer {
             }
         }
     }
-
 }
