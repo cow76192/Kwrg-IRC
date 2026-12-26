@@ -57,6 +57,11 @@ public class IrcClient {
     private static final AtomicBoolean isConnecting = new AtomicBoolean(false);
 
     private static final Object SEND_LOCK = new Object();
+    private static final ExecutorService SEND_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "IRC-Send-Thread");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static ScheduledExecutorService heartbeatExecutor;
     private static final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -283,7 +288,7 @@ public class IrcClient {
                     writer.println(jsonStr);
                 }
             }
-        });
+        }, SEND_EXECUTOR);
     }
 
     public static void sendMessage(String content) {
@@ -366,13 +371,14 @@ public class IrcClient {
         json.addProperty("target", targetPlayer.strip());
         json.addProperty("content", content);
         PrintWriter connection = writer;
+        String payload = GSON.toJson(json);
         return CompletableFuture.supplyAsync(() -> {
             synchronized (SEND_LOCK) {
                 if (!isRunning || connection == null || connection != writer) return false;
-                connection.println(GSON.toJson(json));
+                connection.println(payload);
                 return !connection.checkError();
             }
-        }).exceptionally(error -> false);
+        }, SEND_EXECUTOR).exceptionally(error -> false);
     }
 
     public static void sendPlayEffect(String targetPlayer, String itemId) {
@@ -476,7 +482,7 @@ public class IrcClient {
                 connection.println(payload);
                 return !connection.checkError();
             }
-        }).exceptionally(error -> false).thenApply(written -> {
+        }, SEND_EXECUTOR).exceptionally(error -> false).thenApply(written -> {
             if (written) {
                 mc.execute(() -> IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle,
                         content, "", ""));

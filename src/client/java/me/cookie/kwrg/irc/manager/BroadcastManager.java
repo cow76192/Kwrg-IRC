@@ -13,6 +13,7 @@ import me.cookie.kwrg.util.skyblock.TabLines;
 import net.minecraft.client.Minecraft;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,9 +34,10 @@ public final class BroadcastManager {
     private static final String TEST = "test";
     private static final BroadcastParty PARTY = new BroadcastParty(System::currentTimeMillis,
             command -> Minecraft.getInstance().getConnection().sendCommand(command),
-            BroadcastManager::whisper, message -> ChatNotifier.send("§e[IRC] " + message, NotificationType.INFO));
+            BroadcastManager::whisper, message -> ChatNotifier.send("§e[IRC] " + message, NotificationType.INFO), true);
     private static final long REFRESH_INTERVAL_MS = 1000L;
     private static final long ACTIVE_TTL_MS = 15L * 60L * 1000L;
+    private static final int MAX_RETIRED = 256;
     private static final int MINESHAFT_WAIT_TICKS = 100;
     private static final long ANNOUNCE_RETRY_MS = 5000L;
 
@@ -86,9 +88,11 @@ public final class BroadcastManager {
 
     private record Advertisement(Listing listing, long posted) {}
     private static final Map<String, Advertisement> ACTIVE = new LinkedHashMap<>();
+    private static final Map<String, Long> RETIRED = new LinkedHashMap<>();
     private static final Map<String, Listing> ANNOUNCED = new LinkedHashMap<>();
     private static final Map<String, String> PUBLISHING = new LinkedHashMap<>();
     private static final Map<String, Long> ANNOUNCE_RETRY_AT = new LinkedHashMap<>();
+    private static final Map<String, String> CACHED_PAYLOADS = new HashMap<>();
 
     private static String lastIsland = "";
     private static String lastServer = "";
@@ -117,6 +121,7 @@ public final class BroadcastManager {
             for (String area : List.copyOf(ANNOUNCED.keySet())) close(area);
             PUBLISHING.clear();
             ANNOUNCE_RETRY_AT.clear();
+            CACHED_PAYLOADS.clear();
             mineshaftWaitTicks = 0;
             ScoreboardLines.clear();
             TabLines.clear();
@@ -128,10 +133,17 @@ public final class BroadcastManager {
             nextRefresh = now + REFRESH_INTERVAL_MS;
             ScoreboardLines.refresh();
             TabLines.refresh();
+            CACHED_PAYLOADS.clear();
         }
 
         for (String area : AREAS) {
             if (areaIsland(area).equals(island)) announceArea(area, server);
+        }
+        if (ISLAND_MINESHAFT.equals(island) && mineshaftWaitTicks < MINESHAFT_WAIT_TICKS) {
+            mineshaftWaitTicks++;
+            if (mineshaftWaitTicks >= MINESHAFT_WAIT_TICKS) {
+                CACHED_PAYLOADS.remove(AREA_MINESHAFT);
+            }
         }
         if (now >= testExpiry) close(TEST);
         PARTY.tick(server);
@@ -163,9 +175,16 @@ public final class BroadcastManager {
         };
     }
 
+    private static String cachedAreaPayload(String area, String server) {
+        if (CACHED_PAYLOADS.containsKey(area)) return CACHED_PAYLOADS.get(area);
+        String payload = areaPayload(area, server);
+        CACHED_PAYLOADS.put(area, payload);
+        return payload;
+    }
+
     private static void announceArea(String area, String server) {
         boolean active = BroadcastModule.CONFIG.get().broadcastEnabled && areaEnabled(area);
-        if (!active || areaPayload(area, server) == null) {
+        if (!active || cachedAreaPayload(area, server) == null) {
             if (ANNOUNCE_RETRY_AT.remove(area) != null) PARTY.clearOccupiedNotice();
             close(area);
             return;
@@ -180,7 +199,7 @@ public final class BroadcastManager {
             if (!server.equals(SkyblockLocation.server()) || !areaIsland(area).equals(SkyblockLocation.island())
                     || !BroadcastModule.CONFIG.get().broadcastEnabled || !areaEnabled(area)
                     || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
-            String current = areaPayload(area, server);
+            String current = cachedAreaPayload(area, server);
             if (current != null) publish(area, server, current);
         }, true);
     }
@@ -210,7 +229,7 @@ public final class BroadcastManager {
                             && areaIsland(area).equals(SkyblockLocation.island())
                             && BroadcastModule.CONFIG.get().broadcastEnabled
                             && areaEnabled(area)
-                            && areaPayload(area, server) != null;
+                            && cachedAreaPayload(area, server) != null;
             finishPublish(area, server, id, generation, written, stillValid, System.currentTimeMillis(), BroadcastManager::send);
         }));
     }
@@ -273,9 +292,7 @@ public final class BroadcastManager {
 
     private static String mineshaftPayload(String server) {
         String shaft = shaftName();
-        if (shaft == null) {
-            if (mineshaftWaitTicks++ < MINESHAFT_WAIT_TICKS) return null;
-        }
+        if (shaft == null && mineshaftWaitTicks < MINESHAFT_WAIT_TICKS) return null;
         String corpses = corpseSummary();
         String title = shaft == null ? "UNKNOWN" : shaft.toUpperCase(Locale.ROOT);
         return renderPayload(AREA_MINESHAFT, title, shaftColor(shaft), server, corpses);
@@ -398,15 +415,27 @@ public final class BroadcastManager {
 
     private static void expire(long now) {
         ACTIVE.entrySet().removeIf(entry -> now - entry.getValue().posted() > ACTIVE_TTL_MS);
+        RETIRED.values().removeIf(expiresAt -> now >= expiresAt);
+    }
+
+    private static void retire(String username, String id, long now) {
+        String key = username.toLowerCase(Locale.ROOT) + "/" + id;
+        RETIRED.remove(key);
+        RETIRED.put(key, now + ACTIVE_TTL_MS);
+        while (RETIRED.size() > MAX_RETIRED) {
+            RETIRED.remove(RETIRED.keySet().iterator().next());
+        }
     }
 
     public static void reset() {
         stateGeneration++;
         PARTY.reset();
         ACTIVE.clear();
+        RETIRED.clear();
         ANNOUNCED.clear();
         PUBLISHING.clear();
         ANNOUNCE_RETRY_AT.clear();
+        CACHED_PAYLOADS.clear();
         lastIsland = "";
         lastServer = "";
         nextRefresh = 0L;
@@ -425,10 +454,14 @@ public final class BroadcastManager {
         String key = username.toLowerCase(Locale.ROOT) + "/" + listing.area();
         Advertisement previous = ACTIVE.get(key);
         if (listing.closed()) {
+            retire(username, listing.id(), now);
             party.cancelRequest(username, listing.id());
             if (previous != null && previous.listing().id().equals(listing.id())) {
                 ACTIVE.remove(key);
             }
+            return false;
+        }
+        if (RETIRED.containsKey(username.toLowerCase(Locale.ROOT) + "/" + listing.id())) {
             return false;
         }
         if (previous != null && previous.listing().id().equals(listing.id())) {
@@ -436,6 +469,7 @@ public final class BroadcastManager {
             return true;
         }
         if (previous != null) {
+            retire(username, previous.listing().id(), now);
             party.cancelRequest(username, previous.listing().id());
         }
         // Remove before putting so updated listings move to the tail in recency order.
@@ -497,16 +531,26 @@ public final class BroadcastManager {
     }
 
     private static void whisper(String target, String body) {
-        IrcClient.sendMessageTo(target, body).thenAccept(written -> {
-            if (!written) Minecraft.getInstance().execute(() -> onDeliveryFailed(target, body));
-        });
+        IrcClient.sendMessageTo(target, body).thenAccept(written ->
+                Minecraft.getInstance().execute(() -> onDeliveryResult(target, body, written)));
+    }
+
+    static void onDeliveryResult(String target, String body, boolean written) {
+        onDeliveryResult(target, body, written, PARTY);
+    }
+
+    static void onDeliveryResult(String target, String body, boolean written, BroadcastParty party) {
+        var control = BroadcastProtocol.parse(body);
+        if (control != null) party.deliveryResult(target, control, written);
     }
 
     public static void onDeliveryFailed(String target, String body) {
+        onDeliveryFailed(target, body, PARTY);
+    }
+
+    static void onDeliveryFailed(String target, String body, BroadcastParty party) {
         var control = BroadcastProtocol.parse(body);
-        if (control != null && control.action() == BroadcastProtocol.Action.JOIN) {
-            PARTY.deliveryFailed(target, control.ticket());
-        }
+        if (control != null) party.serverDeliveryFailed(target, control);
     }
 
     public static boolean onCommand(String value) {

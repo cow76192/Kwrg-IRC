@@ -56,7 +56,19 @@ final class BroadcastParty {
     private static final long WARP_BOX_TTL = 1_000;
     private static final int BATCH_SIZE = 2;
 
-    private record Request(String player, Ticket ticket, long expires) {}
+    private static final class Request {
+        final String player;
+        final Ticket ticket;
+        final long expires;
+        boolean acked;
+        int queuedReplies;
+
+        Request(String player, Ticket ticket, long expires) {
+            this.player = player;
+            this.ticket = ticket;
+            this.expires = expires;
+        }
+    }
     private record HandledKey(String player, Ticket ticket) {}
     private record Handled(Action action, long expires) {}
     private static final class WarpBox {
@@ -74,6 +86,7 @@ final class BroadcastParty {
     private final Consumer<String> send;
     private final BiConsumer<String, String> whisper;
     private final Consumer<String> notice;
+    private final boolean awaitQueuedAck;
     private final Map<String, Request> queue = new LinkedHashMap<>();
     private final Map<String, Request> batch = new LinkedHashMap<>();
     private final Map<HandledKey, Handled> handled = new LinkedHashMap<>();
@@ -104,10 +117,38 @@ final class BroadcastParty {
     private WarpBox warpBox;
 
     BroadcastParty(LongSupplier clock, Consumer<String> send, BiConsumer<String, String> whisper, Consumer<String> notice) {
+        this(clock, send, whisper, notice, false);
+    }
+
+    BroadcastParty(LongSupplier clock, Consumer<String> send, BiConsumer<String, String> whisper,
+            Consumer<String> notice, boolean awaitQueuedAck) {
         this.clock = clock;
         this.send = send;
         this.whisper = whisper;
         this.notice = notice;
+        this.awaitQueuedAck = awaitQueuedAck;
+    }
+
+    private boolean isReady(Request request) {
+        return !awaitQueuedAck || request.acked;
+    }
+
+    private boolean hasReadyQueue() {
+        for (Request request : queue.values()) {
+            if (isReady(request)) return true;
+        }
+        return false;
+    }
+
+    private Request pollReadyQueue() {
+        for (var it = queue.entrySet().iterator(); it.hasNext(); ) {
+            Request candidate = it.next().getValue();
+            if (isReady(candidate)) {
+                it.remove();
+                return candidate;
+            }
+        }
+        return null;
     }
 
     boolean busy() {
@@ -182,7 +223,7 @@ final class BroadcastParty {
     }
 
     private void cancelEmptyInviting() {
-        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
+        if (phase == Phase.INVITING && batch.isEmpty() && !hasReadyQueue()) finish();
     }
 
     private void cancelGuest() {
@@ -306,6 +347,40 @@ final class BroadcastParty {
         }
     }
 
+    void deliveryResult(String target, Control control, boolean written) {
+        if (control == null) return;
+        if (control.action() == JOIN) {
+            if (!written) deliveryFailed(target, control.ticket());
+            return;
+        }
+        if (control.action() != QUEUED) return;
+        String key = target.toLowerCase(Locale.ROOT);
+        Request waiting = queue.get(key);
+        if (waiting == null || !waiting.ticket.equals(control.ticket())) return;
+        if (written) {
+            waiting.acked = true;
+        } else if (!waiting.acked) {
+            queue.remove(key);
+            cancelEmptyInviting();
+        }
+    }
+
+    void serverDeliveryFailed(String target, Control control) {
+        if (control == null) return;
+        if (control.action() == JOIN) {
+            deliveryFailed(target, control.ticket());
+            return;
+        }
+        if (control.action() != QUEUED) return;
+        String key = target.toLowerCase(Locale.ROOT);
+        Request waiting = queue.get(key);
+        if (waiting != null && waiting.ticket.equals(control.ticket())
+                && (!waiting.acked || waiting.queuedReplies <= 1)) {
+            queue.remove(key);
+            cancelEmptyInviting();
+        }
+    }
+
     void receive(String sender, Control message, boolean open) {
         String key = sender.toLowerCase(Locale.ROOT);
         Ticket ticket = message.ticket();
@@ -323,7 +398,12 @@ final class BroadcastParty {
                     reply(peer, done.action);
                 } else if (active != null || waiting != null) {
                     Request existing = active != null ? active : waiting;
-                    reply(peer, existing.ticket.equals(ticket) ? QUEUED : FAILED);
+                    if (existing.ticket.equals(ticket)) {
+                        existing.queuedReplies++;
+                        reply(peer, QUEUED);
+                    } else {
+                        reply(peer, FAILED);
+                    }
                 } else if (queue.size() >= 16) {
                     reply(peer, FULL);
                 } else {
@@ -331,18 +411,22 @@ final class BroadcastParty {
                         collectUntil = now + 800;
                         queueGeneration++;
                     }
+                    peer.queuedReplies = 1;
                     queue.put(key, peer);
                     reply(peer, QUEUED);
                 }
             }
             case CANCEL -> {
+                long now = clock.getAsLong();
+                pruneHandled(now);
                 if (waiting != null && waiting.ticket.equals(ticket)) {
                     queue.remove(key);
-                    rememberHandled(waiting, CLOSED, clock.getAsLong());
+                    rememberHandled(waiting, CLOSED, now);
                     cancelEmptyInviting();
-                }
-                if (active != null && active.ticket.equals(ticket) && phase != Phase.WAIT_DISBAND) {
-                    abort("申请者已取消，请检查临时队伍");
+                } else if (active != null && active.ticket.equals(ticket)) {
+                    if (phase != Phase.WAIT_DISBAND) abort("申请者已取消，请检查临时队伍");
+                } else if (open && !handled.containsKey(new HandledKey(key, ticket))) {
+                    rememberHandled(peer, CLOSED, now);
                 }
             }
             case ARRIVED -> {
@@ -427,10 +511,10 @@ final class BroadcastParty {
         maybeRunPendingManualList(now);
         if (query != null || pendingManualList || now < quietUntil) return;
         if (phase == Phase.IDLE) {
-            if (!queue.isEmpty() && now >= collectUntil) {
+            if (hasReadyQueue() && now >= collectUntil) {
                 long wave = queueGeneration;
                 checkEmpty(() -> {
-                    if (queueGeneration == wave && !queue.isEmpty() && clock.getAsLong() >= collectUntil) {
+                    if (queueGeneration == wave && hasReadyQueue() && clock.getAsLong() >= collectUntil) {
                         phase = Phase.INVITING;
                         deadline = clock.getAsLong() + 30_000;
                     }
@@ -459,10 +543,9 @@ final class BroadcastParty {
         switch (phase) {
             case WAIT_DISBAND -> query(Check.CONFIRM_DISBAND);
             case INVITING -> {
-                if (batch.size() < BATCH_SIZE && !queue.isEmpty()) {
-                    String key = queue.keySet().iterator().next();
-                    Request next = queue.remove(key);
-                    batch.put(key, next);
+                Request next = batch.size() < BATCH_SIZE ? pollReadyQueue() : null;
+                if (next != null) {
+                    batch.put(next.player.toLowerCase(Locale.ROOT), next);
                     command("p invite " + next.player);
                     nextAction = now + 750;
                 } else if (batch.isEmpty()) {

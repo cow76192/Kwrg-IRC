@@ -121,6 +121,7 @@ public final class ChatFeatureTest {
         for (boolean follow : List.of(false, true)) {
             for (String prefix : List.of("", "&a[Cute] ", "nya", "「喵」")) {
                 for (String suffix : List.of("&o&d喵~", "&dCiallo～(∠・ω< )⌒★", "&a(´・ω・`)", "&c♥", "...喵~")) {
+                    me.cookie.kwrg.irc.manager.BroadcastManager.reset();
                     configureSuffix(true, follow, prefix, suffix);
                     ChatSuffixModule.IrcDecoration dec = ChatSuffixModule.decorateIrc(openPayload);
                     var segs = IrcMessageHandler.buildFormattedSegments(

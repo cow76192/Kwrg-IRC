@@ -14,6 +14,8 @@ public final class BroadcastManagerTest {
         testDuplicateBroadcastPreservesOriginalExpiry();
         testCloseAfterCacheExpiryCancelsPendingGuest();
         testRepublishSameAreaClosesPreviousListing();
+        testReplayedOldListingDoesNotCancelNewerRequest();
+        testQueuedDeliveryFailedThroughManager();
     }
 
     private static void testPublishConfirmationAndBackoff() {
@@ -170,5 +172,65 @@ public final class BroadcastManagerTest {
         assert active != null && id2.equals(active.id());
         assert closed.size() == 1 && closed.getFirst().contains("#KW2-" + id1) && closed.getFirst().contains("closed");
         assert whispers.equals(List.of("Alice " + ticket.message(BroadcastProtocol.Action.CLOSED)));
+    }
+
+    private static void testReplayedOldListingDoesNotCancelNewerRequest() {
+        BroadcastManager.reset();
+        long[] clock = {0L};
+        List<String> notices = new ArrayList<>();
+        BroadcastParty party = new BroadcastParty(() -> clock[0], cmd -> { }, (target, msg) -> { }, notices::add);
+
+        Listing listingA = new Listing("TEST", "mini1", "aaaaaaaaaaaaaaaa", false);
+        Listing listingB = new Listing("TEST", "mini2", "bbbbbbbbbbbbbbbb", false);
+
+        assert BroadcastManager.recordAdvertisement(listingA, "Alice", 0L, party);
+        assert BroadcastManager.recordAdvertisement(listingB, "Alice", 1_000L, party);
+
+        // Guest requests listing B
+        clock[0] = 2_000L;
+        party.request("Alice", listingB);
+        assert party.onLine("You are not currently in a party.", "Host");
+        assert party.isGuest();
+        notices.clear();
+
+        // Replayed copy of older listing A must be ignored: does not cancel guest on B or revert ACTIVE to A
+        assert !BroadcastManager.recordAdvertisement(listingA, "Alice", 3_000L, party);
+        assert party.isGuest() : "Replayed old listing cancelled active guest request for newer listing B";
+        assert notices.isEmpty() : "Unexpected notice on replayed old listing: " + notices;
+        assert BroadcastManager.resolveActive("Alice", listingB.id(), 3_000L).equals(listingB);
+        assert BroadcastManager.resolveActive("Alice", null, 3_000L).equals(listingB);
+        assert BroadcastManager.resolveActive("Alice", listingA.id(), 3_000L) == null;
+
+        // Replayed open listing after explicit close must not resurrect the closed listing
+        Listing closedB = new Listing("TEST", "mini2", listingB.id(), true);
+        assert !BroadcastManager.recordAdvertisement(closedB, "Alice", 4_000L, party);
+        assert !party.isGuest();
+        assert !BroadcastManager.recordAdvertisement(listingB, "Alice", 5_000L, party);
+        assert BroadcastManager.resolveActive("Alice", listingB.id(), 5_000L) == null;
+    }
+
+    private static void testQueuedDeliveryFailedThroughManager() {
+        BroadcastManager.reset();
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        BroadcastParty party = new BroadcastParty(() -> clock[0], cmds::add, (target, msg) -> { }, n -> { }, true);
+        BroadcastProtocol.Ticket ticket = new BroadcastProtocol.Ticket("1111111111111111", "2222222222222222");
+
+        party.receive("Alice", BroadcastProtocol.parse(ticket.message(BroadcastProtocol.Action.JOIN)), true);
+        BroadcastManager.onDeliveryResult("Alice", ticket.message(BroadcastProtocol.Action.QUEUED), false, party);
+        clock[0] += 801L;
+        party.tick("mini1");
+        assert cmds.isEmpty() : "Expected no commands after QUEUED write failed: " + cmds;
+        assert !party.busy();
+
+        // Server-side private_message_failed also removes Alice when routed via BroadcastManager.onDeliveryFailed
+        BroadcastProtocol.Ticket t2 = new BroadcastProtocol.Ticket("1111111111111111", "3333333333333333");
+        party.receive("Alice", BroadcastProtocol.parse(t2.message(BroadcastProtocol.Action.JOIN)), true);
+        BroadcastManager.onDeliveryResult("Alice", t2.message(BroadcastProtocol.Action.QUEUED), true, party);
+        BroadcastManager.onDeliveryFailed("Alice", t2.message(BroadcastProtocol.Action.QUEUED), party);
+        clock[0] += 801L;
+        party.tick("mini1");
+        assert cmds.isEmpty() : "Expected no commands after server QUEUED failure: " + cmds;
+        assert !party.busy();
     }
 }

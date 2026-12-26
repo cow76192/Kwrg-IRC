@@ -1309,6 +1309,81 @@ public final class BroadcastPartyTest {
         assert !leaveCase.party.busy();
     }
 
+    private void cancelBeforeJoinIgnored() {
+        // Out-of-order CANCEL arriving before JOIN must prevent subsequent JOIN from inviting
+        receive("Alice", alice, CANCEL);
+        messages.clear();
+        receive("Alice", alice, JOIN);
+        assert messages.equals(List.of("Alice " + alice.message(CLOSED)));
+        tick(801);
+        expect();
+        assert !party.busy();
+
+        // A new ticket from Alice after that cancelled ticket still queues and invites normally
+        Ticket fresh = new Ticket(LOBBY.id(), id());
+        messages.clear();
+        receive("Alice", fresh, JOIN);
+        assert messages.equals(List.of("Alice " + fresh.message(QUEUED)));
+        tick(801);
+        line(EMPTY);
+        tick(1);
+        expect("pl", "p invite Alice");
+    }
+
+    private void queuedDeliveryTracking() {
+        // Sync mode: QUEUED delivery failure removes matching waiting request before invite
+        receive("Alice", alice, JOIN);
+        party.deliveryResult("Alice", parse(alice.message(QUEUED)), false);
+        tick(801);
+        expect();
+        assert !party.busy();
+
+        // Async mode (awaitQueuedAck = true): waits for initial QUEUED confirmation before inviting
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty async = new BroadcastParty(() -> clock[0], cmds::add,
+                (target, body) -> msgs.add(target + " " + body), notes::add, true);
+
+        // Unconfirmed QUEUED does not enter batch; failure removes Alice cleanly
+        async.receive("Alice", parse(alice.message(JOIN)), true);
+        clock[0] += 801;
+        async.tick("mini1");
+        assert cmds.isEmpty() : "Invited before initial QUEUED confirmed: " + cmds;
+        async.deliveryResult("Alice", parse(alice.message(QUEUED)), false);
+        assert !async.busy();
+
+        // Confirmed initial QUEUED survives duplicate QUEUED failure and proceeds to invite
+        Ticket t2 = new Ticket(LOBBY.id(), id());
+        async.receive("Alice", parse(t2.message(JOIN)), true);
+        async.deliveryResult("Alice", parse(t2.message(QUEUED)), true);
+        // Duplicate JOIN triggers a second QUEUED; failing that duplicate must not drop Alice
+        async.receive("Alice", parse(t2.message(JOIN)), true);
+        async.deliveryResult("Alice", parse(t2.message(QUEUED)), false);
+        async.serverDeliveryFailed("Alice", parse(t2.message(QUEUED)));
+        clock[0] += 801;
+        async.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        async.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        async.tick("mini1");
+        assert cmds.equals(List.of("p invite Alice")) : cmds;
+
+        // Server-side private_message_failed on a single initial QUEUED still drops Alice before invite
+        cmds.clear();
+        BroadcastParty serverFail = new BroadcastParty(() -> clock[0], cmds::add, (t, b) -> { }, notes::add, true);
+        Ticket t3 = new Ticket(LOBBY.id(), id());
+        serverFail.receive("Alice", parse(t3.message(JOIN)), true);
+        serverFail.deliveryResult("Alice", parse(t3.message(QUEUED)), true);
+        serverFail.serverDeliveryFailed("Alice", parse(t3.message(QUEUED)));
+        clock[0] += 801;
+        serverFail.tick("mini1");
+        assert cmds.isEmpty() : cmds;
+        assert !serverFail.busy();
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -1354,6 +1429,8 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().changeLobbyPreservesInFlightQuery();
         new BroadcastPartyTest().pendingManualListNotPreemptedDuringFooterWait();
         new BroadcastPartyTest().guestCheckEmptyAbortSendsNoCancel();
+        new BroadcastPartyTest().cancelBeforeJoinIgnored();
+        new BroadcastPartyTest().queuedDeliveryTracking();
         System.out.println("BroadcastParty checks passed");
     }
 }
