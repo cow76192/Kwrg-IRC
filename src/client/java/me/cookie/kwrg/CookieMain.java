@@ -9,6 +9,7 @@ import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.style.FontModule;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;
+import me.cookie.kwrg.render.cape.WaveyCapeManager;
 import me.cookie.kwrg.render.particleLyrics.WorldParticleLyricsRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
@@ -82,11 +83,13 @@ public class CookieMain implements ClientModInitializer {
             AntiNickManager.onTick(client);
             RefillManager.onTick(client);
             ParticleLyricsModule.tick();
+            WaveyCapeManager.tick(client);
         });
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             GreetingManager.onSessionJoin();
             IrcClient.connect();
+            WaveyCapeManager.clearAll();
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
             String configuredFont = FontModule.CONFIG.get().guiFont;
@@ -102,6 +105,7 @@ public class CookieMain implements ClientModInitializer {
             DanceRoomManager.resetStateAndRelease();
             RefillManager.reset();
             AutoLManager.reset();
+            WaveyCapeManager.clearAll();
             IrcClient.disconnect();
             GemstoneESPManager.onDisconnect();
             WormLavaESPManager.onDisconnect();

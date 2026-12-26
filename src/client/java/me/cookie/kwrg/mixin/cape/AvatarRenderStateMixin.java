@@ -2,6 +2,7 @@ package me.cookie.kwrg.mixin.cape;
 
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager.ModelAppearance;
 import me.cookie.kwrg.duck.KwrgAvatarState;
+import me.cookie.kwrg.render.cape.WaveyCapeRenderData;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
@@ -13,6 +14,7 @@ public class AvatarRenderStateMixin implements KwrgAvatarState {
     @Unique private RenderType kwrg$customCape = null;
     @Unique private Identifier kwrg$customElytra = null;
     @Unique private ModelAppearance kwrg$appearance = ModelAppearance.DEFAULT;
+    @Unique private WaveyCapeRenderData kwrg$waveyCape = null;
 
     @Override
     public RenderType kwrg$getCustomCape() {
@@ -42,5 +44,15 @@ public class AvatarRenderStateMixin implements KwrgAvatarState {
     @Override
     public void kwrg$setAppearance(ModelAppearance appearance) {
         this.kwrg$appearance = appearance;
+    }
+
+    @Override
+    public WaveyCapeRenderData kwrg$getWaveyCape() {
+        return kwrg$waveyCape;
+    }
+
+    @Override
+    public void kwrg$setWaveyCape(WaveyCapeRenderData data) {
+        this.kwrg$waveyCape = data;
     }
 }

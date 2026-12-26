@@ -85,6 +85,7 @@
 		"accessor.SoundEngineAccessor",
 		"accessor.SoundManagerAccessor",
 		"accessor.MinecraftAccessor",
+		"accessor.EntityRenderDispatcherAccessor",
 		"accessor.NativeImageAccessor",
 		"accessor.TitleBrowserServerPoolAccessor",
 		"accessor.TitleBrowserLanServerAccessor"
