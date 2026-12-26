@@ -958,6 +958,305 @@ public final class BroadcastPartyTest {
         assert notices.size() == 4;
     }
 
+    private void manualRosterRevokesEmptyAssumption() {
+        // Host: empty check passes -> manual /pl reveals Host + Eve before first invite -> aborts & closes Alice, keeps /pl visible
+        receive("Alice", alice, JOIN);
+        tick(801);
+        expect("pl");
+        line(EMPTY);
+        messages.clear();
+        assert !party.manualCommand("pl");
+        assert !line(BAR);
+        assert !line("Party Members (2)");
+        assert !line("Party Leader: [MVP++] Host ●");
+        assert !line("Party Members: Eve ●");
+        assert !line(BAR);
+        tick(1);
+        expect();
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + alice.message(CLOSED)));
+        assert notices.getLast().contains("已有队伍");
+
+        // Guest in WAIT_INVITE: manual /pl reveals Host + Eve -> cancels with host & ignores later invite
+        var guestWaitInvite = new BroadcastPartyTest();
+        Ticket gt1 = guestWaitInvite.request();
+        guestWaitInvite.receive("Alice", gt1, QUEUED);
+        guestWaitInvite.messages.clear();
+        assert !guestWaitInvite.party.manualCommand("pl");
+        assert !guestWaitInvite.line(BAR);
+        assert !guestWaitInvite.line("Party Members (2)");
+        assert !guestWaitInvite.line("Party Leader: [MVP++] Host ●");
+        assert !guestWaitInvite.line("Party Members: Eve ●");
+        assert !guestWaitInvite.line(BAR);
+        assert !guestWaitInvite.party.busy();
+        assert guestWaitInvite.messages.equals(List.of("Alice " + gt1.message(CANCEL)));
+        assert !guestWaitInvite.line("[MVP+] Alice has invited you to join their party!");
+        guestWaitInvite.expect();
+
+        // Guest in WAIT_ACK with buffered early invite: manual /pl reveals Host + Eve -> cancels & ignores later QUEUED
+        var guestWaitAck = new BroadcastPartyTest();
+        Ticket gt2 = guestWaitAck.request();
+        assert guestWaitAck.line("[MVP+] Alice has invited you to join their party!");
+        guestWaitAck.messages.clear();
+        assert !guestWaitAck.party.manualCommand("pl");
+        assert !guestWaitAck.line(BAR);
+        assert !guestWaitAck.line("Party Members (2)");
+        assert !guestWaitAck.line("Party Leader: [MVP++] Host ●");
+        assert !guestWaitAck.line("Party Members: Eve ●");
+        assert !guestWaitAck.line(BAR);
+        assert !guestWaitAck.party.busy();
+        assert guestWaitAck.messages.equals(List.of("Alice " + gt2.message(CANCEL)));
+        guestWaitAck.receive("Alice", gt2, QUEUED);
+        guestWaitAck.expect();
+
+        // Host in WAIT_ARRIVALS: manual /pl revealing an unexpected member also aborts
+        var hostStranger = new BroadcastPartyTest();
+        hostStranger.invitePair();
+        hostStranger.roster("Alice ● Bob ●", 3);
+        hostStranger.expect("p warp");
+        hostStranger.messages.clear();
+        assert !hostStranger.party.manualCommand("pl");
+        hostStranger.roster("Alice ● Stranger ●", 3);
+        assert !hostStranger.party.busy();
+        assert hostStranger.messages.contains("Alice " + hostStranger.alice.message(FAILED));
+        assert hostStranger.messages.contains("Bob " + hostStranger.bob.message(FAILED));
+    }
+
+    private void joinEventBeforeFirstInvite() {
+        // Host: JOIN -> EMPTY -> "Eve joined the party!" before first invite -> next tick re-checks /pl instead of p invite
+        receive("Alice", alice, JOIN);
+        tick(801);
+        expect("pl");
+        line(EMPTY);
+        messages.clear();
+        assert !line("Eve joined the party!");
+        tick(1);
+        expect("pl");
+        roster("Eve ●", 2);
+        expect();
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + alice.message(CLOSED)));
+
+        // If the re-check confirms party is empty again, host proceeds to invite Alice
+        var recovered = new BroadcastPartyTest();
+        recovered.receive("Alice", recovered.alice, JOIN);
+        recovered.tick(801);
+        recovered.expect("pl");
+        recovered.line(EMPTY);
+        assert !recovered.line("Eve joined the party!");
+        recovered.tick(1);
+        recovered.expect("pl");
+        recovered.line(EMPTY);
+        recovered.tick(1);
+        recovered.expect("p invite Alice");
+
+        // Guest in WAIT_INVITE joining another party cancels with host before accepting
+        var guestJoined = new BroadcastPartyTest();
+        Ticket gt = guestJoined.request();
+        guestJoined.receive("Alice", gt, QUEUED);
+        guestJoined.messages.clear();
+        assert !guestJoined.line("You have joined [VIP] Eve's party!");
+        assert !guestJoined.party.busy();
+        assert guestJoined.messages.equals(List.of("Alice " + gt.message(CANCEL)));
+        assert !guestJoined.line("[MVP+] Alice has invited you to join their party!");
+        guestJoined.expect();
+    }
+
+    private void closeListingPreservesOtherListingQueue() {
+        // Closing listing A aborts A's batch without closing Eve queued under listing B; Eve proceeds after empty re-check
+        invitePair();
+        Ticket listingB = new Ticket(id(), id());
+        receive("Eve", listingB, JOIN);
+        messages.clear();
+        party.closeListing(LOBBY.id());
+        assert messages.contains("Alice " + alice.message(CLOSED));
+        assert messages.contains("Bob " + bob.message(CLOSED));
+        assert !messages.contains("Eve " + listingB.message(CLOSED));
+        roster("Alice ● Bob ●", 3);
+        expect();
+        tick(801);
+        expect("pl");
+        line(EMPTY);
+        tick(1);
+        expect("p invite Eve");
+
+        // If host is still in a party when re-checking for listing B, Eve is closed cleanly then
+        var stillOccupied = new BroadcastPartyTest();
+        stillOccupied.invitePair();
+        Ticket listingB2 = new Ticket(id(), id());
+        stillOccupied.receive("Eve", listingB2, JOIN);
+        stillOccupied.messages.clear();
+        stillOccupied.party.closeListing(LOBBY.id());
+        assert !stillOccupied.messages.contains("Eve " + listingB2.message(CLOSED));
+        stillOccupied.roster("Alice ● Bob ●", 3);
+        stillOccupied.expect();
+        stillOccupied.messages.clear();
+        stillOccupied.tick(801);
+        stillOccupied.expect("pl");
+        stillOccupied.roster("Alice ● Bob ●", 3);
+        stillOccupied.expect();
+        assert stillOccupied.messages.equals(List.of("Eve " + listingB2.message(CLOSED)));
+        assert !stillOccupied.party.busy();
+    }
+
+    private void unrelatedMessageBetweenBarAndHeader() {
+        // Unrelated chat line between opening BAR and "Party Members (2)" must pass through without invalidating /pl
+        receive("Alice", alice, JOIN);
+        tick(801);
+        line(EMPTY);
+        tick(1);
+        tick(750);
+        expect("pl", "p invite Alice", "pl");
+        assert line(BAR);
+        assert !line("Unrelated message");
+        assert line("Party Members (2)");
+        assert line("Party Leader: [MVP++] Host ●");
+        assert line("Party Members: Alice ●");
+        assert line(BAR);
+        expect("p warp");
+
+        // Header without any opening BAR must still be rejected as INVALID
+        var noBar = new BroadcastPartyTest();
+        noBar.receive("Alice", noBar.alice, JOIN);
+        noBar.tick(801);
+        noBar.line(EMPTY);
+        noBar.tick(1);
+        noBar.tick(750);
+        noBar.expect("pl", "p invite Alice", "pl");
+        assert !noBar.line("Party Members (2)");
+        assert !noBar.party.busy() || noBar.notices.getLast().contains("队伍名单不完整");
+        noBar.expect();
+    }
+
+    private void pendingManualListRespectsQuietUntil() {
+        // Deferred manual /pl must wait for quietUntil after an auto /pl timeout
+        invitePair();
+        assert line(BAR);
+        assert party.manualCommand("pl");
+        tick(4_100);
+        expect();
+        assert notices.getLast().contains("查询超时");
+        tick(3_999);
+        expect();
+        tick(1);
+        expect("pl");
+        assert !line(EMPTY);
+        assert !party.busy();
+
+        // Also verify quietUntil is respected after an INVALID auto /pl
+        var invalidCase = new BroadcastPartyTest();
+        invalidCase.invitePair();
+        assert invalidCase.line(BAR);
+        assert invalidCase.party.manualCommand("pl");
+        assert invalidCase.line("Party Members (2)");
+        assert !invalidCase.line(BAR); // incomplete roster -> INVALID sets quietUntil
+        invalidCase.expect();
+        invalidCase.tick(3_999);
+        invalidCase.expect();
+        invalidCase.tick(1);
+        invalidCase.expect("pl");
+        assert !invalidCase.line(EMPTY);
+    }
+
+    private void unnamedExpiredClearsBufferedInvite() {
+        // Unnamed expiry in WAIT_ACK clears buffered invite so QUEUED waits for a fresh invite
+        for (String msg : List.of("The party invitation has expired.", "The party invite has expired.")) {
+            var scenario = new BroadcastPartyTest();
+            Ticket ticket = scenario.request();
+            assert scenario.line("[MVP+] Alice has invited you to join their party!");
+            assert scenario.line(msg) : msg;
+            scenario.receive("Alice", ticket, QUEUED);
+            scenario.expect();
+            assert scenario.line("[MVP+] Alice has invited you to join their party!");
+            scenario.expect("p accept Alice");
+        }
+
+        // Unrelated unnamed expiry in WAIT_ACK without a buffered invite is ignored
+        Ticket ticket = request();
+        assert !line("The party invitation has expired.");
+        assert party.busy();
+        receive("Alice", ticket, QUEUED);
+        expect();
+    }
+
+    private void lateCancelDuringWaitDisbandIgnored() {
+        // Late CANCEL from an already-warped member during WAIT_DISBAND must not abort disband or clear Eve in queue
+        invitePair();
+        roster("Alice ● Bob ●", 3);
+        expect("p warp");
+        receive("Alice", alice, ARRIVED, 1);
+        receive("Bob", bob, ARRIVED, 1);
+        tick(1);
+        roster("Alice ● Bob ●", 3);
+        expect("pl", "p disband");
+        receive("Eve", eve, JOIN);
+        messages.clear();
+        receive("Alice", alice, CANCEL);
+        assert messages.isEmpty() : "Unexpected messages on late CANCEL in WAIT_DISBAND: " + messages;
+        assert party.busy();
+        // Confirm disband completes normally and Eve is then processed
+        tick(1_500);
+        expect("pl");
+        line(EMPTY);
+        tick(1);
+        expect("pl");
+        line(EMPTY);
+        tick(1);
+        expect("p invite Eve");
+    }
+
+    private void emptyQueueInvalidatesCollectCallback() {
+        // Case A: Alice cancels during Check.EMPTY, EMPTY returns, then Bob joins -> Bob gets full 800ms collect window + own /pl
+        receive("Alice", alice, JOIN);
+        tick(801);
+        expect("pl");
+        receive("Alice", alice, CANCEL);
+        line(EMPTY);
+        receive("Bob", bob, JOIN);
+        tick(1);
+        expect();
+        tick(798);
+        expect();
+        tick(1);
+        expect("pl");
+        line(EMPTY);
+        tick(1);
+        expect("p invite Bob");
+
+        // Case B: Alice cancels during Check.EMPTY, Bob joins before old /pl returns -> old callback does not skip Bob's 800ms window
+        var beforeReturn = new BroadcastPartyTest();
+        beforeReturn.receive("Alice", beforeReturn.alice, JOIN);
+        beforeReturn.tick(801);
+        beforeReturn.expect("pl");
+        beforeReturn.receive("Alice", beforeReturn.alice, CANCEL);
+        beforeReturn.now += 10;
+        beforeReturn.receive("Bob", beforeReturn.bob, JOIN);
+        beforeReturn.line(EMPTY);
+        beforeReturn.tick(1);
+        beforeReturn.expect();
+        beforeReturn.tick(799);
+        beforeReturn.expect("pl");
+        beforeReturn.line(EMPTY);
+        beforeReturn.tick(1);
+        beforeReturn.expect("p invite Bob");
+
+        // Case C: Alice cancels in INVITING before first invite, then Bob joins before next tick -> resets to IDLE for Bob's window
+        var inInviting = new BroadcastPartyTest();
+        inInviting.receive("Alice", inInviting.alice, JOIN);
+        inInviting.tick(801);
+        inInviting.expect("pl");
+        inInviting.line(EMPTY);
+        inInviting.receive("Alice", inInviting.alice, CANCEL);
+        inInviting.receive("Bob", inInviting.bob, JOIN);
+        inInviting.tick(1);
+        inInviting.expect();
+        inInviting.tick(799);
+        inInviting.expect("pl");
+        inInviting.line(EMPTY);
+        inInviting.tick(1);
+        inInviting.expect("p invite Bob");
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -992,6 +1291,14 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().invitationSpellingExpired();
         new BroadcastPartyTest().changeLobbyNotifiesQueue();
         new BroadcastPartyTest().backgroundOccupiedNoticeDeduplicated();
+        new BroadcastPartyTest().manualRosterRevokesEmptyAssumption();
+        new BroadcastPartyTest().joinEventBeforeFirstInvite();
+        new BroadcastPartyTest().closeListingPreservesOtherListingQueue();
+        new BroadcastPartyTest().unrelatedMessageBetweenBarAndHeader();
+        new BroadcastPartyTest().pendingManualListRespectsQuietUntil();
+        new BroadcastPartyTest().unnamedExpiredClearsBufferedInvite();
+        new BroadcastPartyTest().lateCancelDuringWaitDisbandIgnored();
+        new BroadcastPartyTest().emptyQueueInvalidatesCollectCallback();
         System.out.println("BroadcastParty checks passed");
     }
 }

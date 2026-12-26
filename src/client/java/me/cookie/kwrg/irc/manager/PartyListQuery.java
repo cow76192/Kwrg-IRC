@@ -49,7 +49,6 @@ final class PartyListQuery {
         }
         var role = ROLE.matcher(line);
         if (!role.matches()) {
-            if (count < 0) started = false;
             return Result.OTHER;
         }
         if (count <= 0) return Result.INVALID;

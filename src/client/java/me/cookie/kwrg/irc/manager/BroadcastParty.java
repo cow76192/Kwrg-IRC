@@ -30,11 +30,13 @@ final class BroadcastParty {
     private static final Pattern INVITE = Pattern.compile("(?i)" + PLAYER + " has invited you to join (?:their|the) party[!.]?.*");
     private static final Pattern INVITED = Pattern.compile("(?i)(?:You|" + PLAYER + ") (?:have |has )?invited " + PLAYER + " to (?:join )?(?:the |your )?party[!.]?.*");
     private static final Pattern JOINED = Pattern.compile("(?i)" + PLAYER + " (?:has )?joined the party[!.]?");
+    private static final Pattern JOINED_OTHER = Pattern.compile("(?i)You (?:have )?joined " + PLAYER + "'s party[!.]?");
     private static final Pattern DISBANDED = Pattern.compile("(?i)(?:You (?:have )?disbanded the party|" + PLAYER + " has disbanded the party|The party was disbanded.*)[!.]?");
     private static final Pattern LEAVE = Pattern.compile("(?i)You (?:left the party|(?:have been|were) (?:kicked|removed) from the party).*");
     private static final Pattern CHANGE = Pattern.compile("(?i)(?:The party was transferred to .*|" + PLAYER + " (?:has left|has been removed from|was kicked from) the party.*)");
     private static final Pattern PEER_INVITE_FAILED = Pattern.compile("(?i)" + PLAYER + " (?:is already in a party|has declined .*|is not online|is offline).*");
     private static final Pattern NAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invit(?:e|ation) (?:to|from) " + PLAYER + "(?:\\s+.*)?(?:has )?expired.*");
+    private static final Pattern UNNAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*");
     private static final Pattern HOST_NAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot invite (?!that\\b|yourself\\b)" + PLAYER + "\\b.*|Couldn't find a player with that name:\\s*'?" + PLAYER + "'?\\b.*)");
     private static final Pattern HOST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:Couldn't find a player with that name[!.]?|You cannot invite (?:that player|yourself).*|You are already in a party.*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
     private static final Pattern GUEST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot join .*|You are already in a party.*|You (?:do not|don't) have (?:a pending |an )?invit(?:e|ation).*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
@@ -80,6 +82,7 @@ final class BroadcastParty {
     private long deadline;
     private long nextAction;
     private long collectUntil;
+    private long queueGeneration;
     private long pendingInviteUntil;
     private boolean sending;
     private Runnable whenEmpty;
@@ -108,7 +111,7 @@ final class BroadcastParty {
     }
 
     boolean busy() {
-        return phase != Phase.IDLE || !queue.isEmpty() || query != null || clock.getAsLong() < quietUntil;
+        return phase != Phase.IDLE || !queue.isEmpty() || query != null || pendingManualList || clock.getAsLong() < quietUntil;
     }
 
     private void reply(Request peer, Action action) {
@@ -136,6 +139,7 @@ final class BroadcastParty {
             reply(r, CLOSED);
             return true;
         });
+        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
         if (batch.values().stream().anyMatch(r -> r.ticket.listing().equals(id))) {
             notice.accept("广播已关闭，已停止自动组队，请手动检查队伍");
             for (Request r : batch.values()) {
@@ -143,11 +147,6 @@ final class BroadcastParty {
                 rememberHandled(r, terminal, now);
                 reply(r, terminal);
             }
-            for (Request r : queue.values()) {
-                rememberHandled(r, CLOSED, now);
-                reply(r, CLOSED);
-            }
-            queue.clear();
             finish();
         }
     }
@@ -259,6 +258,7 @@ final class BroadcastParty {
 
     private void query(Check purpose) {
         if (query != null) throw new IllegalStateException("Overlapping party queries");
+        hideFooterUntil = 0;
         check = purpose;
         query = new PartyListQuery(clock.getAsLong(), false);
         command("pl");
@@ -269,7 +269,7 @@ final class BroadcastParty {
     }
 
     void checkEmpty(Runnable action, boolean dedupeOccupied) {
-        if (phase != Phase.IDLE || query != null) return;
+        if (phase != Phase.IDLE || query != null || pendingManualList) return;
         phase = Phase.CHECK_EMPTY;
         deadline = clock.getAsLong() + 4_000;
         whenEmpty = action;
@@ -326,7 +326,10 @@ final class BroadcastParty {
                 } else if (queue.size() >= 16) {
                     reply(peer, FULL);
                 } else {
-                    if (queue.isEmpty()) collectUntil = now + 800;
+                    if (queue.isEmpty()) {
+                        collectUntil = now + 800;
+                        queueGeneration++;
+                    }
                     queue.put(key, peer);
                     reply(peer, QUEUED);
                 }
@@ -335,8 +338,11 @@ final class BroadcastParty {
                 if (waiting != null && waiting.ticket.equals(ticket)) {
                     queue.remove(key);
                     rememberHandled(waiting, CLOSED, clock.getAsLong());
+                    if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
                 }
-                if (active != null && active.ticket.equals(ticket)) abort("申请者已取消，请检查临时队伍");
+                if (active != null && active.ticket.equals(ticket) && phase != Phase.WAIT_DISBAND) {
+                    abort("申请者已取消，请检查临时队伍");
+                }
             }
             case ARRIVED -> {
                 if (phase == Phase.WAIT_ARRIVALS && clock.getAsLong() < deadline
@@ -395,7 +401,7 @@ final class BroadcastParty {
     }
 
     private void maybeRunPendingManualList(long now) {
-        if (!pendingManualList || query != null || now < hideFooterUntil) return;
+        if (!pendingManualList || query != null || now < hideFooterUntil || now < quietUntil) return;
         pendingManualList = false;
         query = new PartyListQuery(now, true);
         check = Check.MANUAL;
@@ -411,6 +417,7 @@ final class BroadcastParty {
             reply(r, CLOSED);
             return true;
         });
+        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
         if (query != null) {
             if (now < query.deadline) return;
             expireQuery(now);
@@ -421,9 +428,12 @@ final class BroadcastParty {
         if (now < quietUntil) return;
         if (phase == Phase.IDLE) {
             if (!queue.isEmpty() && now >= collectUntil) {
+                long wave = queueGeneration;
                 checkEmpty(() -> {
-                    phase = Phase.INVITING;
-                    deadline = clock.getAsLong() + 30_000;
+                    if (queueGeneration == wave && !queue.isEmpty() && clock.getAsLong() >= collectUntil) {
+                        phase = Phase.INVITING;
+                        deadline = clock.getAsLong() + 30_000;
+                    }
                 });
             }
             return;
@@ -479,6 +489,21 @@ final class BroadcastParty {
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
         maybeRunPendingManualList(now);
+    }
+
+    private void observeManualRoster(PartyListQuery list, String self) {
+        if ((phase == Phase.INVITING && batch.isEmpty())
+                || phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE) {
+            abort("已有队伍，已取消广播或组队请求");
+            return;
+        }
+        if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)) {
+            list.members.remove(self);
+            if (!self.equalsIgnoreCase(list.leader)
+                    || list.members.stream().anyMatch(name -> !batch.containsKey(name.toLowerCase(Locale.ROOT)))) {
+                abort("队长或成员与预期不符，已停止自动组队");
+            }
+        }
     }
 
     private void roster(Check purpose, PartyListQuery list, boolean empty, String self) {
@@ -657,6 +682,7 @@ final class BroadcastParty {
                 boolean empty = result == PartyListQuery.Result.EMPTY;
                 if (empty && silent) hideFooterUntil = now + 500;
                 if (check != Check.MANUAL) roster(check, current, empty, self);
+                else if (!empty) observeManualRoster(current, self);
                 maybeRunPendingManualList(now);
                 return silent;
             }
@@ -710,7 +736,20 @@ final class BroadcastParty {
             }
         }
         if (handleInviteFailure(line)) return true;
-        if (batch.isEmpty()) return false;
+        if (batch.isEmpty()) {
+            boolean partyEvent = JOINED.matcher(line).matches()
+                    || CHANGE.matcher(line).matches()
+                    || JOINED_OTHER.matcher(line).matches();
+            if (partyEvent) {
+                if (phase == Phase.INVITING) {
+                    phase = Phase.IDLE;
+                    nextAction = 0;
+                } else if (guest != null && (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE)) {
+                    abort("队伍发生意外变更，已停止自动组队");
+                }
+            }
+            return false;
+        }
         var invited = INVITED.matcher(line);
         if (invited.matches() && batch.containsKey(invited.group(2).toLowerCase(Locale.ROOT))
                 && (invited.group(1) == null || self.equalsIgnoreCase(invited.group(1)))) return true;
@@ -766,6 +805,10 @@ final class BroadcastParty {
             return false;
         }
 
+        if (guestWaitAck && clock.getAsLong() < pendingInviteUntil && UNNAMED_INVITE_EXPIRED.matcher(line).matches()) {
+            pendingInviteUntil = 0;
+            return true;
+        }
         if (hostInvitePhase && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
             abort("邀请或入队失败，请检查队伍状态");
             return true;

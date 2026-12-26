@@ -12,6 +12,7 @@ public final class BroadcastManagerTest {
         testPublishConfirmationAndBackoff();
         testLatestActiveSelection();
         testDuplicateBroadcastPreservesOriginalExpiry();
+        testCloseAfterCacheExpiryCancelsPendingGuest();
     }
 
     private static void testPublishConfirmationAndBackoff() {
@@ -106,5 +107,40 @@ public final class BroadcastManagerTest {
         assert BroadcastManager.recordAdvertisement(test2, "Alice", t14);
         assert BroadcastManager.resolveActive("Alice", test2.id(), 1_000L + ttl + 1L).equals(test2);
         assert BroadcastManager.resolveActive("Alice", test2.id(), t14 + ttl + 1L) == null;
+    }
+
+    private static void testCloseAfterCacheExpiryCancelsPendingGuest() {
+        BroadcastManager.reset();
+        long[] clock = {0L};
+        List<String> commands = new ArrayList<>();
+        List<String> notices = new ArrayList<>();
+        BroadcastParty party = new BroadcastParty(() -> clock[0], commands::add, (target, msg) -> { }, notices::add);
+
+        Listing listing1 = new Listing("TEST", "mini1", "cccccccccccccccc", false);
+        assert BroadcastManager.recordAdvertisement(listing1, "Alice", 0L, party);
+
+        // Request join just before 15m TTL expiry (899s), pass empty check -> guest is waiting in WAIT_ACK
+        clock[0] = 899_000L;
+        party.request("Alice", listing1);
+        assert party.onLine("You are not currently in a party.", "Host");
+        assert party.isGuest();
+
+        // Close arrives at 901s (after ACTIVE cache entry already expired): must still cancel the pending guest request
+        clock[0] = 901_000L;
+        Listing closed1 = new Listing("TEST", "mini1", listing1.id(), true);
+        assert !BroadcastManager.recordAdvertisement(closed1, "Alice", 901_000L, party);
+        assert !party.isGuest() : "Pending guest request was not cancelled after ACTIVE cache expiry";
+        assert notices.getLast().contains("广播已关闭");
+
+        // Stale close for an old listing ID must not delete a newer ACTIVE listing or cancel a guest waiting on the newer listing
+        Listing listing2 = new Listing("TEST", "mini2", "dddddddddddddddd", false);
+        assert BroadcastManager.recordAdvertisement(listing2, "Alice", 902_000L, party);
+        clock[0] = 903_000L;
+        party.request("Alice", listing2);
+        assert party.onLine("You are not currently in a party.", "Host");
+        assert party.isGuest();
+        assert !BroadcastManager.recordAdvertisement(closed1, "Alice", 904_000L, party);
+        assert BroadcastManager.resolveActive("Alice", listing2.id(), 904_000L).equals(listing2);
+        assert party.isGuest();
     }
 }

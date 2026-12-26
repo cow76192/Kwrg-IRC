@@ -408,13 +408,17 @@ public final class BroadcastManager {
     }
 
     public static boolean recordAdvertisement(Listing listing, String username, long now) {
+        return recordAdvertisement(listing, username, now, PARTY);
+    }
+
+    static boolean recordAdvertisement(Listing listing, String username, long now, BroadcastParty party) {
         expire(now);
         String key = username.toLowerCase(Locale.ROOT) + "/" + listing.area();
         Advertisement previous = ACTIVE.get(key);
         if (listing.closed()) {
+            party.cancelRequest(username, listing.id());
             if (previous != null && previous.listing().id().equals(listing.id())) {
                 ACTIVE.remove(key);
-                PARTY.cancelRequest(username, listing.id());
             }
             return false;
         }
@@ -423,7 +427,7 @@ public final class BroadcastManager {
             return true;
         }
         if (previous != null) {
-            PARTY.cancelRequest(username, previous.listing().id());
+            party.cancelRequest(username, previous.listing().id());
         }
         // Remove before putting so updated listings move to the tail in recency order.
         ACTIVE.remove(key);
