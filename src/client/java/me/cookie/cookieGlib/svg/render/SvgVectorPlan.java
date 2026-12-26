@@ -35,6 +35,8 @@ public final class SvgVectorPlan {
     static final int MAX_EDGES = 131_072;
     static final int MAX_SHAPES = 4_096;
     static final int MAX_BATCHES = 128;
+    // 每条边都要向右绘制到图形边界。仅限制边数无法约束大面积重叠时的片元开销。
+    private static final long MAX_FRAGMENT_PIXELS = 32L * 1024 * 1024;
     private static final int MAX_RASTER_SIDE = 1024;
     // 设备像素空间展平容差：0.15 像素以内曲线与真实三次贝塞尔几乎不可分辨。
     private static final double FLATTEN_TOLERANCE = 0.15;
@@ -262,6 +264,7 @@ public final class SvgVectorPlan {
         private int shapeCount;
         private int pendingShapeCount;
         private int pendingEdgeCount;
+        private long fragmentPixels;
 
         // 单个图形展平时复用的临时边缓冲区，减少临时数组分配。
         private float[] scratchEdges = new float[256 * 5];
@@ -427,6 +430,8 @@ public final class SvgVectorPlan {
                     if (y > maxY) maxY = y;
                     count = appendEdge(count, curX, curY, x, y, clip);
                     if (count < 0) return false;
+                    // Z 后可以直接继续绘制，当前起点仍是上一个子路径的起点。
+                    hasSubpath = true;
                     curX = x;
                     curY = y;
                 } else if (type == PathIterator.SEG_CLOSE) {
@@ -522,8 +527,10 @@ public final class SvgVectorPlan {
                 List<PendingShape> list = channels[c];
                 for (PendingShape shape : list) {
                     int beforeEdges = edgeCount;
-                    emitEdges(shape, c);
+                    if (!emitEdges(shape, c)) return false;
                     if (edgeCount > beforeEdges) {
+                        fragmentPixels += (long) (shape.bx1 - shape.bx0) * (shape.by1 - shape.by0);
+                        if (fragmentPixels > MAX_FRAGMENT_PIXELS) return false;
                         emitCover(shape, c);
                     }
                 }
@@ -537,7 +544,7 @@ public final class SvgVectorPlan {
             return true;
         }
 
-        private void emitEdges(PendingShape shape, int channel) {
+        private boolean emitEdges(PendingShape shape, int channel) {
             int needed = (edgeCount + shape.rawEdgeCount) * EDGE_FLOATS;
             if (needed > edgeOut.length) {
                 edgeOut = Arrays.copyOf(edgeOut, Math.max(needed, edgeOut.length * 2));
@@ -552,6 +559,8 @@ public final class SvgVectorPlan {
                 float qx1 = shape.bx1;
                 float qy1 = Math.min(shape.by1, (float) Math.ceil(by));
                 if (!(qx1 > qx0 && qy1 > qy0)) continue;
+                fragmentPixels += (long) (qx1 - qx0) * (long) (qy1 - qy0);
+                if (fragmentPixels > MAX_FRAGMENT_PIXELS) return false;
 
                 int d = edgeCount * EDGE_FLOATS;
                 edgeOut[d] = ax;
@@ -566,6 +575,7 @@ public final class SvgVectorPlan {
                 edgeOut[d + 9] = ch;
                 edgeCount++;
             }
+            return true;
         }
 
         private void emitCover(PendingShape shape, int channel) {

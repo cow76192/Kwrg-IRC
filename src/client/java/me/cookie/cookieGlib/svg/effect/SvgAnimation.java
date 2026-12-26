@@ -107,7 +107,8 @@ public final class SvgAnimation {
         String kind = active.kind();
         Sample sample = active.sample();
         boolean transform = kind.equalsIgnoreCase("animateTransform");
-        String name = transform ? "transform" : attr(element, "attributeName");
+        String target = attr(element, "attributeName");
+        String name = transform && !"gradientTransform".equals(target) ? "transform" : target;
         if (name == null) return;
         boolean discrete = isDiscrete(element);
         String value;
@@ -300,6 +301,14 @@ public final class SvgAnimation {
         }
         String existing = attr(node, target);
         if (existing != null) return existing;
+        if (node != null && "lineargradient".equals(node.tag()) && "x2".equals(target)) return "100%";
+        if (node != null && "radialgradient".equals(node.tag())) {
+            if ("fx".equals(target) || "fy".equals(target)) {
+                String center = attr(node, "fx".equals(target) ? "cx" : "cy");
+                return center == null ? "50%" : center;
+            }
+            if ("cx".equals(target) || "cy".equals(target) || "r".equals(target)) return "50%";
+        }
         if ("opacity".equals(target) || "fill-opacity".equals(target)
                 || "stroke-opacity".equals(target) || "stop-opacity".equals(target) || "flood-opacity".equals(target)) {
             return "1";
@@ -546,10 +555,29 @@ public final class SvgAnimation {
         String text = raw.trim();
         if (text.startsWith("+")) text = text.substring(1).trim();
         if (text.isEmpty()) return null;
+        if (text.indexOf(':') >= 0) {
+            boolean negative = text.startsWith("-");
+            String[] parts = text.substring(negative ? 1 : 0).split(":", 4);
+            if (parts.length != 2 && parts.length != 3) return null;
+            Double hours = parts.length == 3 ? parseNumber(parts[0]) : Double.valueOf(0);
+            Double minutes = parseNumber(parts[parts.length - 2]);
+            Double seconds = parseNumber(parts[parts.length - 1]);
+            if (hours == null || hours < 0 || hours != Math.floor(hours)
+                    || minutes == null || minutes < 0 || minutes >= 60 || minutes != Math.floor(minutes)
+                    || seconds == null || seconds < 0 || seconds >= 60) return null;
+            double total = (hours * 3600 + minutes * 60 + seconds) * (negative ? -1 : 1);
+            return Double.isFinite(total) ? total : null;
+        }
         double scale = 1.0;
         if (text.endsWith("ms")) {
             text = text.substring(0, text.length() - 2).trim();
             scale = 0.001;
+        } else if (text.endsWith("min")) {
+            text = text.substring(0, text.length() - 3).trim();
+            scale = 60;
+        } else if (text.endsWith("h")) {
+            text = text.substring(0, text.length() - 1).trim();
+            scale = 3600;
         } else if (text.endsWith("s")) {
             text = text.substring(0, text.length() - 1).trim();
         }
@@ -567,7 +595,7 @@ public final class SvgAnimation {
         return value == null ? null : (value == 0.0 ? 0.0 : value);
     }
 
-    private record Window(double start, double duration, double repeat, boolean indefinite, boolean freeze) {
+    private record Window(double start, double duration, double activeDuration, boolean freeze) {
     }
 
     /** SMIL 采样时刻在当前周期内的相位 [0, 1] 及已完成的整轮重复次数。 */
@@ -893,38 +921,55 @@ public final class SvgAnimation {
         if (begin == null) return null;
         boolean freeze = "freeze".equalsIgnoreCase(attr(element, "fill"));
         String durRaw = attr(element, "dur");
+        Double duration;
         if ("set".equals(tag(element)) && (durRaw == null || "indefinite".equalsIgnoreCase(durRaw))) {
-            return new Window(begin, Double.POSITIVE_INFINITY, 1.0, true, true);
+            duration = Double.POSITIVE_INFINITY;
+        } else {
+            duration = seconds(durRaw);
         }
-        Double duration = seconds(durRaw);
         if (duration == null || duration <= 0.0) return null;
         String repeatText = attr(element, "repeatCount");
-        if (repeatText == null) return new Window(begin, duration, 1.0, false, freeze);
-        if (repeatText.equalsIgnoreCase("indefinite")) return new Window(begin, duration, Double.POSITIVE_INFINITY, true, freeze);
-        Double repeat = parseNumber(repeatText);
-        if (repeat == null || repeat < 0.0) return new Window(begin, duration, 1.0, false, freeze);
-        return new Window(begin, duration, repeat, false, freeze);
+        boolean indefinite = "indefinite".equalsIgnoreCase(repeatText);
+        Double repeat = indefinite ? null : parseNumber(repeatText);
+        String repeatDur = attr(element, "repeatDur");
+        boolean unlimited = "indefinite".equalsIgnoreCase(repeatDur);
+        Double limit = unlimited ? null : seconds(repeatDur);
+        // 只指定 repeatDur 时可以播放多轮；同时指定次数与时长时取较早的终点。
+        double active = duration;
+        if (indefinite || unlimited || (limit != null && limit > 0)) active = Double.POSITIVE_INFINITY;
+        if (repeat != null && repeat > 0) active = duration * repeat;
+        if (limit != null && limit > 0) active = Math.min(active, limit);
+
+        // end 是文档时间轴上的绝对时刻，选取开始之后最早的有效终点，不能延长原有周期。
+        String endText = attr(element, "end");
+        if (endText != null) {
+            boolean hasOffset = false, open = false;
+            double end = Double.POSITIVE_INFINITY;
+            for (String item : segments(endText)) {
+                if ("indefinite".equalsIgnoreCase(item)) {
+                    open = true;
+                    continue;
+                }
+                Double offset = seconds(item);
+                if (offset != null) {
+                    hasOffset = true;
+                    if (offset > begin) end = Math.min(end, offset);
+                }
+            }
+            if (hasOffset && !open && !Double.isFinite(end)) return null;
+            active = Math.min(active, end - begin);
+        }
+        return new Window(begin, duration, active, freeze);
     }
 
     private static Sample sample(Window window, long timeMs) {
         double local = timeMs / 1000.0 - window.start();
         if (local < -EPSILON) return null;
         if (local < 0.0) local = 0.0;
-        if (Double.isInfinite(window.duration())) return new Sample(1.0, 0L);
-        if (!window.indefinite()) {
-            double total = window.duration() * window.repeat();
-            if (local >= total - EPSILON) {
-                if (!window.freeze()) return null;
-                double completed = Math.floor(window.repeat());
-                double endCycle = window.repeat() - completed;
-                if (endCycle <= EPSILON) {
-                    long iter = completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed - 1L);
-                    return new Sample(1.0, iter);
-                }
-                long iter = completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed);
-                return new Sample(Math.clamp(endCycle, 0.0, 1.0), iter);
-            }
+        if (local >= window.activeDuration() - EPSILON) {
+            return window.freeze() ? endSample(window) : null;
         }
+        if (Double.isInfinite(window.duration())) return new Sample(1.0, 0L);
         double cycles = local / window.duration();
         // 抵消十进制时长在浮点除法中的极小下偏（如 0.3 / 0.1 = 2.9999999999999996）。
         double tol = Math.min(EPSILON, Math.max(1.0e-12, Math.ulp(cycles) * 8.0));
@@ -936,17 +981,20 @@ public final class SvgAnimation {
         return new Sample(phase, iterations);
     }
 
-    /** 返回有限重复窗口可达的最大整轮索引；无限重复返回 -1。 */
-    private static long maxIterations(Window window) {
-        if (window.indefinite() || Double.isInfinite(window.duration())) return -1L;
-        double repeat = window.repeat();
-        if (repeat <= EPSILON) return 0L;
-        double completed = Math.floor(repeat);
-        double endCycle = repeat - completed;
-        if (endCycle <= EPSILON) {
-            return completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed - 1L);
+    // 整周期终点属于上一轮的末帧，截断的周期则保留实际相位，累计包络与冻结值共用该轮次。
+    private static Sample endSample(Window window) {
+        if (Double.isInfinite(window.duration())) return new Sample(1, 0);
+        double cycles = window.activeDuration() / window.duration();
+        double nearest = Math.rint(cycles);
+        if (nearest >= 1 && Math.abs(cycles - nearest) <= EPSILON) {
+            return new Sample(1, (long) (nearest - 1));
         }
-        return completed >= Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0L, (long) completed);
+        if (!Double.isFinite(cycles)) return new Sample(1, Long.MAX_VALUE);
+        return new Sample(cycles - Math.floor(cycles), (long) cycles);
+    }
+
+    private static long maxIterations(Window window) {
+        return Double.isFinite(window.activeDuration()) ? endSample(window).iterations() : -1L;
     }
 
     private static boolean isDiscrete(SvgNode element) {

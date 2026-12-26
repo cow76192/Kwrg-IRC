@@ -91,9 +91,9 @@ public final class SvgRenderer {
     private record ResourceKey(SvgNode node, double viewportWidth, double viewportHeight) {}
     private record PatternKey(SvgNode node, double viewportWidth, double viewportHeight,
                               double x, double y, double width, double height) {}
+    private record PatternTile(Paint paint, boolean dynamic) {}
 
     private static final ThreadLocal<int[]> DASH_STEPS = new ThreadLocal<>();
-    private static final ThreadLocal<Map<PatternKey, Paint>> PATTERNS = new ThreadLocal<>();
     private static final ThreadLocal<FrameResources> RESOURCES = ThreadLocal.withInitial(FrameResources::new);
     private static final ThreadLocal<int[]> USE_EXPANSIONS = ThreadLocal.withInitial(() -> new int[1]);
     private static final ThreadLocal<int[]> MASK_APPLIES = ThreadLocal.withInitial(() -> new int[1]);
@@ -242,7 +242,6 @@ public final class SvgRenderer {
         DEVICE.get()[1] = safeHeight;
         Graphics2D g = image.createGraphics();
         DASH_STEPS.set(new int[1]);
-        PATTERNS.set(new HashMap<>());
         SvgFilter.beginFrame();
 
         try {
@@ -298,7 +297,6 @@ public final class SvgRenderer {
             SKIP_ANIMATION.remove();
             DEVICE.remove();
             DASH_STEPS.remove();
-            PATTERNS.remove();
             RESOURCES.remove();
             g.dispose();
         }
@@ -316,7 +314,6 @@ public final class SvgRenderer {
         MASK_APPLIES.get()[0] = 0;
         PATH_SEGMENTS.get()[0] = 0;
         DASH_STEPS.set(new int[1]);
-        PATTERNS.set(new HashMap<>());
         SvgFilter.beginFrame();
 
         try {
@@ -326,7 +323,6 @@ public final class SvgRenderer {
             SKIP_ANIMATION.remove();
             DEVICE.remove();
             DASH_STEPS.remove();
-            PATTERNS.remove();
             RESOURCES.remove();
         }
     }
@@ -770,7 +766,7 @@ public final class SvgRenderer {
                 } finally {
                     resources.liveLayerPixels -= reserved;
                 }
-                // 只缓存未引用动态色标、图案或滤镜的图层。
+                // 只缓存未引用动态渐变、图案或滤镜的图层。
                 if (record && resources.dynamicUses() == dynamicUses) {
                     playback.remember(node, effected, before);
                 }
@@ -1159,21 +1155,14 @@ public final class SvgRenderer {
         SvgNode root = document == null ? null : document.root();
         String id = SvgPaint.innerId(raw);
         SvgNode pattern = root == null || id == null ? null : root.index().get(id);
-        if (pattern == null || !"pattern".equals(pattern.tag())) {
+        // 图案内可以引用渐变，但不继续展开嵌套图案，避免循环引用和图块数量膨胀。
+        if (pattern == null || !"pattern".equals(pattern.tag()) || RESOURCES.get().inPattern) {
             return SvgPaint.of(root, style, raw, bounds, viewport.width, viewport.height,
                     pattern == null ? null : RESOURCES.get().stops);
         }
 
+        FrameResources resources = RESOURCES.get();
         List<SvgNode> chain = patternChain(root, pattern);
-        // 整条继承链中任意节点含动画均视为动态图案（含同帧缓存命中），防止 Playback 将图层固化在首帧。
-        if (!SKIP_ANIMATION.get()) {
-            for (SvgNode node : chain) {
-                if (!Playback.fixed(node)) {
-                    RESOURCES.get().dynamicReferences++;
-                    break;
-                }
-            }
-        }
 
         SvgViewBox viewBox = patternViewBox(chain);
         boolean tileInBox = !"userSpaceOnUse".equals(patternAttribute(chain, "patternUnits"));
@@ -1184,18 +1173,29 @@ public final class SvgRenderer {
                 || !Double.isFinite(bounds.getX() + bounds.getY() + bounds.getWidth() + bounds.getHeight()))) return null;
 
         // 仅相对图块的锚点依赖目标位置。相对内容只需按目标宽高区分缓存。
-        Map<PatternKey, Paint> cache = PATTERNS.get();
-        PatternKey key = cache == null ? null : new PatternKey(pattern, viewport.width, viewport.height,
+        PatternKey key = new PatternKey(pattern, viewport.width, viewport.height,
                 tileInBox ? bounds.getX() : 0, tileInBox ? bounds.getY() : 0,
                 needsBox ? bounds.getWidth() : 0, needsBox ? bounds.getHeight() : 0);
-        if (cache != null) {
-            if (cache.containsKey(key)) return cache.get(key);
-            if (cache.size() >= MAX_PATTERNS) return null;
+        PatternTile cached = resources.patterns.get(key);
+        if (cached != null) {
+            if (cached.dynamic()) resources.dynamicReferences++;
+            return cached.paint();
         }
+        if (resources.patterns.size() >= MAX_PATTERNS) return null;
 
-        Paint tile = patternTile(document, chain, style.rules(), viewport, timeMs, bounds, viewBox, tileInBox, contentInBox);
-        if (cache != null) cache.put(key, tile);
-        return tile;
+        // 继承的动画和图案内引用的动态渐变都要传递给复用该图块的每个图层。
+        int before = resources.dynamicUses();
+        if (!SKIP_ANIMATION.get() && chain.stream().anyMatch(node -> !Playback.fixed(node))) {
+            resources.dynamicReferences++;
+        }
+        resources.inPattern = true;
+        try {
+            Paint tile = patternTile(document, chain, style.rules(), viewport, timeMs, bounds, viewBox, tileInBox, contentInBox);
+            resources.patterns.put(key, new PatternTile(tile, before != resources.dynamicUses()));
+            return tile;
+        } finally {
+            resources.inPattern = false;
+        }
     }
 
     // 逐级展开 pattern 的 href/xlink:href 引用链，限制最大深度并截断循环引用。
@@ -1425,14 +1425,13 @@ public final class SvgRenderer {
         Graphics2D part = (Graphics2D) g.create();
         try {
             if (transform != null) part.transform(transform);
-            // 禁止图案内继续解析资源引用，阻断图案之间的循环。
             if (childOpacity < 0.999f && hasFillAndStroke(child.tag(), style, viewport)) {
                 BufferedImage isolated = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
                 Graphics2D ig = isolated.createGraphics();
                 try {
                     ig.setRenderingHints(part.getRenderingHints());
                     ig.setTransform(part.getTransform());
-                    paintShape(ig, null, style, shape, 1.0f, child.pathLengthScale(shape), viewport, timeMs);
+                    paintShape(ig, document, style, shape, 1.0f, child.pathLengthScale(shape), viewport, timeMs);
                 } finally {
                     ig.dispose();
                 }
@@ -1440,7 +1439,7 @@ public final class SvgRenderer {
                 part.setComposite(AlphaComposite.SrcOver.derive(childOpacity));
                 part.drawImage(isolated, 0, 0, null);
             } else {
-                paintShape(part, null, style, shape, childOpacity, child.pathLengthScale(shape), viewport, timeMs);
+                paintShape(part, document, style, shape, childOpacity, child.pathLengthScale(shape), viewport, timeMs);
             }
         } finally {
             part.dispose();
@@ -2102,6 +2101,8 @@ public final class SvgRenderer {
         private long liveLayerPixels;
         private SvgPaint.StopSampler stops;
         private int dynamicReferences;
+        private boolean inPattern;
+        private final Map<PatternKey, PatternTile> patterns = new HashMap<>();
         private final Map<ResourceKey, SvgFilter.Samples> filters = new HashMap<>();
         private final Set<SvgNode> active = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<String, BufferedImage> images = new HashMap<>();

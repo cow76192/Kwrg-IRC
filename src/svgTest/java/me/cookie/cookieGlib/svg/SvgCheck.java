@@ -45,7 +45,9 @@ public final class SvgCheck {
         objectBoxPatterns();
         patternTileOrigin();
         patternTransforms();
+        smilEndTimes();
         animatedGradientStops();
+        animatedGradientCoordinates();
         objectBoxClips();
         nestedClips();
         textClips();
@@ -1611,6 +1613,98 @@ public final class SvgCheck {
         int rgb = texture.getRGB(texture.getWidth() / 2, texture.getHeight() / 2);
         check((rgb >>> 24) == 255 && Math.abs((rgb >> 16 & 255) - (rgb & 255)) < 8,
                 "图层渐变以 SVG 视口而非纹理宽度为基准");
+    }
+
+    private static void animatedGradientCoordinates() {
+        String linear = """
+                <svg viewBox="0 0 100 50">
+                  <g display="none">
+                    <linearGradient id="base" gradientUnits="userSpaceOnUse" x2="100">
+                      <animate attributeName="x2" from="100%" to="20" dur="1s" fill="freeze"/>
+                      <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+                    </linearGradient>
+                    <linearGradient id="g" href="#base"/>
+                  </g>
+                  <g opacity=".5"><rect width="100" height="20" fill="url(#g)"/></g>
+                  <g opacity=".5"><rect y="25" width="100" height="20" fill="url(#g)"/></g>
+                </svg>""";
+        var doc = SvgParser.parse(linear);
+        var playback = new SvgRenderer.Playback(doc, 100, 50);
+        int initial = playback.frame(0).getRGB(50, 10);
+        pixel(playback.frame(1000), 50, 10, 0x800000ff);
+        var middle = playback.frame(500);
+        var expected = SvgRenderer.render(SvgParser.parse(linear.replace("x2=\"100\"", "x2=\"60\"")), 100, 50, 0, false, true);
+        check(initial != expected.getRGB(50, 10), "渐变起点和中点应不同");
+        pixel(middle, 50, 10, expected.getRGB(50, 10));
+        pixel(middle, 50, 35, expected.getRGB(50, 35));
+        pixel(SvgRenderer.render(doc, 100, 50, 1000, false, true), 50, 10, initial);
+        check(SvgScene.compile(doc, 100, 50) == null, "隐藏的渐变坐标动画不能烘焙进静态图层");
+        var local = SvgParser.parse(linear.replace("href=\"#base\"", "href=\"#base\" x2=\"100\""));
+        pixel(SvgRenderer.render(local, 100, 50, 1000, false, false), 50, 10, initial);
+        var viewport = SvgParser.parse(linear.replace("</svg>", """
+                <svg y="25" width="100" height="20" viewBox="0 0 200 20" preserveAspectRatio="none">
+                  <rect width="200" height="20" fill="url(#g)"/>
+                </svg></svg>"""));
+        var nested = SvgRenderer.render(viewport, 100, 50, 500, false, false);
+        check((nested.getRGB(57, 10) & 0xff0000) != 0, "外层视口的渐变中点应为 60");
+        pixel(nested, 57, 35, 0xff0000ff);
+
+        var linked = SvgParser.parse("""
+                <svg viewBox="0 0 100 50">
+                  <linearGradient id="blue"><stop stop-color="blue"/></linearGradient>
+                  <linearGradient id="g" href="#g"><set attributeName="href" to="#blue" begin="1s"/></linearGradient>
+                  <g opacity=".5"><rect width="100" height="50" fill="url(#g) red"/></g>
+                </svg>""");
+        playback = new SvgRenderer.Playback(linked, 100, 50);
+        pixel(playback.frame(0), 50, 10, 0x80ff0000);
+        pixel(playback.frame(1000), 50, 10, 0x800000ff);
+
+        String shifted = """
+                <svg viewBox="0 0 100 50">
+                  <linearGradient id="g" %s>
+                    <stop stop-color="red"/><stop offset="1" stop-color="blue"/>%s
+                  </linearGradient>
+                  <rect width="100" height="50" fill="url(#g)"/>
+                </svg>""";
+        samePixels(shifted.formatted("", """
+                        <set attributeName="gradientUnits" to="userSpaceOnUse"/>
+                        <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to="20 0" begin="-.5s" dur="1s"/>
+                        <animate attributeName="x2" to="20" begin="-.5s" dur="1s"/>"""),
+                shifted.formatted("gradientUnits='userSpaceOnUse' gradientTransform='translate(10 0)' x2='60'", ""),
+                "切换渐变单位后，默认起点、坐标和渐变变换应按当前帧解析");
+
+        String radial = """
+                <svg viewBox="0 0 100 50">
+                  <radialGradient id="r" %s>
+                    <stop stop-color="red"/><stop offset="1" stop-color="blue"/>%s
+                  </radialGradient>
+                  <rect width="80" height="40" fill="url(#r)"/>
+                </svg>""";
+        samePixels(radial.formatted("", """
+                        <animate attributeName="cx" to="0" begin="-.5s" dur="1s"/>
+                        <animate attributeName="r" from="50%" to=".1" begin="-.5s" dur="1s"/>"""),
+                radial.formatted("cx='25%' r='.3'", ""), "包围盒渐变按归一化坐标插值，焦点跟随圆心");
+
+        var tiled = SvgParser.parse("""
+                <svg viewBox="0 0 40 20">
+                  <linearGradient id="g">
+                    <stop stop-color="red"/><stop offset="1" stop-color="blue"/>
+                    <animate attributeName="x2" to="25%" begin=".5s" dur="1s" fill="freeze"/>
+                  </linearGradient>
+                  <pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse">
+                    <rect width="20" height="20" fill="url(#g)"/>
+                    <rect width="20" height="20" fill="url(#p)"/>
+                  </pattern>
+                  <g opacity=".5"><rect width="20" height="20" fill="url(#p)"/></g>
+                  <g opacity=".5"><rect x="20" width="20" height="20" fill="url(#p)"/></g>
+                </svg>""");
+        playback = new SvgRenderer.Playback(tiled, 40, 20);
+        int purple = playback.frame(0).getRGB(10, 10);
+        check((purple >>> 24) == 128 && (purple >> 16 & 255) > 110 && (purple & 255) > 110,
+                "延迟开始前图案应使用原始渐变");
+        var end = playback.frame(1500);
+        pixel(end, 10, 10, 0x800000ff);
+        pixel(end, 30, 10, 0x800000ff);
     }
 
     private static void animatedGradientStops() {
@@ -3749,6 +3843,50 @@ public final class SvgCheck {
         pixel(SvgRenderer.render(discBy, 100, 100, 300, false, false), 60, 50, 0xffff0000);
     }
 
+    private static void smilEndTimes() {
+        String xml = """
+                <svg viewBox="0 0 100 20">
+                  <rect width="10" height="20" fill="red">%s</rect>
+                </svg>""";
+        String move = "<animate attributeName='x' from='0' to='80' dur='2s' %s/>";
+        var doc = SvgParser.parse(xml.formatted(move.formatted("end='1s' fill='freeze'")));
+        var rect = doc.root().children().getFirst();
+        var track = SvgAnimation.Track.compile(rect, rect.children().getFirst(), 100);
+        for (int ms : new int[]{500, 1000, 1500, 3000}) {
+            int x = ms < 1000 ? 20 : 40;
+            pixel(SvgRenderer.render(doc, 100, 20, ms, false, false), x + 5, 10, 0xffff0000);
+            check(track != null && Math.abs(track.value(ms) - x) < 1.e-6, "编译轨道应在显式终点冻结");
+        }
+        var remove = SvgParser.parse(xml.formatted(move.formatted("begin='500ms' end='.2s;1s;3s'")));
+        pixel(SvgRenderer.render(remove, 100, 20, 750, false, false), 15, 10, 0xffff0000);
+        pixel(SvgRenderer.render(remove, 100, 20, 1000, false, false), 5, 10, 0xffff0000);
+        var set = SvgParser.parse(xml.formatted("<set attributeName='fill' to='blue' end='1s'/>"));
+        pixel(SvgRenderer.render(set, 100, 20, 999, false, false), 5, 10, 0xff0000ff);
+        pixel(SvgRenderer.render(set, 100, 20, 1000, false, false), 5, 10, 0xffff0000);
+        var stopped = SvgParser.parse(xml.formatted(move.formatted("begin='1s' end='500ms' fill='freeze'")));
+        pixel(SvgRenderer.render(stopped, 100, 20, 1500, false, false), 5, 10, 0xffff0000);
+        var transform = SvgParser.parse(xml.formatted("""
+                <animateTransform type="translate" from="0 0" to="40 0" dur=".1s" repeatCount="indefinite"
+                                  end="00:00.3" fill="freeze"/>"""));
+        var scene = SvgScene.compile(transform, 100, 20);
+        check(scene != null && scene.layers().size() == 1, "有限终点的变换应能分层合成");
+        var layer = scene.layers().getFirst();
+        double start = layer.at(0).transform().getTranslateX();
+        check(Math.abs(layer.at(301).transform().getTranslateX() - start - 40) < 1e-6,
+                "终点位于整周期边界时应冻结在上一轮的末帧");
+        pixel(SvgRenderer.render(transform, 100, 20, 301, false, false), 45, 10, 0xffff0000);
+        for (String timing : new String[]{"repeatCount='indefinite' end='2.5s'", "repeatDur='2.5s' end='4s'",
+                "repeatCount='2.5' end='4s'", "begin='-.5s' repeatCount='4' end='2s'"}) {
+            var repeated = SvgParser.parse(xml.formatted("""
+                    <animate attributeName="x" from="0" to="20" dur="1s" accumulate="sum" fill="freeze" %s/>
+                    """.formatted(timing)));
+            rect = repeated.root().children().getFirst();
+            track = SvgAnimation.Track.compile(rect, rect.children().getFirst(), 100);
+            check(track != null && Math.abs(track.value(5000) - 50) < 1.e-6, "冻结时保留累计偏移 " + timing);
+            pixel(SvgRenderer.render(repeated, 100, 20, 5000, false, false), 55, 10, 0xffff0000);
+        }
+    }
+
     private static void cumulativeSmilAnimations() {
         // 1. 复现审查用例：软件路径在重复周期与冻结终点保留已完成轮次的累计偏移。
         var swAccum = SvgParser.parse("""
@@ -4264,6 +4402,17 @@ public final class SvgCheck {
         SvgVectorPlan stackedPlan = SvgVectorPlan.compile(stacked, 100, 100);
         check(stackedPlan != null && stackedPlan.batches().size() == 2 && stackedPlan.shapeCount() == 5,
                 "五层重叠图形应拆分为 2 个四通道批次保序");
+
+        String path = "<svg viewBox='0 0 100 100'><path d='M10 10 H40 V40 Z %s'/></svg>";
+        var continued = SvgVectorPlan.compile(SvgParser.parse(path.formatted("H70 V80")), 100, 100);
+        var explicit = SvgVectorPlan.compile(SvgParser.parse(path.formatted("M10 10 H70 V80 Z")), 100, 100);
+        check(continued != null && explicit != null && Arrays.equals(continued.edges(), explicit.edges()),
+                "Z 后直接继续画线时，新子路径也必须生成填充所需的闭合边");
+
+        var dense = SvgParser.parse("<svg viewBox='0 0 100 100'><path d='"
+                + "M0 0 H100 V100 H0 Z ".repeat(40) + "'/></svg>");
+        check(SvgVectorPlan.compile(dense, 100, 100) != null, "小尺寸图形仍可走 GPU");
+        check(SvgVectorPlan.compile(dense, 1024, 1024) == null, "累计覆盖面积过大时应在提交 GPU 前回退");
 
         // 3. 含渐变、滤镜、蒙版、文字、分组半透明或旋转视口裁剪时安全返回 null 回退软件渲染。
         for (String fallback : new String[]{

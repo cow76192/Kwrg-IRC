@@ -12,6 +12,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,13 +74,16 @@ public final class SvgPaint {
         List<Color> colors = new ArrayList<>();
         List<Float> stops = new ArrayList<>();
         // 逐级查找缺省属性，色标只采用最近一组。限制引用深度并截断循环。
-        List<SvgNode> chain = new ArrayList<>();
+        boolean initialUnits = "userSpaceOnUse".equals(node.attribute("gradientUnits"));
+        List<Gradient> chain = new ArrayList<>();
         for (SvgNode current = node; current != null && chain.size() < 32; ) {
-            if (chain.contains(current) || !("lineargradient".equals(current.tag())
-                    || "radialgradient".equals(current.tag()))) break;
-            chain.add(current);
+            if (!("lineargradient".equals(current.tag()) || "radialgradient".equals(current.tag()))) break;
+            Gradient entry = sampler == null ? new Gradient(current, Map.of())
+                    : sampler.gradient(current, initialUnits ? viewportWidth : 1, initialUnits ? viewportHeight : 1);
+            if (chain.contains(entry)) break;
+            chain.add(entry);
             if (colors.isEmpty()) collectStops(current, rules, colors, stops, sampler);
-            String href = current.href();
+            String href = entry.values().getOrDefault("href", entry.values().getOrDefault("xlink:href", current.href()));
             String trimmedHref = href == null ? null : href.trim();
             current = trimmedHref != null && trimmedHref.startsWith("#") ? root.index().get(trimmedHref.substring(1)) : null;
         }
@@ -94,6 +98,12 @@ public final class SvgPaint {
         float[] fractions = normalizeStops(stops);
         Color[] array = colors.toArray(new Color[0]);
         boolean userSpace = "userSpaceOnUse".equals(attribute(chain, "gradientUnits"));
+        // 继承或动画可能改变 gradientUnits，混合单位插值要以最终坐标系为准。
+        double width = userSpace ? viewportWidth : 1;
+        double height = userSpace ? viewportHeight : 1;
+        if (sampler != null && userSpace != initialUnits) {
+            chain.replaceAll(entry -> sampler.gradient(entry.node(), width, height));
+        }
         AffineTransform transform = SvgTransform.parse(attribute(chain, "gradientTransform"));
         MultipleGradientPaint.CycleMethod cycle = switch (attribute(chain, "spreadMethod")) {
             case "repeat" -> MultipleGradientPaint.CycleMethod.REPEAT;
@@ -124,8 +134,6 @@ public final class SvgPaint {
         }
 
         // 包围盒渐变已由 paintTransform 缩放，只有用户空间渐变需要按当前视口解析百分比。
-        double width = userSpace ? viewportWidth : 1;
-        double height = userSpace ? viewportHeight : 1;
         if ("radialgradient".equalsIgnoreCase(node.tag())) {
             double diagonal = Math.hypot(width, height) / Math.sqrt(2);
             float cx = coord(chain, "cx", width, width / 2);
@@ -193,22 +201,38 @@ public final class SvgPaint {
         return fractions;
     }
 
-    private static String attribute(List<SvgNode> chain, String key) {
-        for (SvgNode gradient : chain) {
-            String value = gradient.attribute(key);
+    private record Gradient(SvgNode node, Map<String, String> values) {
+    }
+
+    private static String attribute(List<Gradient> chain, String key) {
+        for (Gradient gradient : chain) {
+            String value = gradient.values().get(key);
+            if (value == null) value = gradient.node().attribute(key);
             if (value != null) return value;
         }
         return null;
     }
 
-    private static float coord(List<SvgNode> chain, String key, double basis, double fallback) {
+    private static float coord(List<Gradient> chain, String key, double basis, double fallback) {
         return (float) SvgNumbers.length(attribute(chain, key), basis, fallback);
     }
 
-    /** 同一帧中直接引用和通过 href 继承的渐变共享动态色标。 */
+    /** 同一帧中直接引用和通过 href 继承的渐变共享动态色标，坐标则按视口区分。 */
     public static final class StopSampler {
+        private record GradientKey(SvgNode node, double width, double height) {
+            double basis(String name) {
+                return switch (name) {
+                    case "x1", "x2", "cx", "fx" -> width;
+                    case "y1", "y2", "cy", "fy" -> height;
+                    case "r" -> Math.hypot(width, height) / Math.sqrt(2);
+                    default -> Double.NaN;
+                };
+            }
+        }
+
         private final long timeMs;
         private final Map<SvgNode, SvgStyle> samples = new IdentityHashMap<>();
+        private final Map<GradientKey, Gradient> gradients = new HashMap<>();
         private int uses;
 
         public StopSampler(long timeMs) {
@@ -217,6 +241,14 @@ public final class SvgPaint {
 
         public int uses() {
             return uses;
+        }
+
+        private Gradient gradient(SvgNode node, double width, double height) {
+            if (!SvgAnimation.animated(node)) return new Gradient(node, Map.of());
+            // 延迟动画和命中缓存的引用也必须阻止当前图层缓存首帧。
+            uses++;
+            return gradients.computeIfAbsent(new GradientKey(node, width, height),
+                    key -> new Gradient(node, SvgAnimation.overrides(node, timeMs, key::basis)));
         }
 
         private SvgStyle sample(SvgNode child, SvgStyle parent, List<SvgStyle.Rule> rules) {

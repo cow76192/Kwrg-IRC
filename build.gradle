@@ -76,6 +76,10 @@ tasks.named('processClientResources') {
 }
 
 sourceSets {
+	guiTest {
+		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
+		runtimeClasspath += sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath
+	}
 	svgTest {
 		compileClasspath += sourceSets.client.output.classesDirs
 		runtimeClasspath += sourceSets.client.output.classesDirs
@@ -93,7 +97,20 @@ tasks.register('checkSvg', JavaExec) {
 	systemProperty 'java.awt.headless', 'true'
 }
 
+tasks.register('checkGuiInput', JavaExec) {
+	dependsOn tasks.named('guiTestClasses')
+	classpath = sourceSets.guiTest.runtimeClasspath
+	mainClass = 'me.cookie.cookieGlib.ui.UiRootTextInputCheck'
+	systemProperty 'java.awt.headless', 'true'
+	def runDir = layout.buildDirectory.dir('guiTest').get().asFile
+	workingDir = runDir
+	doFirst {
+		runDir.mkdirs()
+	}
+}
+
 tasks.named('check') {
+	dependsOn tasks.named('checkGuiInput')
 	dependsOn tasks.named('checkSvg')
 }
 
