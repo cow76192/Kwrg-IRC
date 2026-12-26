@@ -101,11 +101,12 @@ public class AccountUtil {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                CookieMain.LOGGER.error("Token 验证被中断", e);
+                CookieMain.LOGGER.error("Token 验证被中断");
                 return new LoginResult(false, null, "网络请求被中断");
             } catch (java.io.IOException | RuntimeException e) {
-                CookieMain.LOGGER.error("Token 验证出错", e);
-                return new LoginResult(false, null, "网络请求异常: " + e.getMessage());
+                // A malformed Authorization header can put the input in the exception message.
+                CookieMain.LOGGER.error("Token 验证出错 ({})", e.getClass().getSimpleName());
+                return new LoginResult(false, null, "验证失败，请检查令牌格式和网络连接");
             }
         });
     }

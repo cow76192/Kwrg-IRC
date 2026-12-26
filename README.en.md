@@ -38,6 +38,10 @@ The bundled CookieGLib handles GUI drawing, layout, input, and color picking. It
 
 ## Features
 
+### RatProtect login token protection
+
+RatProtect blocks unapproved and unidentified callers of the guarded token and session ID methods. Both decisions appear in the local log and in chat. Blocks also trigger a HUD notification. To approve a verified JAR, add its Fabric ID, exact version and SHA-256 digest separated by spaces to `config/kwrg/ratprotect.allowlist` and restart. Delete the line and restart to revoke access. Approved mods can use the plaintext token. Code in the same JVM can bypass these checks, including through direct field access. See the [configuration and limitations guide (Chinese)](docs/ratprotect.md).
+
 ### IRC chat
 
 - Public lobby and custom channels, with controls for listening channels and the current message destination.
@@ -178,6 +182,7 @@ All paths below are relative to your game directory. Some files and folders are 
 
 | Path | Contents |
 | --- | --- |
+| `config/kwrg/ratprotect.allowlist` | Optional local RatProtect allowlist, read on restart |
 | `kwrg/config.json` | Selection of the current configuration profile |
 | `kwrg/<profile>.json` | Settings for each configuration profile |
 | `kwrg/routes/` | Route files |

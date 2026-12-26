@@ -45,7 +45,7 @@ public class TokenLoginScreen extends Screen {
         this.addRenderableWidget(this.currentInfoBox);
 
         Button copyInfoBtn = Button.builder(
-                Component.literal("复制当前登录信息"),
+                Component.literal("复制当前 Token"),
                 button -> this.onCopyCurrentToken()
         ).bounds(centerX + 50, centerY - 40, 100, 20).build();
         this.addRenderableWidget(copyInfoBtn);
@@ -80,19 +80,12 @@ public class TokenLoginScreen extends Screen {
         if (this.currentInfoBox == null || this.minecraft == null) return;
 
         User user = this.minecraft.getUser();
-        String name = user.getName();
-        String token = user.getAccessToken();
-        boolean hasValidToken = token != null && !token.isEmpty() && !"0".equals(token);
-
-        String tokenPreview = hasValidToken
-                ? (token.length() > 12 ? token.substring(0, 12) + "..." : token)
-                : "离线/无Token";
-
-        this.currentInfoBox.setValue(name + " (" + tokenPreview + ")");
+        this.currentInfoBox.setValue(user.getName());
         this.currentInfoBox.moveCursorToStart(false);
     }
 
     private void onCopyCurrentToken() {
+        if (this.minecraft == null || this.minecraft.gui.screen() != this || !this.minecraft.isSameThread()) return;
         String currentToken = AccountUtil.getAccessToken();
 
         if (currentToken == null || currentToken.isEmpty() || "0".equals(currentToken)) {
@@ -101,8 +94,6 @@ public class TokenLoginScreen extends Screen {
         }
 
         this.minecraft.keyboardHandler.setClipboard(currentToken);
-        this.currentInfoBox.setValue(currentToken);
-        this.currentInfoBox.moveCursorToStart(false);
 
         this.statusMessage = Component.literal("§a✔ 已获取并复制 [" +  AccountUtil.getUsername() + "] 的 Token 到剪贴板！");
     }

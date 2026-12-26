@@ -3,6 +3,8 @@
 	"package": "me.cookie.kwrg.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
+		"UserTokenMixin",
+		"MinecraftSessionLogMixin",
 		"ServerResourceBypass",
 		"SkyblockItemModelMixin",
 		"SkyblockHeadMixin",

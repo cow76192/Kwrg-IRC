@@ -76,6 +76,9 @@ tasks.named('processClientResources') {
 }
 
 sourceSets {
+	ratTest {
+		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
+	}
 	guiTest {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 		runtimeClasspath += sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath
@@ -94,8 +97,34 @@ tasks.register('checkGuiInput', JavaExec) {
 	}
 }
 
+// Run the packaged mod under Fabric with a synthetic user and an offline session service.
+def probeJar = tasks.register('ratProtectProbeJar', Jar) {
+	from(sourceSets.ratTest.output) { exclude 'outsider/**' }
+	archiveFileName = 'probe.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+}
+
+def outsiderJar = tasks.register('ratProtectOutsiderJar', Jar) {
+	from(sourceSets.ratTest.output) { include 'outsider/**' }
+	from 'src/ratTest/outsider'
+	archiveFileName = 'outsider.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+}
+
+def ratChecks = ['Allow', 'Block'].collect { mode ->
+	tasks.register("checkRatProtect${mode}", JavaExec) {
+		classpath = sourceSets.client.runtimeClasspath - sourceSets.main.output - sourceSets.client.output +
+				files(tasks.named('jar'), probeJar, outsiderJar)
+		mainClass = 'probe.CheckRatProtect'
+		systemProperty 'fabric.development', 'true'
+		args((mode == 'Allow').toString())
+		workingDir = layout.buildDirectory.dir("ratTest/${mode}").get().asFile
+		doFirst { workingDir.mkdirs() }
+	}
+}
+
 tasks.named('check') {
-	dependsOn tasks.named('checkGuiInput')
+	dependsOn tasks.named('checkGuiInput'), ratChecks
 }
 
 // Local regression checks are optional and are not distributed with the project.

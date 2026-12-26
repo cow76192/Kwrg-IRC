@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "ratprotect_probe",
+  "name": "RatProtect synthetic probe",
+  "version": "1.0.0",
+  "environment": "client",
+  "mixins": ["probe.mixins.json"]
+}
