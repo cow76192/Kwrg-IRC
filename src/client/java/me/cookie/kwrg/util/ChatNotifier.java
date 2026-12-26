@@ -206,7 +206,7 @@ public class ChatNotifier {
             if (slice.charAt(i) != '§') continue;
             ChatFormatting fmt = ChatFormatting.getByCode(slice.charAt(++i));
             if (fmt == null) continue;
-            result = fmt == ChatFormatting.RESET ? Style.EMPTY : result.applyLegacyFormat(fmt);
+            result = fmt == ChatFormatting.RESET ? base : result.applyLegacyFormat(fmt);
         }
         return result;
     }

@@ -1257,6 +1257,58 @@ public final class BroadcastPartyTest {
         inInviting.expect("p invite Bob");
     }
 
+    private void changeLobbyPreservesInFlightQuery() {
+        // changeLobby with empty batch must close queued peers without wiping an in-flight /pl query
+        receive("Alice", alice, JOIN);
+        tick(801);
+        expect("pl");
+        messages.clear();
+        party.changeLobby();
+        assert messages.equals(List.of("Alice " + alice.message(CLOSED)));
+        assert party.busy() : "in-flight /pl must still be draining";
+        party.checkEmpty(() -> commands.add("overlap"));
+        expect();
+        line(EMPTY);
+        expect();
+        assert !party.busy();
+    }
+
+    private void pendingManualListNotPreemptedDuringFooterWait() {
+        // While deferred manual /pl waits on hideFooterUntil, tick must not run p invite or start a new silent /pl
+        receive("Alice", alice, JOIN);
+        tick(801);
+        expect("pl");
+        assert line(BAR);
+        assert party.manualCommand("pl");
+        assert line(EMPTY);
+        tick(100);
+        expect();
+        tick(400);
+        expect("pl");
+        assert !line(EMPTY);
+        tick(1);
+        expect("p invite Alice");
+    }
+
+    private void guestCheckEmptyAbortSendsNoCancel() {
+        // Failing Check.EMPTY before JOIN is ever sent must not whisper an unsolicited CANCEL to the host
+        party.request("Alice", LOBBY);
+        expect("pl");
+        roster("Eve ●", 2);
+        expect();
+        assert messages.isEmpty() : "Unexpected CANCEL before JOIN: " + messages;
+        assert !party.busy();
+
+        // Leaving an old party during Check.EMPTY also sends no unsolicited CANCEL
+        var leaveCase = new BroadcastPartyTest();
+        leaveCase.party.request("Alice", LOBBY);
+        leaveCase.expect("pl");
+        assert leaveCase.line("You left the party.");
+        assert leaveCase.messages.isEmpty() : "Unexpected CANCEL on LEAVE in CHECK_EMPTY: " + leaveCase.messages;
+        leaveCase.line(EMPTY);
+        assert !leaveCase.party.busy();
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -1299,6 +1351,9 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().unnamedExpiredClearsBufferedInvite();
         new BroadcastPartyTest().lateCancelDuringWaitDisbandIgnored();
         new BroadcastPartyTest().emptyQueueInvalidatesCollectCallback();
+        new BroadcastPartyTest().changeLobbyPreservesInFlightQuery();
+        new BroadcastPartyTest().pendingManualListNotPreemptedDuringFooterWait();
+        new BroadcastPartyTest().guestCheckEmptyAbortSendsNoCancel();
         System.out.println("BroadcastParty checks passed");
     }
 }

@@ -13,6 +13,7 @@ public final class BroadcastManagerTest {
         testLatestActiveSelection();
         testDuplicateBroadcastPreservesOriginalExpiry();
         testCloseAfterCacheExpiryCancelsPendingGuest();
+        testRepublishSameAreaClosesPreviousListing();
     }
 
     private static void testPublishConfirmationAndBackoff() {
@@ -142,5 +143,32 @@ public final class BroadcastManagerTest {
         assert !BroadcastManager.recordAdvertisement(closed1, "Alice", 904_000L, party);
         assert BroadcastManager.resolveActive("Alice", listing2.id(), 904_000L).equals(listing2);
         assert party.isGuest();
+    }
+
+    private static void testRepublishSameAreaClosesPreviousListing() {
+        BroadcastManager.reset();
+        List<String> closed = new ArrayList<>();
+        List<String> whispers = new ArrayList<>();
+        long[] clock = {1_000L};
+        BroadcastParty party = new BroadcastParty(() -> clock[0], cmd -> { }, (target, msg) -> whispers.add(target + " " + msg), n -> { });
+
+        long gen = BroadcastManager.stateGeneration();
+        String id1 = "1111111111111111";
+        String id2 = "2222222222222222";
+        BroadcastManager.beginPublishForTest("test", id1);
+        BroadcastManager.finishPublish("test", "mini1", id1, gen, true, true, 10_000L, closed::add, party);
+        assert closed.isEmpty();
+
+        BroadcastProtocol.Ticket ticket = new BroadcastProtocol.Ticket(id1, "aaaaaaaaaaaaaaaa");
+        party.receive("Alice", BroadcastProtocol.parse(ticket.message(BroadcastProtocol.Action.JOIN)), true);
+        whispers.clear();
+
+        // Republishing test in the same lobby closes the previous listing ID and notifies queued applicants
+        BroadcastManager.beginPublishForTest("test", id2);
+        BroadcastManager.finishPublish("test", "mini1", id2, gen, true, true, 20_000L, closed::add, party);
+        Listing active = BroadcastManager.announcedForTest("test");
+        assert active != null && id2.equals(active.id());
+        assert closed.size() == 1 && closed.getFirst().contains("#KW2-" + id1) && closed.getFirst().contains("closed");
+        assert whispers.equals(List.of("Alice " + ticket.message(BroadcastProtocol.Action.CLOSED)));
     }
 }

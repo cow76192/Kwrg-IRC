@@ -286,13 +286,21 @@ public final class ChatFeatureTest {
         assert openUrlTexts(combined, "https://example.com").equals(List.of("https://example.com"));
         assertButton(combined, "[show waypoints]", "/irc waypoint chat 100 64 -200 [VIP] Bob");
 
-        // 9. Existing ClickEvent on a component is never overwritten by parseUrls
+        // 9. Existing ClickEvent on a component is never overwritten by parseUrls (including after §r reset)
         Style existing = Style.EMPTY.withClickEvent(new ClickEvent.RunCommand("/irc test"));
         Component existingBtn = ChatNotifier.parseUrls(Component.literal("https://example.com").setStyle(existing));
         List<Leaf> btnLeaves = leaves(existingBtn);
         assert btnLeaves.size() == 1
                 && btnLeaves.getFirst().style().getClickEvent() instanceof ClickEvent.RunCommand(String cmd)
                 && "/irc test".equals(cmd);
+
+        Component resetPreservesBase = ChatNotifier.parseUrls(
+                Component.literal("§e[btn]§r tail https://example.com").setStyle(existing));
+        for (Leaf leaf : leaves(resetPreservesBase)) {
+            assert leaf.style().getClickEvent() instanceof ClickEvent.RunCommand(String cmd2)
+                    && "/irc test".equals(cmd2) : "Base click event lost after §r on leaf: " + leaf;
+        }
+        assert openUrlTexts(resetPreservesBase, null).isEmpty();
     }
 
     public static void main(String[] args) {

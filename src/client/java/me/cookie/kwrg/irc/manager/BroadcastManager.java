@@ -237,6 +237,11 @@ public final class BroadcastManager {
 
     static void finishPublish(String area, String server, String id, long generation, boolean written,
             boolean stillValid, long now, Consumer<String> closeSender) {
+        finishPublish(area, server, id, generation, written, stillValid, now, closeSender, PARTY);
+    }
+
+    static void finishPublish(String area, String server, String id, long generation, boolean written,
+            boolean stillValid, long now, Consumer<String> closeSender, BroadcastParty party) {
         PUBLISHING.remove(area, id);
         if (!written) {
             if (generation == stateGeneration) {
@@ -248,7 +253,11 @@ public final class BroadcastManager {
             closeSender.accept(BroadcastProtocol.tag(closedLine(area, server), id));
             return;
         }
-        ANNOUNCED.put(area, new Listing(area, server, id, false));
+        Listing previous = ANNOUNCED.put(area, new Listing(area, server, id, false));
+        if (previous != null && !previous.id().equals(id)) {
+            party.closeListing(previous.id());
+            closeSender.accept(BroadcastProtocol.tag(closedLine(area, previous.server()), previous.id()));
+        }
         ANNOUNCE_RETRY_AT.remove(area);
         if (TEST.equals(area)) {
             testExpiry = now + ACTIVE_TTL_MS;

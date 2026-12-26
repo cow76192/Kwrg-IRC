@@ -38,8 +38,8 @@ final class BroadcastParty {
     private static final Pattern NAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invit(?:e|ation) (?:to|from) " + PLAYER + "(?:\\s+.*)?(?:has )?expired.*");
     private static final Pattern UNNAMED_INVITE_EXPIRED = Pattern.compile("(?i)(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*");
     private static final Pattern HOST_NAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot invite (?!that\\b|yourself\\b)" + PLAYER + "\\b.*|Couldn't find a player with that name:\\s*'?" + PLAYER + "'?\\b.*)");
-    private static final Pattern HOST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:Couldn't find a player with that name[!.]?|You cannot invite (?:that player|yourself).*|You are already in a party.*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
-    private static final Pattern GUEST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot join .*|You are already in a party.*|You (?:do not|don't) have (?:a pending |an )?invit(?:e|ation).*|(?:The )?(?:party )?invit(?:e|ation) (?:has )?expired.*|(?:The )?party is full[!.]?)");
+    private static final Pattern HOST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:Couldn't find a player with that name[!.]?|You cannot invite (?:that player|yourself).*|You are already in a party.*|(?:The )?party is full[!.]?)");
+    private static final Pattern GUEST_UNNAMED_INVITE_FAILED = Pattern.compile("(?i)(?:You cannot join .*|You are already in a party.*|You (?:do not|don't) have (?:a pending |an )?invit(?:e|ation).*|(?:The )?party is full[!.]?)");
     private static final Pattern TRAILING_BAR = Pattern.compile("\\s*-{3,}$");
     private static final Pattern WARP_HEADER = Pattern.compile("(?i)SkyBlock Party Warp \\((\\d{1,3}) players?\\)");
     private static final Pattern WARP_OK = Pattern.compile("(?i)[✔✓]\\s*" + PLAYER + "\\s+warped to your server\\.?");
@@ -139,7 +139,7 @@ final class BroadcastParty {
             reply(r, CLOSED);
             return true;
         });
-        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
+        cancelEmptyInviting();
         if (batch.values().stream().anyMatch(r -> r.ticket.listing().equals(id))) {
             notice.accept("广播已关闭，已停止自动组队，请手动检查队伍");
             for (Request r : batch.values()) {
@@ -158,17 +158,10 @@ final class BroadcastParty {
     void changeLobby() {
         // Only hosts are bound to their current lobby. A guest keeps the original ticket and deadline.
         if (isGuest()) return;
-        recentWarpPlayers.clear();
-        recentWarpUntil = 0;
-        warpBox = null;
-        handled.clear();
+        clearWarpDisplay();
         occupiedNotified = false;
-        if (!batch.isEmpty()) {
-            abort("大厅已切换，请手动检查临时队伍");
-        } else {
-            queue.values().forEach(r -> reply(r, CLOSED));
-            reset();
-        }
+        abort(batch.isEmpty() ? null : "大厅已切换，请手动检查临时队伍");
+        handled.clear();
     }
 
     void reset() {
@@ -179,9 +172,21 @@ final class BroadcastParty {
         query = null;
         pendingManualList = false;
         quietUntil = hideFooterUntil = 0;
+        clearWarpDisplay();
+    }
+
+    private void clearWarpDisplay() {
         recentWarpPlayers.clear();
         recentWarpUntil = 0;
         warpBox = null;
+    }
+
+    private void cancelEmptyInviting() {
+        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
+    }
+
+    private void cancelGuest() {
+        if (guest != null && phase != Phase.CHECK_EMPTY) reply(guest, CANCEL);
     }
 
     void clearOccupiedNotice() {
@@ -206,7 +211,7 @@ final class BroadcastParty {
     private void abort(String reason) {
         long now = clock.getAsLong();
         if (reason != null) notice.accept(reason);
-        if (guest != null) reply(guest, CANCEL);
+        cancelGuest();
         for (Request r : batch.values()) {
             rememberHandled(r, FAILED, now);
             reply(r, FAILED);
@@ -243,15 +248,11 @@ final class BroadcastParty {
             }
             query = new PartyListQuery(clock.getAsLong(), true);
             check = Check.MANUAL;
-        } else if ((phase != Phase.IDLE || !queue.isEmpty()) && MUTATION.matcher(cmd).matches()) {
-            recentWarpPlayers.clear();
-            recentWarpUntil = 0;
-            warpBox = null;
-            abort("队伍操作已交给你，已停止自动组队");
         } else if (MUTATION.matcher(cmd).matches()) {
-            recentWarpPlayers.clear();
-            recentWarpUntil = 0;
-            warpBox = null;
+            clearWarpDisplay();
+            if (phase != Phase.IDLE || !queue.isEmpty()) {
+                abort("队伍操作已交给你，已停止自动组队");
+            }
         }
         return false;
     }
@@ -338,7 +339,7 @@ final class BroadcastParty {
                 if (waiting != null && waiting.ticket.equals(ticket)) {
                     queue.remove(key);
                     rememberHandled(waiting, CLOSED, clock.getAsLong());
-                    if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
+                    cancelEmptyInviting();
                 }
                 if (active != null && active.ticket.equals(ticket) && phase != Phase.WAIT_DISBAND) {
                     abort("申请者已取消，请检查临时队伍");
@@ -417,15 +418,14 @@ final class BroadcastParty {
             reply(r, CLOSED);
             return true;
         });
-        if (phase == Phase.INVITING && batch.isEmpty() && queue.isEmpty()) finish();
+        cancelEmptyInviting();
         if (query != null) {
             if (now < query.deadline) return;
             expireQuery(now);
             return;
         }
         maybeRunPendingManualList(now);
-        if (query != null) return;
-        if (now < quietUntil) return;
+        if (query != null || pendingManualList || now < quietUntil) return;
         if (phase == Phase.IDLE) {
             if (!queue.isEmpty() && now >= collectUntil) {
                 long wave = queueGeneration;
@@ -488,7 +488,12 @@ final class BroadcastParty {
         query = null;
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
-        maybeRunPendingManualList(now);
+    }
+
+    private boolean hasUnexpectedRoster(PartyListQuery list, String self) {
+        if (!self.equalsIgnoreCase(list.leader)) return true;
+        return list.members.stream()
+                .anyMatch(name -> !self.equalsIgnoreCase(name) && !batch.containsKey(name.toLowerCase(Locale.ROOT)));
     }
 
     private void observeManualRoster(PartyListQuery list, String self) {
@@ -497,12 +502,9 @@ final class BroadcastParty {
             abort("已有队伍，已取消广播或组队请求");
             return;
         }
-        if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)) {
-            list.members.remove(self);
-            if (!self.equalsIgnoreCase(list.leader)
-                    || list.members.stream().anyMatch(name -> !batch.containsKey(name.toLowerCase(Locale.ROOT)))) {
-                abort("队长或成员与预期不符，已停止自动组队");
-            }
+        if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)
+                && hasUnexpectedRoster(list, self)) {
+            abort("队长或成员与预期不符，已停止自动组队");
         }
     }
 
@@ -536,13 +538,9 @@ final class BroadcastParty {
             abort("等待入队超时，未自动解散，请检查队伍");
             return;
         }
-        if (!empty) {
-            list.members.remove(self);
-            if (!self.equalsIgnoreCase(list.leader)
-                    || list.members.stream().anyMatch(name -> !batch.containsKey(name.toLowerCase(Locale.ROOT)))) {
-                abort("队长或成员与预期不符，已停止自动组队");
-                return;
-            }
+        if (!empty && hasUnexpectedRoster(list, self)) {
+            abort("队长或成员与预期不符，已停止自动组队");
+            return;
         }
         if (empty || !list.members.containsAll(batch.keySet())) {
             if (purpose == Check.MEMBERS) nextAction = now + 2_000;
@@ -676,7 +674,6 @@ final class BroadcastParty {
                 if (result == PartyListQuery.Result.INVALID) {
                     quietUntil = now + 4_000;
                     if (check != Check.MANUAL) abort("队伍名单不完整，已停止自动组队");
-                    maybeRunPendingManualList(now);
                     return false;
                 }
                 boolean empty = result == PartyListQuery.Result.EMPTY;
@@ -699,9 +696,7 @@ final class BroadcastParty {
             if (guest != null || !batch.isEmpty()) {
                 if (phase != Phase.WAIT_DISBAND && phase != Phase.GUEST_ARRIVED) {
                     notice.accept("队伍已结束，已取消传送");
-                    if (guest != null) {
-                        reply(guest, CANCEL);
-                    }
+                    cancelGuest();
                     for (Request r : batch.values()) {
                         rememberHandled(r, FAILED, now);
                         reply(r, FAILED);
@@ -805,9 +800,16 @@ final class BroadcastParty {
             return false;
         }
 
-        if (guestWaitAck && clock.getAsLong() < pendingInviteUntil && UNNAMED_INVITE_EXPIRED.matcher(line).matches()) {
-            pendingInviteUntil = 0;
-            return true;
+        if (UNNAMED_INVITE_EXPIRED.matcher(line).matches()) {
+            if (guestWaitAck && clock.getAsLong() < pendingInviteUntil) {
+                pendingInviteUntil = 0;
+                return true;
+            }
+            if (hostInvitePhase || guestInvitePhase) {
+                abort("邀请或入队失败，请检查队伍状态");
+                return true;
+            }
+            return false;
         }
         if (hostInvitePhase && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
             abort("邀请或入队失败，请检查队伍状态");
