@@ -20,7 +20,7 @@ public final class CheckRatProtect {
                 : "ratprotect_probe 2.0.0 " + hash + "\nratprotect_probe 1.0.0 " + "0".repeat(64)
                 + "\nother_mod 1.0.0 " + hash + "\nratprotect_probe\n");
 
-        ClassLoader loader = new Knot(EnvType.CLIENT).init(new String[0]);
+        ClassLoader loader = new Knot(EnvType.CLIENT).init(new String[]{"--accessToken", "synthetic-launch-only", "--version", "26.2"});
         // This callback lives on the launcher's system class loader, outside Fabric's mod roots.
         Function<Object, Object> unknown = user -> {
             try {

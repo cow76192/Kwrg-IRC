@@ -40,7 +40,7 @@ The bundled CookieGLib handles GUI drawing, layout, input, and color picking. It
 
 ### RatProtect login token protection
 
-RatProtect blocks unapproved and unidentified callers of the guarded token and session ID methods. Both decisions appear in the local log and in chat. Blocks also trigger a HUD notification. To approve a verified JAR, add its Fabric ID, exact version and SHA-256 digest separated by spaces to `config/kwrg/ratprotect.allowlist` and restart. Delete the line and restart to revoke access. Approved mods can use the plaintext token. Code in the same JVM can bypass these checks, including through direct field access. See the [configuration and limitations guide (Chinese)](docs/ratprotect.md).
+RatProtect blocks unapproved and unidentified callers of the guarded token and session ID methods. The long-lived token and session fields in `User`, authlib and Realms hold placeholders. The account switcher no longer exports the current token to the clipboard. Both access decisions appear in the local log and in chat. Blocks also trigger a HUD notification. To approve a verified JAR, add its Fabric ID, exact version and SHA-256 digest separated by spaces to `config/kwrg/ratprotect.allowlist` and restart. Delete the line and restart to revoke access. Approved mods can use the plaintext token. The keys and temporary plaintext remain in the game JVM. Privileged code in that process or under the same OS account can still bypass these protections. See the [configuration and limitations guide (Chinese)](docs/ratprotect.md).
 
 ### IRC chat
 

@@ -1,7 +1,6 @@
 package probe;
 
 import com.mojang.authlib.minecraft.MinecraftSessionService;
-import com.mojang.realmsclient.client.FileUpload;
 import me.cookie.kwrg.ratprotect.NoticeCheck;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.User;
@@ -20,7 +19,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 public final class Probe {
-    private static final String TOKEN = "synthetic-ratprotect-test";
+    static final String TOKEN = "synthetic-ratprotect-test";
     public static final User USER = new User("Test", UUID.randomUUID(), TOKEN, Optional.empty(), Optional.empty());
     private static boolean joined;
 
@@ -37,6 +36,13 @@ public final class Probe {
         Supplier<String> reference = USER::getAccessToken;
         check(reference.get().equals(expected), "method reference");
         check(CompletableFuture.supplyAsync(reference).join().equals(expected), "async method reference");
+        // Concurrent users must not share keys or return a previous account's token.
+        User second = new User("Second", UUID.randomUUID(), "second-synthetic", Optional.empty(), Optional.empty());
+        CompletableFuture.allOf(java.util.stream.IntStream.range(0, 16).mapToObj(i ->
+                CompletableFuture.runAsync(() -> {
+                    check(USER.getAccessToken().equals(expected), "concurrent first account");
+                    check(second.getAccessToken().equals(approve ? "second-synthetic" : ""), "concurrent second account");
+                })).toArray(CompletableFuture[]::new)).join();
         check("".equals(unknown.apply(USER)), "unknown helper cannot inherit caller pin");
         Outsider.check(USER, reference);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {});
@@ -49,11 +55,8 @@ public final class Probe {
         var authenticate = ClientHandshakePacketListenerImpl.class.getDeclaredMethod("authenticateServer", String.class);
         authenticate.setAccessible(true);
         check(authenticate.invoke(listener, "fake-server") == null && joined, "multiplayer handshake");
-        try (var upload = new FileUpload(null, 1L, 1, null, USER, "26.2", "dummy", null)) {
-            var sessionId = FileUpload.class.getDeclaredField("sessionId");
-            sessionId.setAccessible(true);
-            check(((String) sessionId.get(upload)).contains(TOKEN), "Realms session");
-        }
+        RealmsCheck.run(approve);
+        StorageCheck.run();
         NoticeCheck.run();
     }
 
@@ -68,7 +71,7 @@ public final class Probe {
         return new Services(service, null, null, null, null);
     }
 
-    private static void check(boolean result, String label) {
+    static void check(boolean result, String label) {
         if (!result) throw new AssertionError(label);
     }
 }

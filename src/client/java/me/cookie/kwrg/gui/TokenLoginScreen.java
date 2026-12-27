@@ -6,7 +6,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -35,7 +39,7 @@ public class TokenLoginScreen extends Screen {
                 this.font,
                 centerX - 150,
                 centerY - 40,
-                195,
+                300,
                 20,
                 Component.literal("当前登录信息")
         );
@@ -44,12 +48,6 @@ public class TokenLoginScreen extends Screen {
         this.refreshCurrentInfoWidget();
         this.addRenderableWidget(this.currentInfoBox);
 
-        Button copyInfoBtn = Button.builder(
-                Component.literal("复制当前 Token"),
-                button -> this.onCopyCurrentToken()
-        ).bounds(centerX + 50, centerY - 40, 100, 20).build();
-        this.addRenderableWidget(copyInfoBtn);
-
         this.tokenField = new EditBox(
                 this.font,
                 centerX - 150,
@@ -57,8 +55,22 @@ public class TokenLoginScreen extends Screen {
                 300,
                 20,
                 Component.literal("Access Token")
-        );
+        ) {
+            @Override
+            protected MutableComponent createNarrationMessage() {
+                return Component.literal("Access Token");
+            }
+
+            @Override
+            public boolean keyPressed(KeyEvent event) {
+                if (event.isCopy() || event.isCut()) return true;
+                return super.keyPressed(event);
+            }
+        };
+        this.tokenField.addFormatter((text, offset) ->
+                FormattedCharSequence.forward("*".repeat(text.length()), Style.EMPTY));
         this.tokenField.setMaxLength(4096);
+        this.tokenField.setEditable(!this.isVerifying);
         this.tokenField.setHint(Component.literal("在此粘贴要切换的新 Access Token..."));
         this.addRenderableWidget(this.tokenField);
 
@@ -84,24 +96,11 @@ public class TokenLoginScreen extends Screen {
         this.currentInfoBox.moveCursorToStart(false);
     }
 
-    private void onCopyCurrentToken() {
-        if (this.minecraft == null || this.minecraft.gui.screen() != this || !this.minecraft.isSameThread()) return;
-        String currentToken = AccountUtil.getAccessToken();
-
-        if (currentToken == null || currentToken.isEmpty() || "0".equals(currentToken)) {
-            this.statusMessage = Component.literal("§c✘ 当前账号 (" + AccountUtil.getUsername() + ") 处于离线模式，无有效 Token");
-            return;
-        }
-
-        this.minecraft.keyboardHandler.setClipboard(currentToken);
-
-        this.statusMessage = Component.literal("§a✔ 已获取并复制 [" +  AccountUtil.getUsername() + "] 的 Token 到剪贴板！");
-    }
-
     private void onSave() {
         if (this.isVerifying) return;
 
         String token = this.tokenField.getValue().trim();
+        this.tokenField.setValue("");
         if (token.isEmpty()) {
             this.statusMessage = Component.literal("§c请输入有效的 Token！");
             return;
@@ -109,6 +108,7 @@ public class TokenLoginScreen extends Screen {
 
         this.isVerifying = true;
         this.saveButton.active = false;
+        this.tokenField.setEditable(false);
         this.statusMessage = Component.literal("§e正在校验账号信息，请稍候...");
 
         CompletableFuture<AccountUtil.LoginResult> future = AccountUtil.loginWithToken(token);
@@ -122,11 +122,11 @@ public class TokenLoginScreen extends Screen {
 
                 this.isVerifying = false;
                 this.saveButton.active = true;
+                this.tokenField.setEditable(true);
                 this.activeLoginFuture = null;
 
                 if (result.success()) {
                     this.refreshCurrentInfoWidget();
-                    this.tokenField.setValue("");
                     this.statusMessage = Component.literal("§a✔ " + result.message());
                 } else {
                     this.statusMessage = Component.literal("§c✘ " + result.message());
@@ -152,6 +152,7 @@ public class TokenLoginScreen extends Screen {
     }
 
     private void invalidatePendingLogin() {
+        if (this.tokenField != null) this.tokenField.setValue("");
         AccountUtil.cancelPendingLogins();
         if (this.activeLoginFuture != null) {
             this.activeLoginFuture.cancel(true);

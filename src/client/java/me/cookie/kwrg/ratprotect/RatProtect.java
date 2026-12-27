@@ -2,7 +2,7 @@ package me.cookie.kwrg.ratprotect;
 
 import com.mojang.realmsclient.client.FileUpload;
 import com.mojang.realmsclient.client.RealmsClient;
-import me.cookie.kwrg.gui.TokenLoginScreen;
+import com.mojang.realmsclient.client.worldupload.RealmsWorldUpload;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.ratprotect.AccessNotices.Notice;
 import me.cookie.kwrg.ratprotect.ModSources.Identity;
@@ -53,13 +53,14 @@ public final class RatProtect {
 
     private static boolean check(Iterator<StackFrame> frames, String getter) {
         Identity reader = null;
-        boolean manualCopy = false;
         while (frames.hasNext()) {
             StackFrame frame = frames.next();
             Class<?> type = frame.getDeclaringClass();
             // Skip JDK reflection / method handles, never an arbitrary "trusted" package prefix.
             if (type.getClassLoader() == null) continue;
             String method = frame.getMethodName();
+            // A mod may construct FileUpload with its own endpoint. Check who requested the upload.
+            if (type == FileUpload.class && method.equals("<init>") && getter.equals("getSessionId")) continue;
             if (reader == null && isVanilla(type, method, getter)) return true;
             if (type == AccountUtil.class && method.equals("getAccessToken")) continue;
 
@@ -68,15 +69,13 @@ public final class RatProtect {
                 reader = sources.owner(type);
                 // An unknown direct reader must not inherit the identity of a deeper frame.
                 if (reader == null) return audit(null, false, getter);
-                manualCopy = type == TokenLoginScreen.class && method.equals("onCopyCurrentToken");
-                if (!manualCopy && !sources.approved(reader)) return audit(reader, false, getter);
+                if (!sources.approved(reader)) return audit(reader, false, getter);
                 continue;
             }
 
             // A pinned helper must not launder a request made by a different mod. Event
             // dispatchers cannot grant access and do not end the search for an outer caller.
             Class<?> host = type.getNestHost();
-            if (manualCopy && host == TokenLoginScreen.class) continue;
             if (host == ClientTickEvents.class || host == ClientLifecycleEvents.class
                     || host == ClientPlayConnectionEvents.class) continue;
             Identity outer = sources.owner(type);
@@ -88,18 +87,32 @@ public final class RatProtect {
     private static boolean isVanilla(Class<?> type, String method, String getter) {
         if ("getSessionId".equals(getter)) {
             return type == RealmsClient.class && method.equals("getOrCreate")
-                    || type == FileUpload.class && method.equals("<init>");
+                    || type == RealmsWorldUpload.class && method.equals("lambda$packAndUpload$0");
         }
         return type == Minecraft.class && (method.equals("<init>") || method.equals("createUserApiService"))
                 || type == ClientHandshakePacketListenerImpl.class && method.equals("authenticateServer");
     }
 
+    static void deniedStorage() {
+        Identity reader = null;
+        try {
+            reader = WALKER.walk(frames -> frames.map(StackFrame::getDeclaringClass)
+                    .filter(type -> type.getClassLoader() != null && type.getNestHost() != RatProtect.class)
+                    .filter(type -> !ProtectedCredential.internalFrame(type))
+                    .findFirst().map(Sources.INSTANCE::owner).orElse(null));
+        } catch (RuntimeException | LinkageError ignored) {
+            // Failed attribution never grants access.
+        }
+        audit(reader, false, "ProtectedCredential");
+    }
+
     private static boolean audit(Identity mod, boolean allowed, String getter) {
         Notice notice = new Notice(mod, allowed);
         if (NOTICES.offer(notice, System.nanoTime())) {
+            String site = getter.startsWith("get") ? "User." + getter : getter;
             LOGGER.atLevel(allowed ? Level.INFO : Level.WARN)
-                    .log("[RatProtect] {} {} User.{} jar-sha256={}", allowed ? "ALLOWED" : "BLOCKED", notice.label(),
-                            getter, mod == null ? "-" : mod.sha256());
+                    .log("[RatProtect] {} {} {} jar-sha256={}", allowed ? "ALLOWED" : "BLOCKED", notice.label(),
+                            site, mod == null ? "-" : mod.sha256());
         }
         return allowed;
     }

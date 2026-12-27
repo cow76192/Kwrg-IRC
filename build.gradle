@@ -76,6 +76,7 @@ tasks.named('processClientResources') {
 }
 
 sourceSets {
+	credentialVault {}
 	ratTest {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 	}
@@ -83,6 +84,11 @@ sourceSets {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 		runtimeClasspath += sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath
 	}
+}
+
+// Keep the vault off the class path. Its module descriptor must travel with the classes.
+tasks.named('processClientResources') {
+	from(sourceSets.credentialVault.output.classesDirs) { into 'META-INF/kwrg-vault' }
 }
 
 tasks.register('checkGuiInput', JavaExec) {
@@ -134,6 +140,7 @@ if (file('gradle/window-checks.gradle').isFile()) {
 
 tasks.named('sourcesJar') {
 	dependsOn tasks.named('buildWindowHelper')
+	from('src/credentialVault/java') { into 'credentialVault' }
 	from('src/windowNative') { into 'native/window' }
 }
 

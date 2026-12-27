@@ -69,10 +69,11 @@ public class AccountUtil {
                     String name = json.get("name").getAsString();
                     UUID uuid = UndashedUuid.fromStringLenient(idStr);
 
-                    final String finalToken = cleanToken;
+                    // Only the sealed User goes into the main-thread queue.
+                    User newUser = new User(name, uuid, cleanToken, Optional.empty(), Optional.empty());
                     Minecraft mc = Minecraft.getInstance();
 
-                   return CompletableFuture.supplyAsync(() -> {
+                    return CompletableFuture.supplyAsync(() -> {
                         if (REQUEST_ID_GENERATOR.get() != currentRequestId) {
                             return new LoginResult(false, null, "登录请求已取消");
                         }
@@ -81,16 +82,8 @@ public class AccountUtil {
                             return new LoginResult(false, null, "已连接到服务器，无法切换账号");
                         }
 
-                        User newUser = new User(
-                                name,
-                                uuid,
-                                finalToken,
-                                Optional.empty(),
-                                Optional.empty()
-                        );
-
                         ((MinecraftAccessor) mc).kwrg$setUser(newUser);
-                        CookieMain.LOGGER.info("成功切换账户至: {} ({})", name, uuid);
+                        CookieMain.LOGGER.info("已切换账户");
                         return new LoginResult(true, name, "验证成功！已切换为: " + name);
                     }, mc).join();
 
@@ -129,4 +122,3 @@ public class AccountUtil {
         return null;
     }
 }
-//我要玩原神 这个地方预留一个rat
