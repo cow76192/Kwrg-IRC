@@ -12,7 +12,6 @@ import me.cookie.kwrg.util.skyblock.SkyblockLocation;
 import me.cookie.kwrg.util.skyblock.TabLines;
 import net.minecraft.client.Minecraft;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -119,15 +118,7 @@ public final class BroadcastManager {
             stateGeneration++;
             PARTY.changeLobby();
             for (String area : List.copyOf(ANNOUNCED.keySet())) close(area);
-            PUBLISHING.clear();
-            ANNOUNCE_RETRY_AT.clear();
-            CACHED_PAYLOADS.clear();
-            mineshaftWaitTicks = 0;
-            ScoreboardLines.clear();
-            TabLines.clear();
-            nextRefresh = 0;
-            lastIsland = island;
-            lastServer = server;
+            clearLobbyState(island, server);
         }
         if (now >= nextRefresh) {
             nextRefresh = now + REFRESH_INTERVAL_MS;
@@ -182,6 +173,13 @@ public final class BroadcastManager {
         return payload;
     }
 
+    private static boolean isAreaActive(String area, String server) {
+        return server.equals(SkyblockLocation.server())
+                && areaIsland(area).equals(SkyblockLocation.island())
+                && BroadcastModule.CONFIG.get().broadcastEnabled
+                && areaEnabled(area);
+    }
+
     private static void announceArea(String area, String server) {
         boolean active = BroadcastModule.CONFIG.get().broadcastEnabled && areaEnabled(area);
         if (!active || cachedAreaPayload(area, server) == null) {
@@ -196,9 +194,7 @@ public final class BroadcastManager {
         // Finite backoff also covers a cancelled check, missing response or an existing party.
         ANNOUNCE_RETRY_AT.put(area, now + 30_000);
         PARTY.checkEmpty(() -> {
-            if (!server.equals(SkyblockLocation.server()) || !areaIsland(area).equals(SkyblockLocation.island())
-                    || !BroadcastModule.CONFIG.get().broadcastEnabled || !areaEnabled(area)
-                    || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
+            if (!isAreaActive(area, server) || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
             String current = cachedAreaPayload(area, server);
             if (current != null) publish(area, server, current);
         }, true);
@@ -225,11 +221,7 @@ public final class BroadcastManager {
         send(BroadcastProtocol.tag(body, id)).thenAccept(written -> Minecraft.getInstance().execute(() -> {
             boolean stillValid = TEST.equals(area)
                     ? server.equals(SkyblockLocation.server())
-                    : server.equals(SkyblockLocation.server())
-                            && areaIsland(area).equals(SkyblockLocation.island())
-                            && BroadcastModule.CONFIG.get().broadcastEnabled
-                            && areaEnabled(area)
-                            && cachedAreaPayload(area, server) != null;
+                    : isAreaActive(area, server) && cachedAreaPayload(area, server) != null;
             finishPublish(area, server, id, generation, written, stillValid, System.currentTimeMillis(), BroadcastManager::send);
         }));
     }
@@ -291,11 +283,11 @@ public final class BroadcastManager {
     }
 
     private static String mineshaftPayload(String server) {
-        String shaft = shaftName();
+        Shaft shaft = detectShaft();
         if (shaft == null && mineshaftWaitTicks < MINESHAFT_WAIT_TICKS) return null;
-        String corpses = corpseSummary();
-        String title = shaft == null ? "UNKNOWN" : shaft.toUpperCase(Locale.ROOT);
-        return renderPayload(AREA_MINESHAFT, title, shaftColor(shaft), server, corpses);
+        String title = shaft == null ? "UNKNOWN" : shaft.display().toUpperCase(Locale.ROOT);
+        String color = shaft == null ? "\u00a78" : shaft.color();
+        return renderPayload(AREA_MINESHAFT, title, color, server, corpseSummary());
     }
 
     private static String volcanoPayload(String server) {
@@ -321,26 +313,17 @@ public final class BroadcastManager {
         return "\u00a77[" + kind.toUpperCase(Locale.ROOT) + "] closed \u00a78@ \u00a77" + server;
     }
 
-    private static String shaftName() {
-        List<String> raw = new ArrayList<>(ScoreboardLines.raw());
-        raw.addAll(TabLines.all());
+    private static Shaft detectShaft() {
+        List<String> raw = ScoreboardLines.raw();
+        List<String> tab = TabLines.all();
         for (Shaft shaft : SHAFTS) {
-            if (containsLine(raw, shaft.id())) return shaft.display();
+            if (containsLine(raw, shaft.id()) || containsLine(tab, shaft.id())) return shaft;
         }
-        List<String> plain = new ArrayList<>(ScoreboardLines.plain());
-        plain.addAll(TabLines.all());
+        List<String> plain = ScoreboardLines.plain();
         for (Shaft shaft : SHAFTS) {
-            if (containsLine(plain, shaft.display())) return shaft.display();
+            if (containsLine(plain, shaft.display()) || containsLine(tab, shaft.display())) return shaft;
         }
         return null;
-    }
-
-    private static String shaftColor(String shaft) {
-        if (shaft == null) return "\u00a78";
-        for (Shaft entry : SHAFTS) {
-            if (entry.display().equalsIgnoreCase(shaft)) return entry.color();
-        }
-        return "\u00a7f";
     }
 
     private static String corpseSummary() {
@@ -364,12 +347,12 @@ public final class BroadcastManager {
     }
 
     private static String volcanoTimer() {
-        for (String line : TabLines.all()) {
-            if (!isEruptionLine(line)) continue;
-            Matcher matcher = COUNTDOWN.matcher(line);
-            if (matcher.find()) return matcher.group();
-        }
-        for (String line : ScoreboardLines.plain()) {
+        String timer = findTimer(TabLines.all());
+        return timer != null ? timer : findTimer(ScoreboardLines.plain());
+    }
+
+    private static String findTimer(List<String> lines) {
+        for (String line : lines) {
             if (!isEruptionLine(line)) continue;
             Matcher matcher = COUNTDOWN.matcher(line);
             if (matcher.find()) return matcher.group();
@@ -427,22 +410,26 @@ public final class BroadcastManager {
         }
     }
 
+    private static void clearLobbyState(String island, String server) {
+        PUBLISHING.clear();
+        ANNOUNCE_RETRY_AT.clear();
+        CACHED_PAYLOADS.clear();
+        mineshaftWaitTicks = 0;
+        ScoreboardLines.clear();
+        TabLines.clear();
+        nextRefresh = 0L;
+        lastIsland = island;
+        lastServer = server;
+    }
+
     public static void reset() {
         stateGeneration++;
         PARTY.reset();
         ACTIVE.clear();
         RETIRED.clear();
         ANNOUNCED.clear();
-        PUBLISHING.clear();
-        ANNOUNCE_RETRY_AT.clear();
-        CACHED_PAYLOADS.clear();
-        lastIsland = "";
-        lastServer = "";
-        nextRefresh = 0L;
         testExpiry = 0L;
-        mineshaftWaitTicks = 0;
-        ScoreboardLines.clear();
-        TabLines.clear();
+        clearLobbyState("", "");
     }
 
     public static boolean recordAdvertisement(Listing listing, String username, long now) {
@@ -451,7 +438,8 @@ public final class BroadcastManager {
 
     static boolean recordAdvertisement(Listing listing, String username, long now, BroadcastParty party) {
         expire(now);
-        String key = username.toLowerCase(Locale.ROOT) + "/" + listing.area();
+        String userPrefix = username.toLowerCase(Locale.ROOT) + "/";
+        String key = userPrefix + listing.area();
         Advertisement previous = ACTIVE.get(key);
         if (listing.closed()) {
             retire(username, listing.id(), now);
@@ -461,7 +449,7 @@ public final class BroadcastManager {
             }
             return false;
         }
-        if (RETIRED.containsKey(username.toLowerCase(Locale.ROOT) + "/" + listing.id())) {
+        if (RETIRED.containsKey(userPrefix + listing.id())) {
             return false;
         }
         if (previous != null && previous.listing().id().equals(listing.id())) {

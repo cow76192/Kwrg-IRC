@@ -130,15 +130,16 @@ final class BroadcastParty {
         this.awaitQueuedAck = awaitQueuedAck;
     }
 
+    private static String key(String name) {
+        return name.toLowerCase(Locale.ROOT);
+    }
+
     private boolean isReady(Request request) {
         return !awaitQueuedAck || request.writtenQueued > 0;
     }
 
     private boolean hasReadyQueue() {
-        for (Request request : queue.values()) {
-            if (isReady(request)) return true;
-        }
-        return false;
+        return queue.values().stream().anyMatch(this::isReady);
     }
 
     private Request pollReadyQueue() {
@@ -161,7 +162,7 @@ final class BroadcastParty {
     }
 
     private void rememberHandled(Request request, Action terminal, long now) {
-        HandledKey key = new HandledKey(request.player.toLowerCase(Locale.ROOT), request.ticket);
+        HandledKey key = new HandledKey(key(request.player), request.ticket);
         handled.remove(key);
         handled.put(key, new Handled(terminal, now + HANDLED_TTL));
         while (handled.size() > MAX_HANDLED) {
@@ -366,7 +367,33 @@ final class BroadcastParty {
         return request != null && request.ticket.equals(ticket) ? request : null;
     }
 
-    private void handleQueuedFailure(String key, Request waiting, Request active) {
+    void deliveryResult(String target, Control control, boolean written) {
+        recordDelivery(target, control, written, false);
+    }
+
+    void serverDeliveryFailed(String target, Control control) {
+        recordDelivery(target, control, false, true);
+    }
+
+    private void recordDelivery(String target, Control control, boolean written, boolean fromServer) {
+        if (control == null) return;
+        if (control.action() == JOIN) {
+            if (!written) deliveryFailed(target, control.ticket());
+            return;
+        }
+        if (control.action() != QUEUED) return;
+        String key = key(target);
+        Request waiting = matchRequest(queue.get(key), control.ticket());
+        Request active = waiting == null ? matchRequest(batch.get(key), control.ticket()) : null;
+        Request req = waiting != null ? waiting : active;
+        if (req == null) return;
+        if (written) {
+            req.writtenQueued++;
+            return;
+        }
+        if (req.liveQueued > 0) req.liveQueued--;
+        if (fromServer && req.writtenQueued > 0) req.writtenQueued--;
+        if (req.liveQueued > 0) return;
         if (waiting != null) {
             queue.remove(key);
             cancelEmptyInviting();
@@ -375,45 +402,8 @@ final class BroadcastParty {
         }
     }
 
-    void deliveryResult(String target, Control control, boolean written) {
-        if (control == null) return;
-        if (control.action() == JOIN) {
-            if (!written) deliveryFailed(target, control.ticket());
-            return;
-        }
-        if (control.action() != QUEUED) return;
-        String key = target.toLowerCase(Locale.ROOT);
-        Request waiting = matchRequest(queue.get(key), control.ticket());
-        Request active = waiting == null ? matchRequest(batch.get(key), control.ticket()) : null;
-        Request req = waiting != null ? waiting : active;
-        if (req == null) return;
-        if (written) {
-            req.writtenQueued++;
-        } else {
-            if (req.liveQueued > 0) req.liveQueued--;
-            if (req.liveQueued == 0) handleQueuedFailure(key, waiting, active);
-        }
-    }
-
-    void serverDeliveryFailed(String target, Control control) {
-        if (control == null) return;
-        if (control.action() == JOIN) {
-            deliveryFailed(target, control.ticket());
-            return;
-        }
-        if (control.action() != QUEUED) return;
-        String key = target.toLowerCase(Locale.ROOT);
-        Request waiting = matchRequest(queue.get(key), control.ticket());
-        Request active = waiting == null ? matchRequest(batch.get(key), control.ticket()) : null;
-        Request req = waiting != null ? waiting : active;
-        if (req == null) return;
-        if (req.liveQueued > 0) req.liveQueued--;
-        if (req.writtenQueued > 0) req.writtenQueued--;
-        if (req.liveQueued == 0) handleQueuedFailure(key, waiting, active);
-    }
-
     void receive(String sender, Control message, boolean open) {
-        String key = sender.toLowerCase(Locale.ROOT);
+        String key = key(sender);
         Ticket ticket = message.ticket();
         Request peer = new Request(sender, ticket, clock.getAsLong() + REQUEST_TTL);
         Request active = batch.get(key);
@@ -477,18 +467,12 @@ final class BroadcastParty {
                             abort("未收到对方确认，请稍后重试");
                             return;
                         }
-                        if (now < pendingInviteUntil) {
-                            if (query == null && !pendingManualList) {
-                                notice.accept("对方已确认，正在加入队伍");
-                                acceptInvite(now);
-                                return;
-                            }
-                            phase = Phase.WAIT_INVITE;
-                            deadline = guest.expires;
-                            notice.accept("对方已确认，正在排队等待邀请");
+                        if (now < pendingInviteUntil && query == null && !pendingManualList) {
+                            notice.accept("对方已确认，正在加入队伍");
+                            acceptInvite(now);
                             return;
                         }
-                        pendingInviteUntil = 0;
+                        if (now >= pendingInviteUntil) pendingInviteUntil = 0;
                         phase = Phase.WAIT_INVITE;
                         deadline = guest.expires;
                         notice.accept("对方已确认，正在排队等待邀请");
@@ -581,7 +565,7 @@ final class BroadcastParty {
             case INVITING -> {
                 Request next = batch.size() < BATCH_SIZE ? pollReadyQueue() : null;
                 if (next != null) {
-                    batch.put(next.player.toLowerCase(Locale.ROOT), next);
+                    batch.put(key(next.player), next);
                     command("p invite " + next.player);
                     nextAction = now + 750;
                 } else if (batch.isEmpty()) {
@@ -611,30 +595,28 @@ final class BroadcastParty {
         else if (expired != null) onIncompleteManualQuery(expired);
     }
 
-    private void onIncompleteManualQuery(PartyListQuery current) {
-        pendingInviteUntil = 0;
-        if (!current.hasNonEmptyHeader()) return;
+    private void revokeEmptyAssumption(String guestAbortReason) {
         if (phase == Phase.INVITING && batch.isEmpty()) {
             phase = Phase.IDLE;
             nextAction = 0;
-        } else if (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE) {
-            abort("队伍名单不完整，已停止自动组队");
+        } else if (guest != null && (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE)) {
+            abort(guestAbortReason);
         }
     }
 
-    private boolean hasUnexpectedRoster(PartyListQuery list, String self) {
-        if (!self.equalsIgnoreCase(list.leader)) return true;
-        return list.members.stream()
-                .anyMatch(name -> !self.equalsIgnoreCase(name) && !batch.containsKey(name.toLowerCase(Locale.ROOT)));
+    private void onIncompleteManualQuery(PartyListQuery current) {
+        pendingInviteUntil = 0;
+        if (current.hasNonEmptyHeader()) revokeEmptyAssumption("队伍名单不完整，已停止自动组队");
     }
 
     private boolean validateBatchRoster(PartyListQuery list, String self) {
-        if (hasUnexpectedRoster(list, self)) {
+        if (!self.equalsIgnoreCase(list.leader) || list.members.stream()
+                .anyMatch(name -> !self.equalsIgnoreCase(name) && !batch.containsKey(key(name)))) {
             abort("队长或成员与预期不符，已停止自动组队");
             return false;
         }
         for (String member : list.members) {
-            Request req = batch.get(member.toLowerCase(Locale.ROOT));
+            Request req = batch.get(key(member));
             if (req != null) req.joined = true;
         }
         return true;
@@ -758,25 +740,16 @@ final class BroadcastParty {
         boolean hadTrailer = TRAILING_BAR.matcher(line).find();
         String body = hadTrailer ? TRAILING_BAR.matcher(line).replaceFirst("").stripTrailing() : line;
 
-        String player = null;
+        String player = matchGroup1(body, WARP_OK);
+        if (player == null) player = matchGroup1(body, WARP_ALREADY);
         boolean failed = false;
-        var ok = WARP_OK.matcher(body);
-        if (ok.matches()) {
-            player = ok.group(1);
-        } else {
-            var already = WARP_ALREADY.matcher(body);
-            if (already.matches()) {
-                player = already.group(1);
-            } else {
-                var err = WARP_FAILED_ENTRY.matcher(body);
-                if (err.matches()) {
-                    failed = true;
-                    player = err.group(1) != null ? err.group(1)
-                            : err.group(2) != null ? err.group(2) : err.group(3);
-                }
-            }
+        if (player == null) {
+            var err = WARP_FAILED_ENTRY.matcher(body);
+            if (!err.matches()) return false;
+            failed = true;
+            player = err.group(1) != null ? err.group(1)
+                    : err.group(2) != null ? err.group(2) : err.group(3);
         }
-        if (player == null) return false;
 
         if (!warpBox.players.contains(player)) {
             warpBox = null;
@@ -839,30 +812,25 @@ final class BroadcastParty {
         if (handleWarpBoxLine(line, now)) return true;
         if (phase == Phase.IDLE) return false;
 
-        if (DISBANDED.matcher(line).matches() || LEAVE.matcher(line).matches()) {
-            if (guest != null || !batch.isEmpty()) {
-                if (phase != Phase.WAIT_DISBAND && phase != Phase.GUEST_ARRIVED) {
-                    notice.accept("队伍已结束，已取消传送");
-                    cancelGuest();
-                    for (Request r : batch.values()) {
-                        rememberHandled(r, FAILED, now);
-                        reply(r, FAILED);
-                    }
-                } else if (phase == Phase.WAIT_DISBAND) {
-                    batch.values().forEach(r -> rememberHandled(r, CLOSED, now));
-                }
-                finish();
-                return true;
+        if ((guest != null || !batch.isEmpty()) && (DISBANDED.matcher(line).matches() || LEAVE.matcher(line).matches())) {
+            if (phase == Phase.WAIT_DISBAND) {
+                batch.values().forEach(r -> rememberHandled(r, CLOSED, now));
+            } else if (phase != Phase.GUEST_ARRIVED) {
+                notice.accept("队伍已结束，已取消传送");
+                cancelGuest();
+                failBatch(now);
             }
+            finish();
+            return true;
         }
         if ((phase == Phase.WAIT_INVITE || phase == Phase.WAIT_ACK) && guest != null && now < deadline) {
-            var invite = INVITE.matcher(line);
-            if (invite.matches() && guest.player.equalsIgnoreCase(invite.group(1))) {
+            String inviter = matchGroup1(line, INVITE);
+            if (inviter != null && guest.player.equalsIgnoreCase(inviter)) {
                 if (phase == Phase.WAIT_ACK || query != null || pendingManualList) {
                     pendingInviteUntil = now + INVITE_TTL;
-                    return true;
+                } else {
+                    acceptInvite(now);
                 }
-                acceptInvite(now);
                 return true;
             }
         }
@@ -879,25 +847,17 @@ final class BroadcastParty {
         }
         if (handleInviteFailure(line)) return true;
         if (batch.isEmpty()) {
-            boolean partyEvent = JOINED.matcher(line).matches()
-                    || CHANGE.matcher(line).matches()
-                    || JOINED_OTHER.matcher(line).matches();
-            if (partyEvent) {
-                if (phase == Phase.INVITING) {
-                    phase = Phase.IDLE;
-                    nextAction = 0;
-                } else if (guest != null && (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE)) {
-                    abort("队伍发生意外变更，已停止自动组队");
-                }
+            if (JOINED.matcher(line).matches() || CHANGE.matcher(line).matches() || JOINED_OTHER.matcher(line).matches()) {
+                revokeEmptyAssumption("队伍发生意外变更，已停止自动组队");
             }
             return false;
         }
         var invited = INVITED.matcher(line);
-        if (invited.matches() && batch.containsKey(invited.group(2).toLowerCase(Locale.ROOT))
+        if (invited.matches() && batch.containsKey(key(invited.group(2)))
                 && (invited.group(1) == null || self.equalsIgnoreCase(invited.group(1)))) return true;
-        var joined = JOINED.matcher(line);
-        if (joined.matches()) {
-            Request member = batch.get(joined.group(1).toLowerCase(Locale.ROOT));
+        String joinedPlayer = matchGroup1(line, JOINED);
+        if (joinedPlayer != null) {
+            Request member = batch.get(key(joinedPlayer));
             if (member != null) {
                 member.joined = true;
                 return true;
@@ -911,69 +871,58 @@ final class BroadcastParty {
         return false;
     }
 
+    private static String matchGroup1(String line, Pattern pattern) {
+        var m = pattern.matcher(line);
+        return m.matches() ? m.group(1) : null;
+    }
+
     private boolean handleInviteFailure(String line) {
-        boolean hostInvitePhase = !batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS);
-        boolean guestInvitePhase = guest != null && (phase == Phase.WAIT_INVITE || phase == Phase.WAIT_WARP);
+        boolean hostInvite = !batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS);
+        boolean guestInvite = guest != null && (phase == Phase.WAIT_INVITE || phase == Phase.WAIT_WARP);
         boolean guestWaitAck = guest != null && phase == Phase.WAIT_ACK;
+        if (!hostInvite && !guestInvite && !guestWaitAck) return false;
 
-        var peer = PEER_INVITE_FAILED.matcher(line);
-        if (peer.matches()) {
-            String target = peer.group(1);
-            if ((hostInvitePhase && batch.containsKey(target.toLowerCase(Locale.ROOT)))
-                    || ((guestInvitePhase || guestWaitAck) && guest.player.equalsIgnoreCase(target))) {
-                abort("邀请或入队失败，请检查队伍状态");
-                return true;
-            }
-            return false;
+        String peer = matchGroup1(line, PEER_INVITE_FAILED);
+        if (peer != null) {
+            return abortInviteIfTarget(peer, hostInvite, guestInvite || guestWaitAck);
         }
-
-        var expired = NAMED_INVITE_EXPIRED.matcher(line);
-        if (expired.matches()) {
-            String target = expired.group(1);
-            if (hostInvitePhase && batch.containsKey(target.toLowerCase(Locale.ROOT))) {
-                abort("邀请或入队失败，请检查队伍状态");
-                return true;
-            }
-            if (guestWaitAck && guest.player.equalsIgnoreCase(target)) {
+        String expired = matchGroup1(line, NAMED_INVITE_EXPIRED);
+        if (expired != null) {
+            if (guestWaitAck && guest.player.equalsIgnoreCase(expired)) {
                 pendingInviteUntil = 0;
                 return true;
             }
-            if (guestInvitePhase && guest.player.equalsIgnoreCase(target)) {
-                abort("邀请或入队失败，请检查队伍状态");
-                return true;
-            }
-            return false;
+            return abortInviteIfTarget(expired, hostInvite, guestInvite);
         }
-
         var hostNamed = HOST_NAMED_INVITE_FAILED.matcher(line);
         if (hostNamed.matches()) {
             String target = hostNamed.group(1) != null ? hostNamed.group(1) : hostNamed.group(2);
-            if (hostInvitePhase && target != null && batch.containsKey(target.toLowerCase(Locale.ROOT))) {
-                abort("邀请或入队失败，请检查队伍状态");
-                return true;
-            }
-            return false;
+            return target != null && abortInviteIfTarget(target, hostInvite, false);
         }
-
         if (UNNAMED_INVITE_EXPIRED.matcher(line).matches()) {
             if (guestWaitAck && clock.getAsLong() < pendingInviteUntil) {
                 pendingInviteUntil = 0;
                 return true;
             }
-            if (hostInvitePhase || guestInvitePhase) {
-                abort("邀请或入队失败，请检查队伍状态");
-                return true;
-            }
-            return false;
+            return (hostInvite || guestInvite) && failInvite();
         }
-        if (hostInvitePhase && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
-            abort("邀请或入队失败，请检查队伍状态");
-            return true;
-        }
-        if (guestInvitePhase && GUEST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
-            abort("邀请或入队失败，请检查队伍状态");
-            return true;
+        if ((hostInvite && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches())
+                || (guestInvite && GUEST_UNNAMED_INVITE_FAILED.matcher(line).matches())) {
+            return failInvite();
         }
         return false;
+    }
+
+    private boolean abortInviteIfTarget(String target, boolean checkHost, boolean checkGuest) {
+        if ((checkHost && batch.containsKey(key(target)))
+                || (checkGuest && guest != null && guest.player.equalsIgnoreCase(target))) {
+            return failInvite();
+        }
+        return false;
+    }
+
+    private boolean failInvite() {
+        abort("邀请或入队失败，请检查队伍状态");
+        return true;
     }
 }
