@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
@@ -83,8 +83,8 @@ public class ShareModule extends Module {
 
         panel.child(TextInfoPaneComponent.header("分享与邀请"));
 
-        String catText = state.selectedCategory.isEmpty() ? "选择分享类型 (点击展开)..." : "类型: " + state.selectedCategory.toUpperCase();
-        TextInputPaneComponent catPane = new TextInputPaneComponent(catText, null).asButton(catText, () -> {
+        String catText = state.selectedCategory.isEmpty() ? "选择分享类型..." : "类型: " + state.selectedCategory.toUpperCase();
+        DropdownPaneComponent catPane = new DropdownPaneComponent(catText, () -> state.isCatOpen, () -> {
             state.isCatOpen = !state.isCatOpen;
             renderSenderStep(panel, state);
         });
@@ -132,8 +132,8 @@ public class ShareModule extends Module {
         // 选择载荷
         if ("config".equals(state.selectedCategory) || "channel".equals(state.selectedCategory)) {
             String payloadLabel = "config".equals(state.selectedCategory) ? "选择配置文件" : "选择邀请频道";
-            String pText = state.payload.isEmpty() ? payloadLabel + " (点击展开)..." : "目标: " + state.payload;
-            TextInputPaneComponent payloadPane = new TextInputPaneComponent(pText, null).asButton(pText, () -> {
+            String pText = state.payload.isEmpty() ? payloadLabel + "..." : "目标: " + state.payload;
+            DropdownPaneComponent payloadPane = new DropdownPaneComponent(pText, () -> state.isPayloadOpen, () -> {
                 state.isPayloadOpen = !state.isPayloadOpen;
                 renderSenderStep(panel, state);
             });
@@ -178,8 +178,8 @@ public class ShareModule extends Module {
 
         // 选择玩家
         if (!state.selectedCategory.isEmpty() && (!state.payload.isEmpty() || "ns".equals(state.selectedCategory) || "ms".equals(state.selectedCategory))) {
-            String playerDisplayText = !state.targetPlayer.isEmpty() ? "目标玩家: " + state.targetPlayer : "点击以选择玩家";
-            TextInputPaneComponent playerPickerPane = new TextInputPaneComponent(playerDisplayText, null).asButton(playerDisplayText, () -> {
+            String playerDisplayText = !state.targetPlayer.isEmpty() ? "目标玩家: " + state.targetPlayer : "选择目标玩家...";
+            DropdownPaneComponent playerPickerPane = new DropdownPaneComponent(playerDisplayText, () -> state.isPlayerPickerOpen, () -> {
                 state.isPlayerPickerOpen = !state.isPlayerPickerOpen;
                 renderSenderStep(panel, state);
             });

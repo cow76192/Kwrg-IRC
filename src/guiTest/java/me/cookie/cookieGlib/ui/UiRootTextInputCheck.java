@@ -1,5 +1,9 @@
 package me.cookie.cookieGlib.ui;
 
+import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -30,6 +34,12 @@ public final class UiRootTextInputCheck {
         focusTransferResetDetachAndSubmitRebuild();
         scaledCoordinateRoundTrip();
         defaultHostIsNullSafeWithoutMinecraftClient();
+        textInputUndoRedoAndPresetAutoSave();
+        slotInputUndoRedoDragAndAutoSave();
+        sliderPaneUndoRedoDragAndRightClickReset();
+        colorPickerUndoRedoAndFocus();
+        dropdownPaneToggleAndTextInputDeactivation();
+        tertiaryPanelCrossPaneUndoTimeline();
         System.out.println("UiRootTextInputCheck passed.");
     }
 
@@ -284,6 +294,345 @@ public final class UiRootTextInputCheck {
             check(Math.abs(root.toLogicalX(sx, scale) - 140.0) < 1e-6, "X 坐标缩放往返应一致: " + scale);
             check(Math.abs(root.toLogicalY(sy, scale) - 90.0) < 1e-6, "Y 坐标缩放往返应一致: " + scale);
         }
+    }
+
+    private static void textInputUndoRedoAndPresetAutoSave() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 160);
+
+        AtomicReference<String> savedValue = new AtomicReference<>("init");
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        TextInputPaneComponent pane = new TextInputPaneComponent("输入...", null);
+        pane.setText("init");
+        pane.onTextChanged(savedValue::set);
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        check(leftClick(root, pane.x() + 20, pane.y() + 12), "点击 TextInputPaneComponent 应命中");
+        textInput.typeText(root, "!");
+        check("init!".equals(pane.getText()) && "init!".equals(savedValue.get()),
+                "输入应自动保存而无需回车: " + savedValue.get());
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "Ctrl+Z 应撤销输入");
+        check("init".equals(pane.getText()) && "init".equals(savedValue.get()),
+                "Ctrl+Z 撤销后应自动回写原值: " + savedValue.get());
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "Ctrl+Y 应重做输入");
+        check("init!".equals(pane.getText()) && "init!".equals(savedValue.get()),
+                "Ctrl+Y 重做后应同步保存值: " + savedValue.get());
+
+        // 预设替换可撤销
+        pane.applyTextUndoable("preset");
+        check("preset".equals(pane.getText()) && "preset".equals(savedValue.get()),
+                "applyTextUndoable 应触发自动保存");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "Ctrl+Z 应能撤销预设替换");
+        check("init!".equals(pane.getText()) && "init!".equals(savedValue.get()),
+                "撤销预设后应恢复之前文本: " + savedValue.get());
+        check(root.keyPressed(new KeyEvent(GLFW.GLFW_KEY_Z, 0, GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SHIFT)),
+                "Ctrl+Shift+Z 应重做预设替换");
+        check("preset".equals(pane.getText()) && "preset".equals(savedValue.get()),
+                "Ctrl+Shift+Z 重做后应恢复预设: " + savedValue.get());
+    }
+
+    private static void slotInputUndoRedoDragAndAutoSave() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(260, 160);
+
+        AtomicReference<String[]> savedSlots = new AtomicReference<>(new String[]{"50"});
+        AtomicReference<String> savedLeft = new AtomicReference<>("orig");
+        UiContainer panel = new UiContainer(200, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SlotInputPaneComponent pane = new SlotInputPaneComponent(
+                "速度",
+                new String[]{"50"},
+                new String[]{"%"},
+                null,
+                values -> savedSlots.set(values.clone())
+        ).leftEditable("标签", "orig").onLeftChanged(savedLeft::set)
+                .bounds(new int[][]{{10, 200}}).dragStep(5).precision(0).dragSensitivity(4.0);
+        panel.child(pane);
+        root.child(panel);
+        layout(root);
+
+        // 1. 左侧编辑区撤销/重做
+        check(leftClick(root, pane.x() + 18, pane.y() + 12), "点击左侧区应聚焦");
+        textInput.typeText(root, "A");
+        check("A".equals(pane.getLeftValue()) && "A".equals(savedLeft.get()), "左侧输入应自动通知");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "左侧 Ctrl+Z 应撤销");
+        check("orig".equals(pane.getLeftValue()) && "orig".equals(savedLeft.get()), "左侧撤销后应恢复 orig");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "左侧 Ctrl+Y 应重做");
+        check("A".equals(pane.getLeftValue()) && "A".equals(savedLeft.get()), "左侧重做后应恢复 A");
+
+        // 2. 槽位连续拖拽应合并为单个撤销步骤
+        check(leftClick(root, pane.x() + 165, pane.y() + 12), "点击数值槽位应聚焦");
+        MouseButtonInfo leftBtn = new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0);
+        check(root.mouseDragged(new MouseButtonEvent(pane.x() + 170, pane.y() + 12, leftBtn), 6.0, 0.0), "拖拽步 1");
+        check(root.mouseDragged(new MouseButtonEvent(pane.x() + 180, pane.y() + 12, leftBtn), 8.0, 0.0), "拖拽步 2");
+        check(root.mouseReleased(new MouseButtonEvent(pane.x() + 180, pane.y() + 12, leftBtn)), "释放拖拽");
+        String afterDrag = pane.getSlotValues()[0];
+        check(!"50".equals(afterDrag) && afterDrag.equals(savedSlots.get()[0]),
+                "拖拽后值应更新并自动保存: " + afterDrag);
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "拖拽后单次 Ctrl+Z 应一步回到拖拽前值");
+        check("50".equals(pane.getSlotValues()[0]) && "50".equals(savedSlots.get()[0]),
+                "拖拽撤销应回到 50: " + pane.getSlotValues()[0]);
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "Ctrl+Y 应恢复拖拽终值");
+        check(afterDrag.equals(pane.getSlotValues()[0]) && afterDrag.equals(savedSlots.get()[0]),
+                "拖拽重做应回到 " + afterDrag + ": " + pane.getSlotValues()[0]);
+
+        // 3. 拖拽后回到原点释放，不应留下无效撤销步
+        check(leftClick(root, pane.x() + 165, pane.y() + 12), "重新点击槽位");
+        check(root.mouseDragged(new MouseButtonEvent(pane.x() + 171, pane.y() + 12, leftBtn), 6.0, 0.0), "向右拖一步");
+        check(root.mouseDragged(new MouseButtonEvent(pane.x() + 165, pane.y() + 12, leftBtn), -6.0, 0.0), "向左拖回原点");
+        check(root.mouseReleased(new MouseButtonEvent(pane.x() + 165, pane.y() + 12, leftBtn)), "释放");
+        check(afterDrag.equals(pane.getSlotValues()[0]), "拖回原点值应不变");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "无净变化拖拽被丢弃，Ctrl+Z 应直接回到 50");
+        check("50".equals(pane.getSlotValues()[0]), "应直接回到 50: " + pane.getSlotValues()[0]);
+
+        // 4. 预设更新可撤销
+        pane.applySlotValuesUndoable(new String[]{"125"});
+        check("125".equals(pane.getSlotValues()[0]) && "125".equals(savedSlots.get()[0]), "applySlotValuesUndoable 应自动保存");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "Ctrl+Z 应撤销槽位预设");
+        check("50".equals(pane.getSlotValues()[0]) && "50".equals(savedSlots.get()[0]), "撤销后应回到 50");
+
+        // 5. 失焦钳制后仍可通过撤销恢复原值
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_A)), "全选槽位");
+        textInput.typeText(root, "5");
+        leftClick(root, 250, 150);
+        check("10".equals(pane.getSlotValues()[0]) && "10".equals(savedSlots.get()[0]),
+                "失焦应将 5 钳制为下限 10 并通知自动保存: " + pane.getSlotValues()[0]);
+        check(pane.undo(), "失焦钳制后调用 undo 应恢复编辑前的值 50");
+        check("50".equals(pane.getSlotValues()[0]) && "50".equals(savedSlots.get()[0]),
+                "undo 后应恢复 50: " + pane.getSlotValues()[0]);
+    }
+
+    private static void sliderPaneUndoRedoDragAndRightClickReset() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 160);
+
+        int[] value = {50};
+        AtomicInteger saveCalls = new AtomicInteger();
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        SliderPaneComponent slider = SliderPaneComponent.ofInt(
+                "不透明度",
+                0, 100, 50,
+                () -> value[0],
+                v -> value[0] = v,
+                v -> v + "%"
+        ).onSaveDelayed(saveCalls::incrementAndGet);
+        panel.child(slider);
+        root.child(panel);
+        layout(root);
+
+        // 点击并连续拖拽（合并为一次撤销）
+        MouseButtonInfo leftBtn = new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0);
+        check(leftClick(root, slider.x() + 140, slider.y() + 24), "点击滑块应命中");
+        check(!textInput.enabled, "SliderPaneComponent 聚焦不应开启系统文本输入");
+        int afterClick = value[0];
+        check(afterClick > 50, "点击右半轨应增大数值: " + afterClick);
+
+        check(root.mouseDragged(new MouseButtonEvent(slider.x() + 160, slider.y() + 24, leftBtn), 20.0, 0.0), "拖动滑块");
+        check(root.mouseReleased(new MouseButtonEvent(slider.x() + 160, slider.y() + 24, leftBtn)), "释放滑块");
+        int afterDrag = value[0];
+        check(afterDrag >= afterClick && saveCalls.get() > 0, "拖动后应触发自动保存: " + afterDrag);
+
+        // 右键重置默认值
+        check(root.mouseClicked(new MouseButtonEvent(slider.x() + 90, slider.y() + 20,
+                new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_RIGHT, 0)), false), "右键重置滑块");
+        check(value[0] == 50, "右键后应重置为默认值 50: " + value[0]);
+
+        // Ctrl+Z 依次撤销：右键重置 -> 拖拽
+        int savesBeforeUndo = saveCalls.get();
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "第 1 次 Ctrl+Z 应撤销右键重置");
+        check(value[0] == afterDrag && saveCalls.get() > savesBeforeUndo, "应恢复拖拽终值并触发保存: " + value[0]);
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "第 2 次 Ctrl+Z 应一步撤销整次点击+拖拽");
+        check(value[0] == 50, "应恢复初始值 50: " + value[0]);
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "Ctrl+Y 应重做拖拽");
+        check(value[0] == afterDrag, "重做后应恢复 " + afterDrag + ": " + value[0]);
+    }
+
+    private static void colorPickerUndoRedoAndFocus() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 220);
+
+        AtomicReference<String> savedHex = new AtomicReference<>("#11161F");
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        ColorSettingComponent colorSetting = new ColorSettingComponent("#11161F", savedHex::set, false);
+        panel.child(colorSetting);
+        root.child(panel);
+        layout(root);
+
+        MouseButtonInfo leftBtn = new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0);
+        check(leftClick(root, colorSetting.x() + 120, colorSetting.y() + 20), "点击调色盘应命中");
+        check(!textInput.enabled, "调色盘聚焦不应开启系统文本输入");
+        check(root.mouseDragged(new MouseButtonEvent(colorSetting.x() + 140, colorSetting.y() + 40, leftBtn), 20.0, 20.0), "拖动调色盘");
+        check(root.mouseReleased(new MouseButtonEvent(colorSetting.x() + 140, colorSetting.y() + 40, leftBtn)), "释放调色盘");
+
+        String pickedHex = colorSetting.getHex();
+        check(!"#11161F".equals(pickedHex) && pickedHex.equals(savedHex.get()),
+                "拖动调色盘应自动保存新颜色: " + pickedHex);
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "调色盘聚焦时 Ctrl+Z 应一步撤销整次拖动");
+        check("#11161F".equals(colorSetting.getHex()) && "#11161F".equals(savedHex.get()),
+                "撤销后应恢复初始颜色 #11161F: " + colorSetting.getHex());
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "调色盘 Ctrl+Y 应重做");
+        check(pickedHex.equals(colorSetting.getHex()) && pickedHex.equals(savedHex.get()),
+                "重做后应恢复 " + pickedHex + ": " + colorSetting.getHex());
+    }
+
+    private static void dropdownPaneToggleAndTextInputDeactivation() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 160);
+
+        boolean[] expanded = {false};
+        AtomicInteger toggleCount = new AtomicInteger();
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        TextInputPaneComponent textPane = new TextInputPaneComponent("搜索...", null);
+        DropdownPaneComponent dropdown = new DropdownPaneComponent(
+                () -> expanded[0] ? "已展开" : "点击展开",
+                () -> expanded[0],
+                () -> {
+                    expanded[0] = !expanded[0];
+                    toggleCount.incrementAndGet();
+                }
+        );
+        panel.child(textPane);
+        panel.child(dropdown);
+        root.child(panel);
+        layout(root);
+
+        check(leftClick(root, textPane.x() + 20, textPane.y() + 12), "聚焦文本输入框应命中");
+        check(textInput.enabled, "聚焦文本输入框应开启系统文本输入");
+
+        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "点击 DropdownPaneComponent 应命中");
+        check(toggleCount.get() == 1 && dropdown.isExpanded() && "已展开".equals(dropdown.getText()),
+                "DropdownPaneComponent 点击后应切换展开状态");
+        check(!textInput.enabled && textInput.owner == null,
+                "点击 DropdownPaneComponent 必须关闭系统文本输入且不抢占文本焦点");
+
+        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "再次点击应折叠");
+        check(toggleCount.get() == 2 && !dropdown.isExpanded() && "点击展开".equals(dropdown.getText()),
+                "再次点击 DropdownPaneComponent 应折叠");
+    }
+
+    private static void tertiaryPanelCrossPaneUndoTimeline() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(300, 360);
+
+        TertiaryPanelComponent panel = new TertiaryPanelComponent("test", TertiaryPanelComponent.DEFAULT_PANEL_WIDTH, false);
+
+        AtomicReference<String> savedText = new AtomicReference<>("hello");
+        TextInputPaneComponent textPane = new TextInputPaneComponent("文本", null);
+        textPane.setText("hello");
+        textPane.onTextChanged(savedText::set);
+
+        AtomicReference<String> savedSlot = new AtomicReference<>("20");
+        SlotInputPaneComponent slotPane = new SlotInputPaneComponent(
+                "数值",
+                new String[]{"20"},
+                new String[]{"ms"},
+                null,
+                v -> savedSlot.set(v[0])
+        ).bounds(new int[][]{{1, 100}});
+
+        int[] sliderVal = {30};
+        SliderPaneComponent sliderPane = SliderPaneComponent.ofInt(
+                "滑块", 0, 100, 30,
+                () -> sliderVal[0], v -> sliderVal[0] = v, v -> v + "%"
+        ).onSaveDelayed(() -> {});
+
+        AtomicReference<String> savedColor = new AtomicReference<>("#224466");
+        ColorSettingComponent colorPane = new ColorSettingComponent("#224466", savedColor::set, false);
+
+        panel.child(textPane);
+        panel.child(slotPane);
+        panel.child(sliderPane);
+        panel.child(colorPane);
+        root.child(panel);
+        layout(root);
+
+        // 将面板及其子控件放置在 TertiaryPanelComponent 的实际命中区域内
+        int px = panel.getActualPanelX();
+        int py = panel.getActualPanelY();
+        panel.moveTo(px, py);
+        textPane.moveTo(px + 10, py + 52);
+        slotPane.moveTo(px + 10, py + 84);
+        sliderPane.moveTo(px + 10, py + 116);
+        colorPane.moveTo(px + 10, py + 158);
+
+        // 依次修改 4 个不同类型控件 + 1 个自定义预设动作
+        check(leftClick(root, textPane.x() + 20, textPane.y() + 10), "聚焦文本控件");
+        textInput.typeText(root, "!");
+        check("hello!".equals(savedText.get()), "文本应自动保存");
+
+        check(leftClick(root, slotPane.x() + 140, slotPane.y() + 10), "聚焦槽位控件");
+        textInput.typeText(root, "80");
+        check("80".equals(savedSlot.get()), "槽位应自动保存");
+
+        check(leftClick(root, sliderPane.x() + 150, sliderPane.y() + 24), "点击滑块控件");
+        int newSlider = sliderVal[0];
+        check(newSlider != 30, "滑块值应更新: " + newSlider);
+
+        check(leftClick(root, colorPane.x() + 100, colorPane.y() + 30), "点击调色盘");
+        String newColor = savedColor.get();
+        check(!"#224466".equals(newColor), "颜色应更新: " + newColor);
+
+        // 先在调色盘聚焦态直接按一次 Ctrl+Z 再 Ctrl+Y，验证直连撤销/重做与面板时间线同步
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)) && "#224466".equals(savedColor.get()),
+                "调色盘聚焦直连 Ctrl+Z 应生效");
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)) && newColor.equals(savedColor.get()),
+                "调色盘聚焦直连 Ctrl+Y 应生效");
+
+        int[] customFlag = {0};
+        customFlag[0] = 1;
+        panel.recordCustomAction(() -> customFlag[0] = 0, () -> customFlag[0] = 1);
+
+        // 点击空白处失焦（模拟点击预设按钮或空白区后按 Ctrl+Z）
+        leftClick(root, 5, 5);
+        check(!root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "无焦点时 UiRoot 不消费 Ctrl+Z，由面板时间线接管");
+
+        // 面板级 Ctrl+Z 严格按逆序撤销所有步骤
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && customFlag[0] == 0, "撤销步骤 5：自定义组合动作");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && "#224466".equals(savedColor.get()), "撤销步骤 4：颜色");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && sliderVal[0] == 30, "撤销步骤 3：滑块");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && "8".equals(savedSlot.get()), "撤销步骤 2b：槽位末字符");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && "20".equals(savedSlot.get()), "撤销步骤 2a：槽位首字符");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && "hello".equals(savedText.get()), "撤销步骤 1：文本");
+        check(!panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)), "撤销栈已空时应返回 false");
+
+        // 面板级 Ctrl+Y 按正序重做所有步骤
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && "hello!".equals(savedText.get()), "重做步骤 1：文本");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && "8".equals(savedSlot.get()), "重做步骤 2a：槽位");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && "80".equals(savedSlot.get()), "重做步骤 2b：槽位");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && sliderVal[0] == newSlider, "重做步骤 3：滑块");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && newColor.equals(savedColor.get()), "重做步骤 4：颜色");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Y)) && customFlag[0] == 1, "重做步骤 5：自定义组合动作");
+
+        // 聚焦在一个无本地撤销历史的新文本输入框时，Ctrl+Z 不应被吞掉，允许回退到面板时间线
+        TextInputPaneComponent untouchedInput = new TextInputPaneComponent("空", null);
+        panel.child(untouchedInput);
+        layout(root);
+        untouchedInput.moveTo(px + 10, py + 285);
+        check(leftClick(root, untouchedInput.x() + 10, untouchedInput.y() + 10), "聚焦未编辑的新文本控件");
+        check(!root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "本地撤销栈为空时应交还面板处理");
+        check(panel.handleUndoRedoKey(shortcut(GLFW.GLFW_KEY_Z)) && customFlag[0] == 0,
+                "交还面板后应撤销面板最近一项操作");
     }
 
     private static void defaultHostIsNullSafeWithoutMinecraftClient() {

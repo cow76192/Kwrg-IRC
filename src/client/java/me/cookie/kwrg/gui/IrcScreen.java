@@ -10,6 +10,7 @@ import me.cookie.kwrg.gui.component.SmoothScrollbar;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.gui.util.AnimationUtil;
+import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.module.modules.debug.DisableBlurModule;
 import me.cookie.kwrg.module.modules.style.GuiScaleModule;
 import me.cookie.kwrg.render.DynamicIslandRenderer;
@@ -157,6 +158,7 @@ public class IrcScreen extends Screen {
     public void removed() {
         cancelScrollbarDrag();
         root.resetInput();
+        IrcConfig.flushPendingSave();
         if (this.pointOverlay != null) {
             this.pointOverlay.flush();
         }
@@ -404,7 +406,18 @@ public class IrcScreen extends Screen {
             return true;
         }
 
-        return root.keyPressed(input) || super.keyPressed(input);
+        if (root.keyPressed(input)) {
+            return true;
+        }
+
+        if (this.radialMenu != null && this.radialMenu.isTertiaryOpen()) {
+            TertiaryPanelComponent tertiary = getActiveTertiaryPanel();
+            if (tertiary != null && tertiary.handleUndoRedoKey(input)) {
+                return true;
+            }
+        }
+
+        return super.keyPressed(input);
     }
 
     @Override

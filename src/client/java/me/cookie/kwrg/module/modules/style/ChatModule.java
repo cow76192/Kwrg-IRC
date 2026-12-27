@@ -2,7 +2,7 @@ package me.cookie.kwrg.module.modules.style;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
@@ -62,12 +62,13 @@ public class ChatModule extends Module {
     private void renderChatUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        Settings config = CONFIG.get();
-        String currentSound = (config.chatSound != null && !config.chatSound.isBlank()) ? config.chatSound : "CAT_AMBIENT_BABY";
-
-        String displayText = "提示音: " + currentSound;
-        TextInputPaneComponent pickerPane = new TextInputPaneComponent(displayText, null)
-                .asButton(displayText, () -> {
+        DropdownPaneComponent pickerPane = new DropdownPaneComponent(
+                () -> {
+                    String currentSound = CONFIG.get().chatSound;
+                    return "提示音: " + ((currentSound != null && !currentSound.isBlank()) ? currentSound : "CAT_AMBIENT_BABY");
+                },
+                () -> this.isDropdownOpen,
+                () -> {
                     this.isDropdownOpen = !this.isDropdownOpen;
                     renderChatUI(panel);
                 });
@@ -78,10 +79,21 @@ public class ChatModule extends Module {
             for (String soundKey : SOUND_OPTIONS) {
                 panel.child(new PanelItemComponent(
                         soundKey,
-                        PanelItemComponent.ItemType.TRIGGER,
+                        PanelItemComponent.ItemType.TOGGLE,
                         () -> {
-                            CONFIG.get().chatSound = soundKey;
-                            IrcConfig.save();
+                            String prevSound = CONFIG.get().chatSound;
+                            Runnable applyNext = () -> {
+                                CONFIG.get().chatSound = soundKey;
+                                IrcConfig.saveDelayed(400L);
+                            };
+                            Runnable restorePrev = () -> {
+                                CONFIG.get().chatSound = prevSound;
+                                IrcConfig.saveDelayed(400L);
+                            };
+                            applyNext.run();
+                            if (!soundKey.equalsIgnoreCase(prevSound)) {
+                                panel.recordCustomAction(restorePrev, applyNext);
+                            }
 
                             playSound(soundKey);
                             ChatNotifier.send("§a[IRC] 提示音已应用: §f" + soundKey, NotificationType.SUCCESS);

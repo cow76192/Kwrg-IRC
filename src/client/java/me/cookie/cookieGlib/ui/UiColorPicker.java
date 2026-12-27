@@ -4,16 +4,29 @@ import com.mojang.blaze3d.platform.cursor.CursorType;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.cookieGlib.CookieGui;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.awt.Color;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.function.IntConsumer;
 
-/** RGB 调色盘，支持在饱和度区域和色相条中连续拖动。 */
+/** RGB 调色盘，支持在饱和度区域和色相条中连续拖动，并支持 Ctrl+Z / Ctrl+Y 撤销重做。 */
 public final class UiColorPicker extends UiComponent {
 
+    /** 通知外层面板同步跨控件撤销时间线。 */
+    public interface HistoryListener {
+        void onRecord();
+        void onUndo();
+        void onRedo();
+        void onDiscardLastRecord();
+    }
+
+    private static final int MAX_UNDO_HISTORY = 64;
     private static final int HUE_WIDTH = 12;
     private static final int GAP = 6;
     private static final int[] SPECTRUM = {
@@ -21,11 +34,17 @@ public final class UiColorPicker extends UiComponent {
     };
 
     private final IntConsumer changed;
+    private final Deque<Integer> undoStack = new ArrayDeque<>();
+    private final Deque<Integer> redoStack = new ArrayDeque<>();
+    private @Nullable HistoryListener historyListener;
     private float hue;
     private float saturation;
     private float brightness;
     private int rgb;
+    private boolean focused;
     private boolean draggingHue;
+    private int dragStartRgb = -1;
+    private boolean dragRecorded;
 
     /** 设置初始色，回调仅在指针实际改变 RGB 时执行。 */
     public UiColorPicker(int rgb, IntConsumer changed) {
@@ -34,13 +53,85 @@ public final class UiColorPicker extends UiComponent {
         sizing(FILL, 120);
     }
 
-    /** 同步外部颜色，不触发用户输入回调。 */
+    public void setHistoryListener(@Nullable HistoryListener historyListener) {
+        this.historyListener = historyListener;
+    }
+
+    /** 同步外部颜色，不触发用户输入回调，也不改写撤销历史。 */
     public void setColor(int rgb) {
         this.rgb = rgb & 0xFFFFFF;
         float[] hsv = Color.RGBtoHSB((rgb >>> 16) & 255, (rgb >>> 8) & 255, rgb & 255, null);
         hue = hsv[0];
         saturation = hsv[1];
         brightness = hsv[2];
+    }
+
+    /** 以可撤销方式应用颜色变更并触发回调。 */
+    public void applyColorUndoable(int nextRgb) {
+        int masked = nextRgb & 0xFFFFFF;
+        if (masked == this.rgb) {
+            return;
+        }
+        recordUndoRgb(this.rgb);
+        setColor(masked);
+        changed.accept(this.rgb);
+    }
+
+    public boolean canUndo() {
+        return !undoStack.isEmpty();
+    }
+
+    public boolean canRedo() {
+        return !redoStack.isEmpty();
+    }
+
+    public boolean undo() {
+        if (undoStack.isEmpty()) {
+            return false;
+        }
+        int prev = undoStack.pop();
+        redoStack.push(this.rgb);
+        setColor(prev);
+        changed.accept(this.rgb);
+        return true;
+    }
+
+    public boolean redo() {
+        if (redoStack.isEmpty()) {
+            return false;
+        }
+        int next = redoStack.pop();
+        undoStack.push(this.rgb);
+        setColor(next);
+        changed.accept(this.rgb);
+        return true;
+    }
+
+    private void recordUndoRgb(int previousRgb) {
+        undoStack.push(previousRgb & 0xFFFFFF);
+        while (undoStack.size() > MAX_UNDO_HISTORY) {
+            undoStack.removeLast();
+        }
+        redoStack.clear();
+        if (historyListener != null) {
+            historyListener.onRecord();
+        }
+    }
+
+    @Override
+    public boolean canFocus(FocusSource source) {
+        return true;
+    }
+
+    @Override
+    public void onFocusGained(FocusSource source) {
+        focused = true;
+    }
+
+    @Override
+    public void onFocusLost() {
+        focused = false;
+        finishDrag();
     }
 
     /** 绘制色板、色相条及两个指示框。 */
@@ -89,6 +180,8 @@ public final class UiColorPicker extends UiComponent {
             return false;
         }
         draggingHue = click.x() >= hueLeft();
+        dragStartRgb = rgb;
+        dragRecorded = false;
         updateColor(click);
         return true;
     }
@@ -98,6 +191,54 @@ public final class UiColorPicker extends UiComponent {
     public boolean onMouseDrag(MouseButtonEvent click, double dx, double dy) {
         updateColor(click);
         return true;
+    }
+
+    @Override
+    public boolean onMouseUp(MouseButtonEvent click) {
+        if (click.button() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            finishDrag();
+            return true;
+        }
+        return super.onMouseUp(click);
+    }
+
+    @Override
+    public boolean onKeyPress(KeyEvent input) {
+        if (!focused || !input.hasControlDown()) {
+            return false;
+        }
+        boolean shift = input.hasShiftDown();
+        if (!shift && input.key() == GLFW.GLFW_KEY_Z) {
+            if (undo()) {
+                if (historyListener != null) {
+                    historyListener.onUndo();
+                }
+                return true;
+            }
+            return false;
+        }
+        if (input.key() == GLFW.GLFW_KEY_Y || (shift && input.key() == GLFW.GLFW_KEY_Z)) {
+            if (redo()) {
+                if (historyListener != null) {
+                    historyListener.onRedo();
+                }
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private void finishDrag() {
+        if (dragRecorded && dragStartRgb >= 0 && rgb == dragStartRgb
+                && !undoStack.isEmpty() && undoStack.peekFirst() == dragStartRgb) {
+            undoStack.pop();
+            if (historyListener != null) {
+                historyListener.onDiscardLastRecord();
+            }
+        }
+        dragStartRgb = -1;
+        dragRecorded = false;
     }
 
     /** 根据锁定的区域更新 HSV，再将 RGB 发给调用者。 */
@@ -111,6 +252,10 @@ public final class UiColorPicker extends UiComponent {
         }
         int next = Color.HSBtoRGB(hue, saturation, brightness) & 0xFFFFFF;
         if (rgb != next) {
+            if (!dragRecorded && dragStartRgb >= 0) {
+                recordUndoRgb(dragStartRgb);
+                dragRecorded = true;
+            }
             rgb = next;
             changed.accept(next);
         }

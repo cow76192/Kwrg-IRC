@@ -3,6 +3,7 @@ package me.cookie.kwrg.module.modules.play;
 import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
@@ -47,8 +48,10 @@ public class PlayModule extends Module {
         panel.clearChildren();
 
         String playerDisplayText = this.selectedPlayer != null ? "玩家: " + this.selectedPlayer : "点击以选择玩家";
-        TextInputPaneComponent playerPickerPane = new TextInputPaneComponent(playerDisplayText, null)
-                .asButton(playerDisplayText, () -> {
+        DropdownPaneComponent playerPickerPane = new DropdownPaneComponent(
+                playerDisplayText,
+                () -> this.isPlayerPickerOpen,
+                () -> {
                     this.isPlayerPickerOpen = !this.isPlayerPickerOpen;
                     renderPlayUI(panel);
                 });

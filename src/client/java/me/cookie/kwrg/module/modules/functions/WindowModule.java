@@ -2,9 +2,9 @@ package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.module.Category;
@@ -136,7 +136,7 @@ public final class WindowModule extends Module {
         panel.clearChildren();
         Options options = CONFIG.get().window;
         String label = selected == null ? "点击以选择窗口" : selected.title();
-        TextInputPaneComponent pickerPane = new TextInputPaneComponent(label, null).asButton(label, () -> {
+        DropdownPaneComponent pickerPane = new DropdownPaneComponent(label, () -> pickerOpen, () -> {
             if (pickerClosing) return;
             if (pickerOpen) closePicker(panel);
             else {
@@ -211,7 +211,7 @@ public final class WindowModule extends Module {
             render(panel);
         }));
 
-        panel.child(new TextInputPaneComponent("创建", null).asButton("创建", () -> {
+        panel.child(new PanelItemComponent("创建投影", () -> {
             try {
                 options.sanitize();
                 CONFIG.update(s -> {

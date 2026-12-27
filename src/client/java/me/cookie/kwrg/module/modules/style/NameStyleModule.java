@@ -52,9 +52,15 @@ public class NameStyleModule extends Module {
             CONFIG.get().namestyle = clean;
             IrcConfig.save();
             ChatNotifier.send("§a[IRC] 已保存 NameStyle: §f" + clean, NotificationType.SUCCESS);
-        });
+        }, "自动保存");
         inputPane.setText(initialStyle);
-        inputPane.onTextChanged(text -> currentEditingStyle[0] = text);
+        inputPane.onTextChanged(text -> {
+            currentEditingStyle[0] = text;
+            String clean = text.trim();
+            if (ColorUtil.isValidStyle(clean) && !clean.equals(CONFIG.get().namestyle)) {
+                CONFIG.updateDelayed(400L, settings -> settings.namestyle = clean);
+            }
+        });
 
         panel.child(inputPane);
         panel.child(new TextInfoPaneComponent(
@@ -80,10 +86,9 @@ public class NameStyleModule extends Module {
                         // ★ 提取当前输入框中已启用的所有修饰词（如 bold, italic, underline 等） ★
                         // ★ 保留修饰词，仅替换主要样式（自动避免重复叠加） ★
                         String newStyle = ColorUtil.mergePreset(inputPane.getText().trim(), preset);
-                        inputPane.setText(newStyle);
+                        inputPane.applyTextUndoable(newStyle);
                         currentEditingStyle[0] = newStyle;
-                        CONFIG.get().namestyle = newStyle;
-                        IrcConfig.save();
+                        CONFIG.updateDelayed(400L, settings -> settings.namestyle = newStyle);
                         ChatNotifier.send("§a[IRC] 已应用 NameStyle: §f" + newStyle, NotificationType.SUCCESS);
                     },
                     item -> {

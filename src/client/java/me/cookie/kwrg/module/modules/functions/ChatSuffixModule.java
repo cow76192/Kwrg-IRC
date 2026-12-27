@@ -112,7 +112,10 @@ public class ChatSuffixModule extends Module {
                     CONFIG.get().chatSuffixPrefix = value;
                     IrcConfig.save();
                 },
-                value -> editingPrefix[0] = value));
+                value -> {
+                    editingPrefix[0] = value;
+                    CONFIG.updateDelayed(400L, c -> c.chatSuffixPrefix = value);
+                }));
 
         panel.child(new TextInfoPaneComponent(
                 "前缀效果 (点击复制)",
@@ -125,7 +128,10 @@ public class ChatSuffixModule extends Module {
                     CONFIG.get().chatSuffix = value;
                     IrcConfig.save();
                 },
-                value -> editingSuffix[0] = value);
+                value -> {
+                    editingSuffix[0] = value;
+                    CONFIG.updateDelayed(400L, c -> c.chatSuffix = value);
+                });
         panel.child(suffixPane);
 
         panel.child(new TextInfoPaneComponent(
@@ -156,10 +162,9 @@ public class ChatSuffixModule extends Module {
                     preset,
                     PanelItemComponent.ItemType.TRIGGER,
                     (clicked, click) -> {
-                        suffixPane.setText(preset);
+                        suffixPane.applyTextUndoable(preset);
                         editingSuffix[0] = preset;
-                        CONFIG.get().chatSuffix = preset;
-                        IrcConfig.save();
+                        CONFIG.updateDelayed(400L, c -> c.chatSuffix = preset);
                         ChatNotifier.send("§a 已应用后缀预设: §f" + preset, NotificationType.SUCCESS);
                     },
                     clicked -> {
@@ -174,7 +179,7 @@ public class ChatSuffixModule extends Module {
 
     private static TextInputPaneComponent createValuePane(String rightHint, String label, String initialValue,
                                                           Consumer<String> saver, Consumer<String> editingConsumer) {
-        TextInputPaneComponent pane = new TextInputPaneComponent( "Enter保存|Shift点击清空|右键复制", submitted -> {
+        TextInputPaneComponent pane = new TextInputPaneComponent("自动保存|Shift点击清空|右键复制", submitted -> {
             saver.accept(submitted);
             ChatNotifier.send("§a 已保存 " + label + ": §f" + submitted, NotificationType.SUCCESS);
         }, rightHint) {
@@ -182,8 +187,8 @@ public class ChatSuffixModule extends Module {
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
                 boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
                 if (click.button() == 0 && shift) {
-                    setText("");
-                    saver.accept("");
+                    applyTextUndoable("");
+                    editingConsumer.accept("");
                     ChatNotifier.send("§e 已清空 " + label + " §7", NotificationType.INFO);
                     return true;
                 }
