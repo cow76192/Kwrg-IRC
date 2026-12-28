@@ -336,10 +336,14 @@ public final class BroadcastManager {
         for (Shaft shaft : SHAFTS) {
             if (containsLine(raw, shaft.id()) || containsLine(tab, shaft.id())) return shaft;
         }
+        Shaft best = null;
         for (Shaft shaft : SHAFTS) {
-            if (containsShaftDisplay(plain, shaft.display()) || containsShaftDisplay(tab, shaft.display())) return shaft;
+            if ((containsShaftDisplay(plain, shaft.display()) || containsShaftDisplay(tab, shaft.display()))
+                    && (best == null || shaft.display().length() > best.display().length())) {
+                best = shaft;
+            }
         }
-        return null;
+        return best;
     }
 
     private static boolean containsShaftDisplay(List<String> lines, String display) {

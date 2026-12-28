@@ -110,6 +110,7 @@ final class BroadcastParty {
     // /pl has no correlation ID. Never supersede an outstanding query with a cleanup query.
     private PartyListQuery query;
     private Check check;
+    private int extraManualQueries;
     private boolean pendingManualList;
     private long quietUntil;
     private long hideFooterUntil;
@@ -213,6 +214,7 @@ final class BroadcastParty {
         occupiedNotified = false;
         finish();
         query = null;
+        extraManualQueries = 0;
         pendingManualList = false;
         quietUntil = hideFooterUntil = 0;
         clearWarpDisplay();
@@ -293,6 +295,11 @@ final class BroadcastParty {
         String cmd = value.strip();
         if (LIST.matcher(cmd).matches()) {
             if (query != null) {
+                if (check == Check.MANUAL && query.shared) {
+                    pendingManualList = false;
+                    extraManualQueries++;
+                    return false;
+                }
                 if (query.swallowed) {
                     pendingManualList = true;
                 } else {
@@ -301,7 +308,6 @@ final class BroadcastParty {
                 }
                 return true;
             }
-            if (!busy()) return false;
             pendingManualList = false;
             hideFooterUntil = 0;
             query = new PartyListQuery(clock.getAsLong(), true);
@@ -593,6 +599,7 @@ final class BroadcastParty {
     private void expireQuery(long now) {
         PartyListQuery expired = query;
         query = null;
+        extraManualQueries = 0;
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
         else if (expired != null) onIncompleteManualQuery(expired, "队伍查询超时，未执行后续操作，请检查队伍");
@@ -638,6 +645,12 @@ final class BroadcastParty {
         if ((phase == Phase.INVITING && batch.isEmpty())
                 || phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE) {
             abort("已有队伍，已取消广播或组队请求");
+            return;
+        }
+        if (guest != null && (phase == Phase.WAIT_WARP || phase == Phase.GUEST_ARRIVED)) {
+            if (!list.members.contains(guest.player)) {
+                abort("当前队伍与原房主不符，已取消传送");
+            }
             return;
         }
         if (!batch.isEmpty() && (phase == Phase.INVITING || phase == Phase.WAIT_MEMBERS || phase == Phase.WAIT_ARRIVALS)) {
@@ -744,9 +757,8 @@ final class BroadcastParty {
         }
 
         if (line.matches("-{3,}")) {
-            boolean done = warpBox.remaining <= 0;
             warpBox = null;
-            return done;
+            return false;
         }
 
         boolean hadTrailer = TRAILING_BAR.matcher(line).find();
@@ -797,6 +809,7 @@ final class BroadcastParty {
                 if (result == PartyListQuery.Result.MORE) return silent;
                 query = null;
                 if (result == PartyListQuery.Result.INVALID) {
+                    extraManualQueries = 0;
                     quietUntil = now + 4_000;
                     if (check != Check.MANUAL) abort("队伍名单不完整，已停止自动组队");
                     else onIncompleteManualQuery(current, "队伍名单不完整，已停止自动组队");
@@ -809,10 +822,16 @@ final class BroadcastParty {
                 } else if (!empty) {
                     observeManualRoster(current, self);
                 } else if (phase == Phase.WAIT_INVITE && guest != null && !pendingManualList
-                        && now < deadline && now < pendingInviteUntil) {
+                        && extraManualQueries == 0 && now < deadline && now < pendingInviteUntil) {
                     acceptInvite(now);
                 }
-                maybeRunPendingManualList(now);
+                if (query == null && extraManualQueries > 0) {
+                    extraManualQueries--;
+                    query = new PartyListQuery(now, true);
+                    check = Check.MANUAL;
+                } else {
+                    maybeRunPendingManualList(now);
+                }
                 return silent;
             }
         }
@@ -859,7 +878,16 @@ final class BroadcastParty {
         }
         if (handleInviteFailure(line)) return true;
         if (batch.isEmpty()) {
-            if (JOINED.matcher(line).matches() || CHANGE.matcher(line).matches() || JOINED_OTHER.matcher(line).matches()) {
+            String joinedHost = matchGroup1(line, JOINED_OTHER);
+            if (joinedHost != null) {
+                if (guest != null && (phase == Phase.WAIT_WARP || phase == Phase.GUEST_ARRIVED)) {
+                    if (!guest.player.equalsIgnoreCase(joinedHost)) {
+                        abort("已加入其他队伍，已取消传送");
+                    }
+                } else {
+                    revokeEmptyAssumption("队伍发生意外变更，已停止自动组队");
+                }
+            } else if (JOINED.matcher(line).matches() || CHANGE.matcher(line).matches()) {
                 revokeEmptyAssumption("队伍发生意外变更，已停止自动组队");
             }
             return false;

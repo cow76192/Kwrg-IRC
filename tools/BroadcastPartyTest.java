@@ -1721,10 +1721,32 @@ public final class BroadcastPartyTest {
     }
 
     private void idleManualListDoesNotSwallowNextCommand() {
+        // Idle manual /pl and consecutive /party list are both allowed through, while blocking overlapping auto checks until drained
         assert !party.busy();
         assert !party.manualCommand("pl");
         assert !party.manualCommand("party list");
+        // Clicking join before manual /pl responses arrive must not send an overlapping /pl or steal the first EMPTY response
+        party.request("Alice", LOBBY);
+        expect();
+        assert !line(EMPTY);
+        assert messages.isEmpty() : "First manual EMPTY must not trigger JOIN: " + messages;
+        assert party.busy() : "Second manual /pl response still in flight";
+        assert !line(EMPTY);
         assert !party.busy();
+
+        // Single idle manual /pl followed by join click waits until drained; subsequent join sees real Host+Eve roster
+        var single = new BroadcastPartyTest();
+        assert !single.party.manualCommand("pl");
+        single.party.request("Alice", LOBBY);
+        single.expect();
+        assert !single.line(EMPTY);
+        assert single.messages.isEmpty();
+        assert !single.party.busy();
+        single.party.request("Alice", LOBBY);
+        single.expect("pl");
+        single.roster("Eve ●", 2);
+        assert single.messages.isEmpty();
+        assert !single.party.busy();
     }
 
     private void joinedOtherDuringCheckEmptyDiscardsStaleResult() {
@@ -1862,6 +1884,53 @@ public final class BroadcastPartyTest {
         assert !party.busy();
     }
 
+    private void guestJoinedOtherPartyCancelsWarp() {
+        // Case A: guest in WAIT_WARP joins Eve's party -> cancels Alice's request and ignores later WARP
+        Ticket gt1 = guest();
+        messages.clear();
+        assert !line("You have joined [VIP] Eve's party!");
+        assert !party.busy();
+        assert messages.equals(List.of("Alice " + gt1.message(CANCEL))) : messages;
+        messages.clear();
+        receive("Alice", gt1, WARP, 1);
+        tick(1);
+        assert messages.isEmpty() : "Unexpected ARRIVED after joining Eve's party: " + messages;
+
+        // Case B: manual /pl in WAIT_WARP shows complete roster (Host + Eve) excluding Alice -> cancels and ignores WARP
+        var manualCase = new BroadcastPartyTest();
+        Ticket gt2 = manualCase.guest();
+        manualCase.messages.clear();
+        assert !manualCase.party.manualCommand("pl");
+        assert !manualCase.line(BAR);
+        assert !manualCase.line("Party Members (2)");
+        assert !manualCase.line("Party Leader: [MVP++] Host ●");
+        assert !manualCase.line("Party Members: Eve ●");
+        assert !manualCase.line(BAR);
+        assert !manualCase.party.busy();
+        assert manualCase.messages.equals(List.of("Alice " + gt2.message(CANCEL))) : manualCase.messages;
+        manualCase.messages.clear();
+        manualCase.receive("Alice", gt2, WARP, 1);
+        manualCase.tick(1);
+        assert manualCase.messages.isEmpty() : manualCase.messages;
+
+        // Case C: joining Alice's own party + manual /pl containing Alice + lobby transfer still reports ARRIVED
+        var normalCase = new BroadcastPartyTest();
+        Ticket gt3 = normalCase.guest();
+        normalCase.messages.clear();
+        assert !normalCase.line("You have joined [MVP+] Alice's party!");
+        assert normalCase.party.busy();
+        assert !normalCase.party.manualCommand("pl");
+        assert !normalCase.line(BAR);
+        assert !normalCase.line("Party Members (2)");
+        assert !normalCase.line("Party Leader: [MVP+] Alice ●");
+        assert !normalCase.line("Party Members: Host ●");
+        assert !normalCase.line(BAR);
+        normalCase.party.changeLobby();
+        normalCase.receive("Alice", gt3, WARP, 1);
+        normalCase.tick(1);
+        assert normalCase.messages.equals(List.of("Alice " + gt3.message(ARRIVED, 1))) : normalCase.messages;
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -1921,6 +1990,7 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().rejectedJoinTicketsRemembered();
         new BroadcastPartyTest().targetedInviteFailurePreservesOtherListingQueue();
         new BroadcastPartyTest().manualListTimeoutWithBufferedInviteAbortsCleanly();
+        new BroadcastPartyTest().guestJoinedOtherPartyCancelsWarp();
         System.out.println("BroadcastParty checks passed");
     }
 }

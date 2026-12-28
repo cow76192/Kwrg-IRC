@@ -254,10 +254,27 @@ public final class BroadcastManagerTest {
         assert withId != null && withId.contains("TOPAZ 1")
                 && withId.contains("Lapis×1 Tungsten×1 Umber×1") : withId;
 
-        // Explicit shaft location line still matches display name
+        // Explicit shaft location line still matches display name (longest match wins for Crystal variants)
         String withLocation = BroadcastManager.mineshaftPayload(
                 "mini1", List.of(), List.of("⏣ Umber Mineshaft"), corpsesOnly, 0);
         assert withLocation != null && withLocation.contains("UMBER") : withLocation;
+
+        String jasperCrystal = BroadcastManager.mineshaftPayload(
+                "mini1", List.of(), List.of("⏣ Jasper Crystal Mineshaft"), List.of(), 0);
+        assert jasperCrystal != null && jasperCrystal.contains("JASPER CRYSTAL") : jasperCrystal;
+
+        String opalCrystal = BroadcastManager.mineshaftPayload(
+                "mini1", List.of(), List.of("⏣ Opal Crystal Mineshaft"), List.of(), 0);
+        assert opalCrystal != null && opalCrystal.contains("OPAL CRYSTAL") : opalCrystal;
+
+        String jasperPlain = BroadcastManager.mineshaftPayload(
+                "mini1", List.of(), List.of("⏣ Jasper Mineshaft"), List.of(), 0);
+        assert jasperPlain != null && jasperPlain.contains("JASPER") && !jasperPlain.contains("CRYSTAL") : jasperPlain;
+
+        // Explicit shaft ID still takes priority over display-name fallback
+        String explicitIdWins = BroadcastManager.mineshaftPayload(
+                "mini1", List.of("07/26/25 m123A JASP_1"), List.of("⏣ Jasper Crystal Mineshaft"), List.of(), 0);
+        assert explicitIdWins != null && explicitIdWins.contains("JASPER") && !explicitIdWins.contains("CRYSTAL") : explicitIdWins;
 
         // After 100 ticks with only corpse lines, falls back to UNKNOWN
         String fallback = BroadcastManager.mineshaftPayload("mini1", List.of(), List.of(), corpsesOnly, 100);
