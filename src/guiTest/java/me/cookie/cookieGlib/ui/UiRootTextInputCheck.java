@@ -40,6 +40,7 @@ public final class UiRootTextInputCheck {
         textInputUndoRedoAndPresetAutoSave();
         slotInputUndoRedoDragAndAutoSave();
         sliderPaneUndoRedoDragAndRightClickReset();
+        sliderPaneRangeDragCrossoverUndoAndReset();
         colorPickerUndoRedoAndFocus();
         dropdownPaneToggleAndTextInputDeactivation();
         tertiaryPanelCrossPaneUndoTimeline();
@@ -555,6 +556,98 @@ public final class UiRootTextInputCheck {
 
         check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "Ctrl+Y 应重做拖拽");
         check(value[0] == afterDrag, "重做后应恢复 " + afterDrag + ": " + value[0]);
+    }
+
+    private static void sliderPaneRangeDragCrossoverUndoAndReset() {
+        FakeTextInputHost textInput = new FakeTextInputHost();
+        UiRoot root = new UiRoot(textInput);
+        root.resize(240, 200);
+
+        int[] range = {300, 650};
+        AtomicInteger saveCalls = new AtomicInteger();
+
+        UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
+        panel.moveTo(20, 20);
+        // trackX = slider.x() + 10, trackW = 160 -> ratio = (x - (slider.x() + 10)) / 160
+        SliderPaneComponent rangeSlider = new SliderPaneComponent(
+                "抛竿延迟",
+                50, 2000, 300, 650,
+                () -> range[0],
+                () -> range[1],
+                (lo, hi) -> {
+                    range[0] = lo;
+                    range[1] = hi;
+                },
+                (lo, hi) -> lo + " ~ " + hi + " ms"
+        ).step(10).onSaveDelayed(saveCalls::incrementAndGet);
+        panel.child(rangeSlider);
+
+        // 同时验证浮点范围构造无重载歧义且支持范围约束
+        float[] floatRange = {1.5f, 4.5f};
+        SliderPaneComponent floatSlider = new SliderPaneComponent(
+                "距离",
+                0.0f, 10.0f, 1.5f, 4.5f, 0.5f,
+                () -> floatRange[0],
+                () -> floatRange[1],
+                (lo, hi) -> {
+                    floatRange[0] = lo;
+                    floatRange[1] = hi;
+                },
+                (lo, hi) -> String.format("%.1f ~ %.1f", lo, hi)
+        ).onSaveDelayed(() -> {});
+        panel.child(floatSlider);
+
+        root.child(panel);
+        layout(root);
+
+        check(rangeSlider.isRangeMode() && floatSlider.isRangeMode(), "范围滑块构造应启用双端点范围模式");
+
+        MouseButtonInfo leftBtn = new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0);
+        MouseButtonInfo rightBtn = new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_RIGHT, 0);
+
+        // 1. 点击左端附近（更接近 300 而非 650），仅移动低端滑块
+        double trackX = rangeSlider.x() + 10.0;
+        check(leftClick(root, trackX + 8.0, rangeSlider.y() + 24), "点击范围滑块低端应命中");
+        check(!textInput.enabled, "范围滑块聚焦不应开启系统文本输入");
+        check(range[0] < 300 && range[1] == 650,
+                "点击低端区域应只移动低端滑块: " + Arrays.toString(range));
+
+        // 继续向右拖过高端 (650)，应平滑穿越并推高高端（保持 low <= high）
+        check(root.mouseDragged(new MouseButtonEvent(trackX + 120.0, rangeSlider.y() + 24, leftBtn), 112.0, 0.0),
+                "向右穿越拖动范围滑块");
+        check(root.mouseReleased(new MouseButtonEvent(trackX + 120.0, rangeSlider.y() + 24, leftBtn)),
+                "释放范围滑块");
+        int crossedLow = range[0];
+        int crossedHigh = range[1];
+        check(crossedLow == 650 && crossedHigh > 1200 && crossedHigh <= 2000,
+                "低端拖过高端时应无缝穿越并更新上限区间: " + Arrays.toString(range));
+        check(saveCalls.get() > 0, "拖动范围滑块应触发自动保存");
+
+        // 2. 右键重置回默认范围 [300, 650]
+        check(root.mouseClicked(new MouseButtonEvent(trackX + 80.0, rangeSlider.y() + 20, rightBtn), false),
+                "右键重置范围滑块");
+        check(range[0] == 300 && range[1] == 650,
+                "右键重置后应恢复默认范围 [300, 650]: " + Arrays.toString(range));
+
+        // 3. Ctrl+Z 依次撤销：右键重置 -> 整次穿越拖拽
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "第 1 次 Ctrl+Z 应撤销右键重置");
+        check(range[0] == crossedLow && range[1] == crossedHigh,
+                "第 1 次撤销应恢复穿越拖拽终值: " + Arrays.toString(range));
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Z)), "第 2 次 Ctrl+Z 应一步撤销整次穿越拖拽");
+        check(range[0] == 300 && range[1] == 650,
+                "第 2 次撤销应恢复初始范围 [300, 650]: " + Arrays.toString(range));
+
+        check(root.keyPressed(shortcut(GLFW.GLFW_KEY_Y)), "Ctrl+Y 应重做穿越拖拽");
+        check(range[0] == crossedLow && range[1] == crossedHigh,
+                "重做后应恢复穿越拖拽终值: " + Arrays.toString(range));
+
+        // 4. 拖拽至极端超出轨道外时必须受限于上下限 [50, 2000]
+        check(leftClick(root, trackX + 160.0, rangeSlider.y() + 24), "点击最右端");
+        check(root.mouseDragged(new MouseButtonEvent(trackX + 260.0, rangeSlider.y() + 24, leftBtn), 100.0, 0.0),
+                "拖出轨道右界");
+        check(root.mouseReleased(new MouseButtonEvent(trackX + 260.0, rangeSlider.y() + 24, leftBtn)), "释放");
+        check(range[1] == 2000, "上限必须钳制为 2000: " + Arrays.toString(range));
     }
 
     private static void colorPickerUndoRedoAndFocus() {
