@@ -40,6 +40,7 @@ public class ModuleManager {
         register(new ImportantPlayerModule());
         register(new PlayerFinderModule());
         register(new WaypointModule());
+        register(new RatProtectModule());
         register(new RouteModule());
         register(new ChannelModule());
         register(new ModelScaleModule());

@@ -2,6 +2,7 @@
   "required": true,
   "package": "probe.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["HandshakeFixture", "AuthlibFixture", "RealmsFixture", "UploadFixture"],
+  "plugin": "probe.OfflineFixtures",
+  "client": ["InjectedReadFixture", "HandshakeFixture", "AuthlibFixture", "RealmsFixture", "UploadFixture"],
   "injectors": {"defaultRequire": 1}
 }

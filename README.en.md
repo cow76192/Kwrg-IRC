@@ -40,7 +40,7 @@ The bundled CookieGLib handles GUI drawing, layout, input, and color picking. It
 
 ### RatProtect login token protection
 
-RatProtect blocks unapproved and unidentified callers of the guarded token and session ID methods. The long-lived token and session fields in `User`, authlib and Realms hold placeholders. The account switcher no longer exports the current token to the clipboard. Both access decisions appear in the local log and in chat. Blocks also trigger a HUD notification. To approve a verified JAR, add its Fabric ID, exact version and SHA-256 digest separated by spaces to `config/kwrg/ratprotect.allowlist` and restart. Delete the line and restart to revoke access. Approved mods can use the plaintext token. The keys and temporary plaintext remain in the game JVM. Privileged code in that process or under the same OS account can still bypass these protections. See the [configuration and limitations guide (Chinese)](docs/ratprotect.md).
+Open IRC → Functions → RatProtect to review recent access attempts and blocks. Approve or revoke a mod by Fabric ID, exact version and JAR SHA-256. Unknown or unapproved callers receive placeholders. In multiplayer you can confirm a one-time copy of your login token. After 30 seconds the client tries to clear the clipboard if its contents still match. Approved mods and programs with clipboard access can obtain plaintext. The JVM cannot fully isolate hostile code in the same process. See the [configuration, limitations and offline checks (Chinese)](docs/ratprotect.md).
 
 ### IRC chat
 
@@ -182,7 +182,7 @@ All paths below are relative to your game directory. Some files and folders are 
 
 | Path | Contents |
 | --- | --- |
-| `config/kwrg/ratprotect.allowlist` | Optional local RatProtect allowlist, read on restart |
+| `config/kwrg/ratprotect.allowlist` | RatProtect allowlist. UI changes apply immediately. Restart after editing by hand. |
 | `kwrg/config.json` | Selection of the current configuration profile |
 | `kwrg/<profile>.json` | Settings for each configuration profile |
 | `kwrg/routes/` | Route files |

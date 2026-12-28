@@ -12,6 +12,10 @@ import java.util.function.Function;
 /** Boot Knot and the packaged mods without a window, game account, or online service. */
 public final class CheckRatProtect {
     public static void main(String[] args) throws Exception {
+        if (!Files.isRegularFile(Path.of(".synthetic-check")) || Files.exists(Path.of("options.txt"))) {
+            throw new IllegalStateException("The test launcher requires a dedicated offline working directory");
+        }
+        System.setProperty("ratprotect.synthetic", "true");
         boolean approve = Boolean.parseBoolean(args[0]);
         Path jar = Path.of(CheckRatProtect.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(jar)));
@@ -29,7 +33,10 @@ public final class CheckRatProtect {
                 throw new AssertionError(e);
             }
         };
-        loader.loadClass("probe.Probe").getMethod("run", boolean.class, Function.class).invoke(null, approve, unknown);
+        Runnable task = (Runnable) loader.loadClass("probe.Probe").getMethod("task", boolean.class, Function.class).invoke(null, approve, unknown);
+        var test = new java.util.concurrent.FutureTask<Void>(task, null);
+        Thread.ofPlatform().name("synthetic-game").start(test);
+        test.get();
 
         System.out.println("RatProtect Fabric check passed, approved=" + approve);
     }

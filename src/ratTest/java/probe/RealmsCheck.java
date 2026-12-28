@@ -29,7 +29,7 @@ public final class RealmsCheck {
         }
 
         @Override public void cookie(String name, String value) {
-            check("sid".equals(name) && SESSION.equals(value), "vanilla Realms session");
+            check("sid".equals(name) && (approved ? SESSION : "").equals(value), "vanilla Realms session");
             throw new Finished();
         }
 

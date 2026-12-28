@@ -77,6 +77,7 @@ tasks.named('processClientResources') {
 
 sourceSets {
 	credentialVault {}
+	ratKit {}
 	ratTest {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 	}
@@ -125,9 +126,58 @@ def ratChecks = ['Allow', 'Block'].collect { mode ->
 		systemProperty 'fabric.development', 'true'
 		args((mode == 'Allow').toString())
 		workingDir = layout.buildDirectory.dir("ratTest/${mode}").get().asFile
-		doFirst { workingDir.mkdirs() }
+		doFirst {
+			workingDir.mkdirs()
+			new File(workingDir, '.synthetic-check').createNewFile()
+		}
 	}
 }
+
+// Standalone, offline test distribution. Do not bundle Minecraft or copy test code into the mod.
+def kitRunner = tasks.register('ratProtectRunnerJar', Jar) {
+	from sourceSets.ratKit.output
+	archiveFileName = 'RunChecks.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+	manifest { attributes 'Main-Class': 'OfflineChecks' }
+}
+
+def kitList = layout.buildDirectory.file('ratTest/libraries.sha256')
+def kitLibraries = tasks.register('ratProtectLibraries') {
+	def apiJarName = "fabric-api-${project.fabric_api_version}.jar"
+	def libraries = configurations.clientRuntimeClasspath
+	inputs.files(libraries)
+	outputs.file(kitList)
+	doLast {
+		def lines = libraries.files.findAll { file ->
+			def name = file.name
+			file.isFile() && name.endsWith('.jar') && !name.contains('-natives-') &&
+					!name.startsWith('netty-transport-native-') && !name.startsWith('minecraft-') &&
+					!name.startsWith('hypixel-mod-api-') && !name.startsWith('dev-launch-injector-') &&
+					!name.startsWith('mixinextras-') && (!name.startsWith('fabric-') ||
+					name.startsWith('fabric-loader-') || name == apiJarName)
+		}.collect { file ->
+			def digest = java.security.MessageDigest.getInstance('SHA-256')
+			file.withInputStream { input ->
+				new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+			}
+			digest.digest().encodeHex().toString() + '  ' + file.name
+		}
+		kitList.get().asFile.setText(lines.sort().join('\n') + '\n', 'UTF-8')
+	}
+}
+
+def offlineKit = tasks.register('ratProtectOfflineKit', Zip) {
+	dependsOn kitLibraries
+	archiveFileName = 'ratprotect-offline-26.2.zip'
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	from kitRunner, kitList, 'src/ratKit/README.md'
+	into('fixtures') {
+		from probeJar, outsiderJar
+		from(tasks.named('jar')) { rename { 'kwrg.jar' } }
+	}
+}
+
+tasks.named('build') { dependsOn offlineKit }
 
 tasks.named('check') {
 	dependsOn tasks.named('checkGuiInput'), ratChecks

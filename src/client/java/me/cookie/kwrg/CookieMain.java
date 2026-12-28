@@ -61,6 +61,7 @@ public class CookieMain implements ClientModInitializer {
         WormLavaESPManager.init();
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ParticleLyricsModule.stop());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(RatProtect::stopping);
 
         CompletableFuture.runAsync(() -> {
             try {

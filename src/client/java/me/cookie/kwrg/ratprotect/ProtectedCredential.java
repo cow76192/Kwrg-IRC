@@ -39,7 +39,7 @@ public final class ProtectedCredential {
             if (module.getLayer() != layer || module.isOpen(name) || module.isOpen(name, ProtectedCredential.class.getModule())) {
                 throw new IllegalStateException("RatProtect requires an encapsulated vault");
             }
-            return impl.getMethod("seal", Class.class, Object.class, String.class, Predicate.class, Runnable.class);
+            return impl.getMethod("seal", Class.class, Object.class, String.class, Predicate.class, Runnable.class, Predicate.class);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("RatProtect vault could not load", e);
         }
@@ -56,11 +56,26 @@ public final class ProtectedCredential {
         Predicate<Iterator<StackFrame>> policy = frames -> validUse(owner, serviceOnly, frames);
         try {
             sealed = (Function<Object, Object>) SEAL.invoke(null, ProtectedCredential.class, owner, value,
-                    policy, (Runnable) RatProtect::deniedStorage);
+                    policy, (Runnable) RatProtect::deniedStorage,
+                    owner instanceof User ? (Predicate<byte[]>) SessionClipboard::write : null);
+            if (!sealed.getClass().isRecord() || sealed.getClass().getModule() != SEAL.getDeclaringClass().getModule()) {
+                throw new IllegalStateException("RatProtect vault integrity check failed");
+            }
         } catch (ReflectiveOperationException e) {
             // Never retain the factory exception or fall back to storing plaintext.
             throw new IllegalStateException("RatProtect could not seal credential");
         }
+    }
+
+    /** The action can only report success. Its caller must consume a live, one-shot UI confirmation. */
+    public interface ClipboardAction {
+        boolean kwrg$copyConfirmed(RatProtectScreen screen);
+    }
+
+    @SuppressWarnings("unchecked")
+    public boolean copyConfirmed(Object owner, RatProtectScreen screen) {
+        if (!(owner instanceof User user) || screen == null || !screen.consumeApproval(user)) return false;
+        return ((Predicate<Object>) sealed).test(owner);
     }
 
     public String forUse(Object owner) {
@@ -71,22 +86,27 @@ public final class ProtectedCredential {
     // User's entry checks run before the field read. Internal request builders have no public getter.
     private static boolean validUse(Object owner, boolean serviceOnly, Iterator<StackFrame> frames) {
         if (!frames.hasNext()) return false;
-        Class<?> type = frames.next().getDeclaringClass();
+        StackFrame handler = frames.next();
+        Class<?> type = handler.getDeclaringClass();
         if (!type.isInstance(owner) || !frames.hasNext()) return false;
+        String expected = type == User.class ? "UserTokenMixin" : type == FileUpload.class ? "FileUploadCredentialMixin"
+                : type == RealmsClient.class ? "RealmsCredentialMixin" : "AuthlibCredentialMixin";
+        if (!("me.cookie.kwrg.mixin." + expected).equals(CallEvidence.mixin(handler))) return false;
         StackFrame use = frames.next();
-        if (use.getDeclaringClass() != type) return false;
+        if (use.getDeclaringClass() != type || CallEvidence.mixin(use) != null) return false;
         String method = use.getMethodName();
         if (type == User.class) return method.equals("getAccessToken") || method.equals("getSessionId");
         if (!frames.hasNext()) return false;
         StackFrame caller = frames.next();
-        if (caller.getDeclaringClass() != type) return false;
+        if (caller.getDeclaringClass() != type || CallEvidence.mixin(caller) != null) return false;
         if (type == FileUpload.class) return method.equals("uploadCookie") && caller.getMethodName().equals("requestUpload");
         if (type == RealmsClient.class) return method.equals("execute");
         if (type != MinecraftClient.class || !method.equals("prepareRequest")) return false;
         if (!serviceOnly) return true;
         while (frames.hasNext()) {
-            Class<?> source = frames.next().getDeclaringClass();
-            if (source != MinecraftClient.class) return isService(source);
+            StackFrame source = frames.next();
+            if (CallEvidence.mixin(source) != null) return false;
+            if (source.getDeclaringClass() != MinecraftClient.class) return isService(source.getDeclaringClass());
         }
         return false;
     }

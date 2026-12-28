@@ -9,10 +9,12 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -31,7 +33,9 @@ final class ModSources {
 
     private final Map<Path, ModContainer> owners = new HashMap<>();
     private final Map<Path, Identity> identities = new ConcurrentHashMap<>();
-    private final Set<Identity> pins;
+    private final Path allowlist;
+    private volatile Set<Identity> pins;
+    private final Map<String, java.util.Optional<Identity>> mixins = new ConcurrentHashMap<>();
     private final ClassValue<Identity> classes = new ClassValue<>() {
         @Override
         protected Identity computeValue(Class<?> type) {
@@ -50,7 +54,8 @@ final class ModSources {
     };
 
     ModSources(FabricLoader loader) {
-        pins = readPins(loader.getConfigDir().resolve("kwrg/ratprotect.allowlist"));
+        allowlist = loader.getConfigDir().resolve("kwrg/ratprotect.allowlist");
+        pins = readPins(allowlist);
         for (ModContainer mod : loader.getAllMods()) {
             if ("builtin".equals(mod.getMetadata().getType())) continue;
             try {
@@ -87,6 +92,76 @@ final class ModSources {
         return pins.contains(identity);
     }
 
+    Set<Identity> pins() {
+        return pins;
+    }
+
+    // Merged code has the target's CodeSource. Only attribute the recorded mixin if exactly
+    // one loaded root contains its class. This evidence never conveys permission.
+    Identity mixinOwner(String mixin) {
+        if (!mixin.matches("[a-zA-Z0-9_.$]+") || mixin.contains("..")) return null;
+        return mixins.computeIfAbsent(mixin, name -> {
+            String resource = name.replace('.', '/') + ".class";
+            Identity found = null;
+            for (var entry : owners.entrySet()) {
+                ModContainer mod = entry.getValue();
+                if (mod == null || mod.findPath(resource).isEmpty()) continue;
+                if (found != null) return java.util.Optional.empty();
+                found = identities.computeIfAbsent(entry.getKey(), path -> identify(mod, path));
+                if (found == null) return java.util.Optional.empty();
+            }
+            return java.util.Optional.ofNullable(found);
+        }).orElse(null);
+    }
+
+    Set<Identity> installed() {
+        Set<Identity> result = new HashSet<>();
+        owners.forEach((path, mod) -> {
+            if (mod == null || !Files.isRegularFile(path)) return;
+            Identity id = identities.computeIfAbsent(path, jar -> identify(mod, jar));
+            if (id != null && !id.sha256().equals("-")) result.add(id);
+        });
+        return Set.copyOf(result);
+    }
+
+    private boolean verified(Identity id) {
+        return owners.entrySet().stream().anyMatch(entry -> entry.getValue() != null
+                && id.equals(identities.get(entry.getKey()))
+                && id.equals(identify(entry.getValue(), entry.getKey())));
+    }
+
+    // One process-local writer. Do not grant anything if verification or replacement fails.
+    synchronized boolean change(RatProtectScreen screen, Identity id, boolean allow) {
+        if (screen == null || !screen.consumePin(id, allow)) return false;
+        if (id == null || id.sha256().equals("-") || (allow && !verified(id))) return false;
+        Path temp = null;
+        try {
+            Files.createDirectories(allowlist.getParent());
+            if (!readPins(allowlist).equals(pins)) return false;
+            var lines = Files.notExists(allowlist) ? new ArrayList<String>() : Files.readAllLines(allowlist);
+            var updated = new HashSet<>(pins);
+            if (allow) {
+                if (!updated.add(id)) return false;
+                lines.add(id.id() + " " + id.version() + " " + id.sha256());
+            } else {
+                if (!updated.remove(id)) return false;
+                lines.removeIf(line -> id.equals(parse(line.strip())));
+            }
+            temp = Files.createTempFile(allowlist.getParent(), "ratprotect-", ".tmp");
+            Files.write(temp, lines);
+            if (!readPins(temp).equals(updated)) return false;
+            Files.move(temp, allowlist, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            pins = Set.copyOf(updated);
+            return true;
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        } finally {
+            if (temp != null) {
+                try { Files.deleteIfExists(temp); } catch (IOException ignored) {}
+            }
+        }
+    }
+
     private static Identity identify(ModContainer mod, Path path) {
         var metadata = mod.getMetadata();
         String id = metadata.getId();
@@ -105,6 +180,13 @@ final class ModSources {
         return new Identity(id, version, "-");
     }
 
+    private static Identity parse(String line) {
+        String[] fields = line.split("\\s+");
+        if (fields.length != 3 || !fields[0].matches("[a-z][a-z0-9_-]{1,63}")
+                || !fields[1].matches("[A-Za-z0-9._+-]{1,96}") || !fields[2].matches("[a-fA-F0-9]{64}")) return null;
+        return new Identity(fields[0], fields[1], fields[2].toLowerCase(Locale.ROOT));
+    }
+
     static Set<Identity> readPins(Path path) {
         if (Files.notExists(path)) return Set.of();
         Set<Identity> result = new HashSet<>();
@@ -113,13 +195,9 @@ final class ModSources {
             for (String line; (line = lines.readLine()) != null; ) {
                 line = line.strip();
                 if (line.isEmpty() || line.startsWith("#")) continue;
-                String[] fields = line.split("\\s+");
-                if (fields.length != 3 || !fields[0].matches("[a-z][a-z0-9_-]{1,63}")
-                        || !fields[1].matches("[A-Za-z0-9._+-]{1,96}") || !fields[2].matches("[a-fA-F0-9]{64}")) {
-                    malformed = true;
-                    continue;
-                }
-                result.add(new Identity(fields[0], fields[1], fields[2].toLowerCase(Locale.ROOT)));
+                Identity id = parse(line);
+                if (id == null) malformed = true;
+                else result.add(id);
             }
         } catch (IOException | RuntimeException ignored) {
             LoggerFactory.getLogger("RatProtect").warn("Cannot read allowlist. No mods approved.");

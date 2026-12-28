@@ -40,7 +40,7 @@ GUI 绘图、布局、输入和调色盘由随模组打包的 CookieGLib 提供�
 
 ### RatProtect 登录令牌保护
 
-默认拦截未授权模组和未知来源通过受保护接口读取登录令牌。`User`、authlib 和 Realms 的相关长期字段仅保存占位值，凭据按需还原。账号切换界面不再提供复制当前令牌的按钮。放行与拦截均有本地日志和聊天记录，拦截时另有右下角通知。授权需匹配模组 ID、版本和 JAR 的 SHA-256。同一 JVM 中的恶意代码仍可能绕过检查。详见 [白名单设置和防护边界](docs/ratprotect.md)。
+打开 IRC 界面 → Functions → RatProtect，可查看本次启动的访问和拦截记录，核对模组 ID、版本和 JAR SHA-256 后授权或撤销。默认拒绝未授权及来源不明的令牌读取。受保护的原字段只保留占位值。多人游戏中可单独确认复制当前令牌，30 秒后尝试清除仍匹配的剪贴板内容。已授权模组和能读取剪贴板的程序可能取得明文。同一 JVM 无法完全隔离恶意代码。详见[配置、边界与离线复测](docs/ratprotect.md)。
 
 ### IRC 聊天
 
@@ -182,7 +182,7 @@ IRC 使用项目自建服务和基于 TCP 的 JSON 协议；聊天与玩家外�
 
 | 路径 | 内容 |
 | --- | --- |
-| `config/kwrg/ratprotect.allowlist` | 可选的 RatProtect 本地白名单，修改后重启生效 |
+| `config/kwrg/ratprotect.allowlist` | RatProtect 本地白名单，界面修改立即生效，手动编辑后需重启 |
 | `kwrg/config.json` | 当前配置档案的选择信息 |
 | `kwrg/<配置名>.json` | 各配置档案的设置 |
 | `kwrg/routes/` | 路线文件 |

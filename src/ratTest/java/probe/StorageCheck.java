@@ -37,6 +37,7 @@ public final class StorageCheck {
         var accessToken = User.class.getDeclaredField("accessToken");
         check(accessToken.trySetAccessible() && "".equals(accessToken.get(USER)), "User placeholder");
         checkHandle();
+        RecordCheck.run();
         var authenticated = new MinecraftClient(TOKEN, Proxy.NO_PROXY);
         var anonymous = MinecraftClient.unauthenticated(Proxy.NO_PROXY);
         var authField = MinecraftClient.class.getDeclaredField("accessToken");
