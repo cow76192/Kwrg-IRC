@@ -46,8 +46,7 @@ public final class WindowModule extends Module {
 
     private WindowCapture.Window selected;
     private List<WindowCapture.Window> windows = List.of();
-    private boolean pickerOpen, pickerClosing, loading;
-    private final List<PanelItemComponent> pickerItems = new ArrayList<>();
+    private boolean loading;
     private String listError = "";
     private int request;
 
@@ -66,29 +65,44 @@ public final class WindowModule extends Module {
         selected = null;
         request++;
         loading = false;
-        pickerClosing = false;
-        pickerItems.clear();
         WorldWindow.destroy();
     }
 
     @Override
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
-        pickerOpen = false;
-        pickerClosing = false;
-        refresh(panel);
+        panel.clearChildren();
+
+        DropdownPaneComponent pickerPane = new DropdownPaneComponent(
+                () -> selected == null ? "点击以选择窗口" : selected.title(),
+                null
+        );
+        pickerPane.onOpen(() -> refresh(panel, pickerPane))
+                .onClose(() -> {
+                    loading = false;
+                    request++;
+                });
+
+        panel.child(pickerPane);
+        refresh(panel, pickerPane);
     }
 
-    private void refresh(TertiaryPanelComponent panel) {
+    private void refresh(TertiaryPanelComponent panel, DropdownPaneComponent pickerPane) {
         if (!WindowCapture.supported()) {
             listError = "窗口投影仅支持 Windows x64";
-            render(panel);
+            loading = false;
+            if (pickerPane.isExpanded()) pickerPane.setItems(buildWindowItems(panel, pickerPane));
+            renderBelowPicker(panel, pickerPane);
             return;
         }
 
         loading = true;
         listError = "";
         int current = ++request;
-        if (!pickerOpen) render(panel);
+        if (pickerPane.isExpanded()) {
+            pickerPane.setItems(buildWindowItems(panel, pickerPane));
+        } else {
+            renderBelowPicker(panel, pickerPane);
+        }
 
         WindowCapture.windows().whenComplete((result, failure) -> Minecraft.getInstance().execute(() -> {
             if (current != request) return;
@@ -108,61 +122,40 @@ public final class WindowModule extends Module {
                     if (matches.size() == 1) selected = matches.getFirst();
                 }
             }
-            render(panel);
+            if (pickerPane.isExpanded()) {
+                pickerPane.setItems(buildWindowItems(panel, pickerPane));
+            }
+            renderBelowPicker(panel, pickerPane);
         }));
     }
 
-    private void closePicker(TertiaryPanelComponent panel) {
-        pickerOpen = false;
-        loading = false;
-        int current = ++request;
-        if (pickerItems.isEmpty()) {
-            render(panel);
-            return;
+    private List<PanelItemComponent> buildWindowItems(TertiaryPanelComponent panel, DropdownPaneComponent pickerPane) {
+        List<PanelItemComponent> items = new ArrayList<>();
+        if (loading) {
+            items.add(new PanelItemComponent("正在获取窗口…"));
+            return items;
         }
+        if (windows.isEmpty()) {
+            items.add(new PanelItemComponent("暂无可用窗口"));
+            return items;
+        }
+        for (WindowCapture.Window window : windows) {
+            items.add(new PanelItemComponent(window.label(), PanelItemComponent.ItemType.TRIGGER, () -> {
+                selected = window;
+                CONFIG.update(s -> {
+                    s.window.process = window.process();
+                    s.window.title = window.title();
+                });
 
-        pickerClosing = true;
-        int[] remaining = {pickerItems.size()};
-        for (PanelItemComponent item : List.copyOf(pickerItems)) {
-            item.dismiss(() -> {
-                if (current == request && --remaining[0] == 0) render(panel);
-            });
+                pickerPane.close(() -> renderBelowPicker(panel, pickerPane));
+            }, null, () -> selected != null && selected.handle() == window.handle()));
         }
+        return items;
     }
 
-    private void render(TertiaryPanelComponent panel) {
-        pickerClosing = false;
-        pickerItems.clear();
-        panel.clearChildren();
+    private void renderBelowPicker(TertiaryPanelComponent panel, DropdownPaneComponent pickerPane) {
+        panel.clearAfter(pickerPane);
         Options options = CONFIG.get().window;
-        String label = selected == null ? "点击以选择窗口" : selected.title();
-        DropdownPaneComponent pickerPane = new DropdownPaneComponent(label, () -> pickerOpen, () -> {
-            if (pickerClosing) return;
-            if (pickerOpen) closePicker(panel);
-            else {
-                pickerOpen = true;
-                refresh(panel);
-            }
-        });
-        panel.child(pickerPane);
-
-        if (pickerOpen) {
-            if (loading) pickerItems.add(new PanelItemComponent("正在获取窗口…").withSpawnAnimation());
-            else if (windows.isEmpty()) pickerItems.add(new PanelItemComponent("暂无可用窗口").withSpawnAnimation());
-            for (WindowCapture.Window window : windows) {
-                pickerItems.add(new PanelItemComponent(window.label(), PanelItemComponent.ItemType.TRIGGER, () -> {
-                    selected = window;
-                    CONFIG.update(s -> {
-                        s.window.process = window.process();
-                        s.window.title = window.title();
-                    });
-
-                    pickerPane.setText(window.title());
-                    closePicker(panel);
-                }, null, () -> selected != null && selected.handle() == window.handle()).withSpawnAnimation());
-            }
-            for (PanelItemComponent item : pickerItems) panel.child(item);
-        }
 
         if (!listError.isEmpty()) panel.child(TextInfoPaneComponent.header(listError));
 
@@ -208,7 +201,7 @@ public final class WindowModule extends Module {
 
         if (WorldWindow.exists()) panel.child(new PanelItemComponent("销毁投影", () -> {
             WorldWindow.destroy();
-            render(panel);
+            renderBelowPicker(panel, pickerPane);
         }));
 
         panel.child(new PanelItemComponent("创建投影", () -> {

@@ -25,6 +25,7 @@ import net.minecraft.network.chat.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 public class ShareModule extends Module {
@@ -65,157 +66,158 @@ public class ShareModule extends Module {
 
     private static class SenderState {
         String selectedCategory = "";
-        boolean isCatOpen = false;
-
         String payload = "";
-        boolean isPayloadOpen = false;
-
         String targetPlayer = "";
-        boolean isPlayerPickerOpen = false;
     }
 
     private void renderSenderPipelineUI(TertiaryPanelComponent panel) {
-        renderSenderStep(panel, new SenderState());
-    }
-
-    private void renderSenderStep(TertiaryPanelComponent panel, SenderState state) {
+        SenderState state = new SenderState();
         panel.clearChildren();
-
         panel.child(TextInfoPaneComponent.header("分享与邀请"));
 
-        String catText = state.selectedCategory.isEmpty() ? "选择分享类型..." : "类型: " + state.selectedCategory.toUpperCase();
-        DropdownPaneComponent catPane = new DropdownPaneComponent(catText, () -> state.isCatOpen, () -> {
-            state.isCatOpen = !state.isCatOpen;
-            renderSenderStep(panel, state);
-        });
+        DropdownPaneComponent[] catHolder = new DropdownPaneComponent[1];
+        DropdownPaneComponent catPane = new DropdownPaneComponent(
+                () -> state.selectedCategory.isEmpty() ? "选择分享类型..." : "类型: " + state.selectedCategory.toUpperCase(),
+                () -> List.of(
+                        new PanelItemComponent("config", () -> {
+                            state.selectedCategory = "config";
+                            state.payload = "";
+                            state.targetPlayer = "";
+                            catHolder[0].close(() -> rebuildAfterCategory(panel, catHolder[0], state, true));
+                        }),
+                        new PanelItemComponent("NameStyle", () -> {
+                            state.selectedCategory = "ns";
+                            state.payload = NameStyleModule.CONFIG.get().namestyle;
+                            state.targetPlayer = "";
+                            catHolder[0].close(() -> rebuildAfterCategory(panel, catHolder[0], state, true));
+                        }),
+                        new PanelItemComponent("MessageStyle", () -> {
+                            state.selectedCategory = "ms";
+                            state.payload = MessageStyleModule.CONFIG.get().chatstyle;
+                            state.targetPlayer = "";
+                            catHolder[0].close(() -> rebuildAfterCategory(panel, catHolder[0], state, true));
+                        }),
+                        new PanelItemComponent("channel", () -> {
+                            state.selectedCategory = "channel";
+                            state.payload = "";
+                            state.targetPlayer = "";
+                            catHolder[0].close(() -> rebuildAfterCategory(panel, catHolder[0], state, true));
+                        })
+                )
+        );
+        catHolder[0] = catPane;
         panel.child(catPane);
+    }
 
-        if (state.isCatOpen) {
-            panel.child(new PanelItemComponent("config", () -> {
-                state.selectedCategory = "config";
-                state.payload = "";
-                state.targetPlayer = "";
-                state.isCatOpen = false;
-                state.isPayloadOpen = true;
-                renderSenderStep(panel, state);
-            }).withSpawnAnimation());
+    private void rebuildAfterCategory(TertiaryPanelComponent panel, DropdownPaneComponent catPane,
+                                      SenderState state, boolean autoOpenNext) {
+        panel.clearAfter(catPane);
+        if (state.selectedCategory.isEmpty()) return;
 
-            panel.child(new PanelItemComponent("NameStyle", () -> {
-                state.selectedCategory = "ns";
-                state.payload = NameStyleModule.CONFIG.get().namestyle;
-                state.targetPlayer = "";
-                state.isCatOpen = false;
-                state.isPlayerPickerOpen = true;
-                renderSenderStep(panel, state);
-            }).withSpawnAnimation());
-
-            panel.child(new PanelItemComponent("MessageStyle", () -> {
-                state.selectedCategory = "ms";
-                state.payload = MessageStyleModule.CONFIG.get().chatstyle;
-                state.targetPlayer = "";
-                state.isCatOpen = false;
-                state.isPlayerPickerOpen = true;
-                renderSenderStep(panel, state);
-            }).withSpawnAnimation());
-
-            panel.child(new PanelItemComponent("channel", () -> {
-                state.selectedCategory = "channel";
-                state.payload = "";
-                state.targetPlayer = "";
-                state.isCatOpen = false;
-                state.isPayloadOpen = true;
-                renderSenderStep(panel, state);
-            }).withSpawnAnimation());
+        if ("config".equals(state.selectedCategory) || "channel".equals(state.selectedCategory)) {
+            DropdownPaneComponent[] payloadHolder = new DropdownPaneComponent[1];
+            DropdownPaneComponent payloadPane = new DropdownPaneComponent(
+                    () -> {
+                        String payloadLabel = "config".equals(state.selectedCategory) ? "选择配置文件" : "选择邀请频道";
+                        return state.payload.isEmpty() ? payloadLabel + "..." : "目标: " + state.payload;
+                    },
+                    () -> {
+                        List<PanelItemComponent> items = new ArrayList<>();
+                        if ("config".equals(state.selectedCategory)) {
+                            List<String> configs = IrcConfig.listExistingProfiles();
+                            configs.removeIf(cfg -> "default".equalsIgnoreCase(cfg));
+                            if (configs.isEmpty()) {
+                                items.add(new PanelItemComponent("暂无自定义配置"));
+                            } else {
+                                for (String cfg : configs) {
+                                    items.add(new PanelItemComponent(cfg, () -> {
+                                        state.payload = cfg;
+                                        state.targetPlayer = "";
+                                        payloadHolder[0].close(() -> rebuildPlayerPicker(panel, payloadHolder[0], state, true));
+                                    }));
+                                }
+                            }
+                        } else {
+                            List<String> channels = ChannelModule.CONFIG.get().savedChannels;
+                            if (channels != null && !channels.isEmpty()) {
+                                for (String ch : channels) {
+                                    items.add(new PanelItemComponent("#" + ch, () -> {
+                                        state.payload = ch;
+                                        state.targetPlayer = "";
+                                        payloadHolder[0].close(() -> rebuildPlayerPicker(panel, payloadHolder[0], state, true));
+                                    }));
+                                }
+                            } else {
+                                items.add(new PanelItemComponent("暂无已保存频道"));
+                            }
+                        }
+                        return items;
+                    }
+            );
+            payloadHolder[0] = payloadPane;
+            panel.child(payloadPane);
+            if (autoOpenNext) {
+                payloadPane.open();
+            } else if (!state.payload.isEmpty()) {
+                rebuildPlayerPicker(panel, payloadPane, state, false);
+            }
             return;
         }
 
-        // 选择载荷
-        if ("config".equals(state.selectedCategory) || "channel".equals(state.selectedCategory)) {
-            String payloadLabel = "config".equals(state.selectedCategory) ? "选择配置文件" : "选择邀请频道";
-            String pText = state.payload.isEmpty() ? payloadLabel + "..." : "目标: " + state.payload;
-            DropdownPaneComponent payloadPane = new DropdownPaneComponent(pText, () -> state.isPayloadOpen, () -> {
-                state.isPayloadOpen = !state.isPayloadOpen;
-                renderSenderStep(panel, state);
-            });
-            panel.child(payloadPane);
+        rebuildPlayerPicker(panel, catPane, state, autoOpenNext);
+    }
 
-            if (state.isPayloadOpen) {
-                if ("config".equals(state.selectedCategory)) {
-                    List<String> configs = IrcConfig.listExistingProfiles();
-                    // 过滤 default
-                    configs.removeIf(cfg -> "default".equalsIgnoreCase(cfg));
+    private void rebuildPlayerPicker(TertiaryPanelComponent panel, DropdownPaneComponent anchor,
+                                     SenderState state, boolean autoOpen) {
+        panel.clearAfter(anchor);
 
-                    if (configs.isEmpty()) {
-                        panel.child(new PanelItemComponent("暂无自定义配置").withSpawnAnimation());
+        DropdownPaneComponent[] playerHolder = new DropdownPaneComponent[1];
+        DropdownPaneComponent playerPickerPane = new DropdownPaneComponent(
+                () -> !state.targetPlayer.isEmpty() ? "目标玩家: " + state.targetPlayer : "选择目标玩家...",
+                () -> {
+                    List<PanelItemComponent> items = new ArrayList<>();
+                    List<String> onlineList = ModuleManager.getCachedOnlinePlayers();
+                    if (onlineList == null || onlineList.isEmpty()) {
+                        items.add(new PanelItemComponent("暂无在线玩家"));
                     } else {
-                        for (String cfg : configs) {
-                            panel.child(new PanelItemComponent(cfg, () -> {
-                                state.payload = cfg;
-                                state.isPayloadOpen = false;
-                                state.isPlayerPickerOpen = true;
-                                renderSenderStep(panel, state);
-                            }).withSpawnAnimation());
+                        String self = Minecraft.getInstance().getUser().getName();
+                        for (String player : onlineList) {
+                            if (player.equalsIgnoreCase(self)) continue;
+                            items.add(new PanelItemComponent(
+                                    player,
+                                    PanelItemComponent.ItemType.TRIGGER,
+                                    (btn, click) -> {
+                                        state.targetPlayer = player;
+                                        playerHolder[0].close(() -> rebuildSendAction(panel, playerHolder[0], state));
+                                    },
+                                    null,
+                                    () -> player.equalsIgnoreCase(state.targetPlayer)
+                            ));
+                        }
+                        if (items.isEmpty()) {
+                            items.add(new PanelItemComponent("暂无在线玩家"));
                         }
                     }
-                } else {
-                    List<String> channels = ChannelModule.CONFIG.get().savedChannels;
-                    if (channels != null && !channels.isEmpty()) {
-                        for (String ch : channels) {
-                            panel.child(new PanelItemComponent("#" + ch, () -> {
-                                state.payload = ch;
-                                state.isPayloadOpen = false;
-                                state.isPlayerPickerOpen = true;
-                                renderSenderStep(panel, state);
-                            }).withSpawnAnimation());
-                        }
-                    } else {
-                        panel.child(new PanelItemComponent("暂无已保存频道").withSpawnAnimation());
-                    }
+                    return items;
                 }
-                return;
-            }
+        );
+        playerHolder[0] = playerPickerPane;
+        panel.child(playerPickerPane);
+
+        if (autoOpen) {
+            playerPickerPane.open();
+        } else if (!state.targetPlayer.isEmpty()) {
+            rebuildSendAction(panel, playerPickerPane, state);
         }
+    }
 
-        // 选择玩家
-        if (!state.selectedCategory.isEmpty() && (!state.payload.isEmpty() || "ns".equals(state.selectedCategory) || "ms".equals(state.selectedCategory))) {
-            String playerDisplayText = !state.targetPlayer.isEmpty() ? "目标玩家: " + state.targetPlayer : "选择目标玩家...";
-            DropdownPaneComponent playerPickerPane = new DropdownPaneComponent(playerDisplayText, () -> state.isPlayerPickerOpen, () -> {
-                state.isPlayerPickerOpen = !state.isPlayerPickerOpen;
-                renderSenderStep(panel, state);
-            });
-            panel.child(playerPickerPane);
-
-            if (state.isPlayerPickerOpen) {
-                List<String> onlineList = ModuleManager.getCachedOnlinePlayers();
-                if (onlineList == null || onlineList.isEmpty()) {
-                    panel.child(new PanelItemComponent("暂无在线玩家").withSpawnAnimation());
-                } else {
-                    for (String player : onlineList) {
-                        if (player.equalsIgnoreCase(Minecraft.getInstance().getUser().getName())) continue;
-                        panel.child(new PanelItemComponent(
-                                player,
-                                PanelItemComponent.ItemType.TRIGGER,
-                                (btn, click) -> {
-                                    state.targetPlayer = player;
-                                    state.isPlayerPickerOpen = false;
-                                    renderSenderStep(panel, state);
-                                },
-                                null,
-                                () -> player.equalsIgnoreCase(state.targetPlayer)
-                        ).withSpawnAnimation());
-                    }
-                }
-                return;
-            }
-
-            // 确认发送
-            if (!state.targetPlayer.isEmpty() && !state.isPlayerPickerOpen) {
-                panel.child(new PanelItemComponent(
-                        "✔ 发送给: " + state.targetPlayer,
-                        () -> executeSend(state, state.targetPlayer)
-                ).withSpawnAnimation());
-            }
-        }
+    private void rebuildSendAction(TertiaryPanelComponent panel, DropdownPaneComponent playerPickerPane, SenderState state) {
+        panel.clearAfter(playerPickerPane);
+        if (state.targetPlayer.isEmpty()) return;
+        panel.child(new PanelItemComponent(
+                "✔ 发送给: " + state.targetPlayer,
+                () -> executeSend(state, state.targetPlayer)
+        ).withSpawnAnimation());
     }
 
     private static void executeSend(SenderState state, String targetPlayer) {

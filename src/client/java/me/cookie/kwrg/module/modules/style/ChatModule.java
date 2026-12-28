@@ -15,6 +15,7 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -37,8 +38,6 @@ public class ChatModule extends Module {
             "ARROW_HIT_PLAYER"
     );
 
-    private boolean isDropdownOpen = false;
-
     public ChatModule() {
         super("chat", Category.STYLE, PanelItemComponent.ItemType.TOGGLE, () -> CONFIG.get().chat, CONFIG);
     }
@@ -56,57 +55,52 @@ public class ChatModule extends Module {
 
     @Override
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
-        renderChatUI(panel);
-    }
-
-    private void renderChatUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
+        DropdownPaneComponent[] pickerHolder = new DropdownPaneComponent[1];
         DropdownPaneComponent pickerPane = new DropdownPaneComponent(
                 () -> {
                     String currentSound = CONFIG.get().chatSound;
                     return "提示音: " + ((currentSound != null && !currentSound.isBlank()) ? currentSound : "CAT_AMBIENT_BABY");
                 },
-                () -> this.isDropdownOpen,
                 () -> {
-                    this.isDropdownOpen = !this.isDropdownOpen;
-                    renderChatUI(panel);
-                });
+                    List<PanelItemComponent> items = new ArrayList<>(SOUND_OPTIONS.size());
+                    for (String soundKey : SOUND_OPTIONS) {
+                        items.add(new PanelItemComponent(
+                                soundKey,
+                                PanelItemComponent.ItemType.TOGGLE,
+                                () -> {
+                                    String prevSound = CONFIG.get().chatSound;
+                                    Runnable applyNext = () -> {
+                                        CONFIG.get().chatSound = soundKey;
+                                        IrcConfig.saveDelayed(400L);
+                                    };
+                                    Runnable restorePrev = () -> {
+                                        CONFIG.get().chatSound = prevSound;
+                                        IrcConfig.saveDelayed(400L);
+                                    };
+                                    applyNext.run();
+                                    if (!soundKey.equalsIgnoreCase(prevSound)) {
+                                        panel.recordCustomAction(restorePrev, applyNext);
+                                    }
+
+                                    playSound(soundKey);
+                                    ChatNotifier.send("§a[IRC] 提示音已应用: §f" + soundKey, NotificationType.SUCCESS);
+
+                                    if (pickerHolder[0] != null) {
+                                        pickerHolder[0].close();
+                                    }
+                                },
+                                null,
+                                () -> soundKey.equalsIgnoreCase(CONFIG.get().chatSound)
+                        ));
+                    }
+                    return items;
+                }
+        );
+        pickerHolder[0] = pickerPane;
 
         panel.child(pickerPane);
-
-        if (this.isDropdownOpen) {
-            for (String soundKey : SOUND_OPTIONS) {
-                panel.child(new PanelItemComponent(
-                        soundKey,
-                        PanelItemComponent.ItemType.TOGGLE,
-                        () -> {
-                            String prevSound = CONFIG.get().chatSound;
-                            Runnable applyNext = () -> {
-                                CONFIG.get().chatSound = soundKey;
-                                IrcConfig.saveDelayed(400L);
-                            };
-                            Runnable restorePrev = () -> {
-                                CONFIG.get().chatSound = prevSound;
-                                IrcConfig.saveDelayed(400L);
-                            };
-                            applyNext.run();
-                            if (!soundKey.equalsIgnoreCase(prevSound)) {
-                                panel.recordCustomAction(restorePrev, applyNext);
-                            }
-
-                            playSound(soundKey);
-                            ChatNotifier.send("§a[IRC] 提示音已应用: §f" + soundKey, NotificationType.SUCCESS);
-
-                            this.isDropdownOpen = false;
-                            renderChatUI(panel);
-                        },
-                        null,
-                        () -> soundKey.equalsIgnoreCase(CONFIG.get().chatSound)
-                ).withSpawnAnimation());
-            }
-        }
-
         panel.child(TextInfoPaneComponent.header("提示音设置 (左键试听并应用)"));
     }
 

@@ -4,6 +4,7 @@ import me.cookie.cookieGlib.GuiColor;
 import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.cookieGlib.ui.UiContainer;
 import me.cookie.kwrg.gui.IrcScreen;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -84,9 +85,9 @@ public class TertiaryPanelComponent extends UiContainer {
         this.horizontalSizing(sizing);
     }
 
-    /** Keep the toggle and its animation alive when its dependent controls change. */
-    public void clearAfter(PanelItemComponent toggle) {
-        int index = children.indexOf(toggle);
+    /** Keep the anchor control and its animation alive when its dependent controls change. */
+    public void clearAfter(UiComponent anchor) {
+        int index = children.indexOf(anchor);
         if (index < 0) return;
         while (children.size() > index + 1) removeChild(children.getLast());
     }
@@ -354,9 +355,7 @@ public class TertiaryPanelComponent extends UiContainer {
 
         int totalContentH = 0;
         for (int i = 0; i < this.children.size(); i++) {
-            var child = this.children.get(i);
-            int footprint = (child instanceof PanelItemComponent pic) ? pic.getLayoutFootprint() : (child.height() + 4);
-            totalContentH += footprint;
+            totalContentH += childFootprint(this.children.get(i));
         }
 
         this.scrollbar.update(totalContentH, trackHeight, delta);
@@ -365,7 +364,7 @@ public class TertiaryPanelComponent extends UiContainer {
         int curY = (int) (itemStartY - currentScroll);
         for (int i = 0; i < this.children.size(); i++) {
             var child = this.children.get(i);
-            int footprint = (child instanceof PanelItemComponent pic) ? pic.getLayoutFootprint() : (child.height() + 4);
+            int footprint = childFootprint(child);
 
             child.moveTo(px + 10, curY);
 
@@ -385,6 +384,16 @@ public class TertiaryPanelComponent extends UiContainer {
         if (trackHeight > 30 && ease > 0.20f) {
             this.scrollbar.draw(graphics, px + width - 5, itemStartY, trackHeight, mouseX, mouseY, panelAlpha, delta);
         }
+    }
+
+    private static int childFootprint(UiComponent child) {
+        if (child instanceof PanelItemComponent pic) {
+            return pic.getLayoutFootprint();
+        }
+        if (child instanceof DropdownPaneComponent dropdown) {
+            return dropdown.getLayoutFootprint();
+        }
+        return child.height() + 4;
     }
 
     public int getActualPanelX() {

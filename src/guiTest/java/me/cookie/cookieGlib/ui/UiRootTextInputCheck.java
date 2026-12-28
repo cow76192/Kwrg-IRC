@@ -1,5 +1,6 @@
 package me.cookie.cookieGlib.ui;
 
+import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
 import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
 import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
@@ -15,6 +16,7 @@ import net.minecraft.client.input.MouseButtonInfo;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -495,22 +497,29 @@ public final class UiRootTextInputCheck {
     private static void dropdownPaneToggleAndTextInputDeactivation() {
         FakeTextInputHost textInput = new FakeTextInputHost();
         UiRoot root = new UiRoot(textInput);
-        root.resize(240, 160);
+        root.resize(240, 260);
 
-        boolean[] expanded = {false};
-        AtomicInteger toggleCount = new AtomicInteger();
+        AtomicReference<String> selected = new AtomicReference<>("A");
+        AtomicInteger closedCallbacks = new AtomicInteger();
 
         UiContainer panel = new UiContainer(180, UiComponent.CONTENT);
         panel.moveTo(20, 20);
         TextInputPaneComponent textPane = new TextInputPaneComponent("搜索...", null);
+        DropdownPaneComponent[] dropdownHolder = new DropdownPaneComponent[1];
         DropdownPaneComponent dropdown = new DropdownPaneComponent(
-                () -> expanded[0] ? "已展开" : "点击展开",
-                () -> expanded[0],
-                () -> {
-                    expanded[0] = !expanded[0];
-                    toggleCount.incrementAndGet();
-                }
+                () -> "选项: " + selected.get(),
+                () -> List.of(
+                        new PanelItemComponent("A", () -> {
+                            selected.set("A");
+                            dropdownHolder[0].close();
+                        }),
+                        new PanelItemComponent("B", () -> {
+                            selected.set("B");
+                            dropdownHolder[0].close(closedCallbacks::incrementAndGet);
+                        })
+                )
         );
+        dropdownHolder[0] = dropdown;
         panel.child(textPane);
         panel.child(dropdown);
         root.child(panel);
@@ -519,15 +528,88 @@ public final class UiRootTextInputCheck {
         check(leftClick(root, textPane.x() + 20, textPane.y() + 12), "聚焦文本输入框应命中");
         check(textInput.enabled, "聚焦文本输入框应开启系统文本输入");
 
-        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "点击 DropdownPaneComponent 应命中");
-        check(toggleCount.get() == 1 && dropdown.isExpanded() && "已展开".equals(dropdown.getText()),
-                "DropdownPaneComponent 点击后应切换展开状态");
+        // 1. 点击头部展开：关闭文本输入，开始展开动画与箭头旋转动画
+        int collapsedFootprint = dropdown.getLayoutFootprint();
+        check(collapsedFootprint == DropdownPaneComponent.HEADER_HEIGHT + 4,
+                "收起态占位应为头部高度+间距: " + collapsedFootprint);
+        check(Math.abs(dropdown.getArrowAngleRadians()) < 1e-5f, "收起态箭头角度应为 0°");
+
+        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "点击 DropdownPaneComponent 头部应展开");
+        check(dropdown.isExpanded() && dropdown.getOptionItems().size() == 2,
+                "展开后应挂载 2 个选项行");
         check(!textInput.enabled && textInput.owner == null,
                 "点击 DropdownPaneComponent 必须关闭系统文本输入且不抢占文本焦点");
 
-        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "再次点击应折叠");
-        check(toggleCount.get() == 2 && !dropdown.isExpanded() && "点击展开".equals(dropdown.getText()),
-                "再次点击 DropdownPaneComponent 应折叠");
+        // 推进一半帧：箭头处于 (0°, 90°) 中间角，且高度正在增长
+        stepUpdate(dropdown, 1.5f);
+        float midOpenAngle = dropdown.getArrowAngleRadians();
+        int midOpenFootprint = dropdown.getLayoutFootprint();
+        check(midOpenAngle > 0.05f && midOpenAngle < (float) (Math.PI * 0.5) - 0.05f,
+                "展开过程中箭头应处于平滑旋转中间角: " + midOpenAngle);
+        check(midOpenFootprint > collapsedFootprint && midOpenFootprint < collapsedFootprint + PanelItemComponent.FULL_FOOTPRINT * 2,
+                "展开过程中高度应平滑递增: " + midOpenFootprint);
+
+        // 推进至完全展开：箭头到达 90°，高度到达完整展开高度
+        stepUpdate(dropdown, 4.0f);
+        check(Math.abs(dropdown.getArrowAngleRadians() - (float) (Math.PI * 0.5)) < 1e-4f,
+                "完全展开后箭头角度应为 90°: " + dropdown.getArrowAngleRadians());
+        int fullExpandedFootprint = dropdown.getLayoutFootprint();
+        check(fullExpandedFootprint == collapsedFootprint + PanelItemComponent.FULL_FOOTPRINT * 2,
+                "完全展开后占位应包含 2 个完整选项行: " + fullExpandedFootprint);
+
+        // 2. 点击第二个选项 B：触发原生收起动画与箭头回旋动画
+        PanelItemComponent itemB = dropdown.getOptionItems().get(1);
+        check(leftClick(root, itemB.x() + 20, itemB.y() + 12), "点击选项 B 应命中");
+        check("B".equals(selected.get()) && "选项: B".equals(dropdown.getText()), "点击选项后文本应更新");
+        check(!dropdown.isExpanded() && dropdown.isClosing(), "点击选项后应进入原生收起动画态");
+        check(closedCallbacks.get() == 0, "收起动画尚未完成前不应提前触发 afterClosed");
+
+        // 推进一半收起帧：高度正在回缩且箭头正向 0° 回旋
+        stepUpdate(dropdown, 1.5f);
+        float midCloseAngle = dropdown.getArrowAngleRadians();
+        int midCloseFootprint = dropdown.getLayoutFootprint();
+        check(midCloseAngle > 0.05f && midCloseAngle < (float) (Math.PI * 0.5) - 0.05f,
+                "收起过程中箭头应平滑旋回: " + midCloseAngle);
+        check(midCloseFootprint < fullExpandedFootprint && midCloseFootprint > collapsedFootprint,
+                "收起过程中高度应平滑回缩: " + midCloseFootprint);
+        check(dropdown.isClosing() && closedCallbacks.get() == 0, "收起未结束时仍处于 closing");
+
+        // 推进至收起结束：选项行卸载、高度无跳变回到收起态、箭头归零、afterClosed 触发
+        stepUpdate(dropdown, 4.0f);
+        check(!dropdown.isClosing() && dropdown.getOptionItems().isEmpty(),
+                "收起完成后应清空选项行");
+        check(dropdown.getLayoutFootprint() == collapsedFootprint,
+                "收起完成后占位应回到初始高度: " + dropdown.getLayoutFootprint());
+        check(Math.abs(dropdown.getArrowAngleRadians()) < 1e-4f,
+                "收起完成后箭头角度应回到 0°: " + dropdown.getArrowAngleRadians());
+        check(closedCallbacks.get() == 1, "收起完成后应触发一次 afterClosed 回调");
+
+        // 3. 收起中途再次点击头部重新展开：旧收起回调必须被取消，箭头平滑反转向 90°
+        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "再次展开");
+        stepUpdate(dropdown, 5.0f);
+        AtomicInteger cancelledClose = new AtomicInteger();
+        dropdown.close(cancelledClose::incrementAndGet);
+        stepUpdate(dropdown, 1.2f);
+        check(dropdown.isClosing(), "应处于收起中途");
+        float reversedFromAngle = dropdown.getArrowAngleRadians();
+        check(leftClick(root, dropdown.x() + 20, dropdown.y() + 12), "收起中途点击头部应立即打断并重新展开");
+        check(dropdown.isExpanded() && !dropdown.isClosing(), "打断收起后应处于展开态");
+        stepUpdate(dropdown, 5.0f);
+        check(cancelledClose.get() == 0, "被打断的旧收起回调不得再触发");
+        check(dropdown.getArrowAngleRadians() > reversedFromAngle
+                && Math.abs(dropdown.getArrowAngleRadians() - (float) (Math.PI * 0.5)) < 1e-4f,
+                "重新展开后箭头应从中间角平滑转回 90°");
+    }
+
+    private static void stepUpdate(UiComponent component, float delta) {
+        component.update(delta, 0, 0);
+        if (component instanceof UiContainer container) {
+            for (UiComponent child : container.snapshot()) {
+                if (child.parent == container) {
+                    stepUpdate(child, delta);
+                }
+            }
+        }
     }
 
     private static void tertiaryPanelCrossPaneUndoTimeline() {
