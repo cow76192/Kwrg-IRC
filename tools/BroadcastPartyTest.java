@@ -1720,6 +1720,148 @@ public final class BroadcastPartyTest {
         assert !host.busy();
     }
 
+    private void idleManualListDoesNotSwallowNextCommand() {
+        assert !party.busy();
+        assert !party.manualCommand("pl");
+        assert !party.manualCommand("party list");
+        assert !party.busy();
+    }
+
+    private void joinedOtherDuringCheckEmptyDiscardsStaleResult() {
+        // Host: JOIN -> /pl -> "You have joined [VIP] Eve's party!" -> stale EMPTY must NOT authorize p invite Alice
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add,
+                (t, b) -> msgs.add(t + " " + b), notes::add, true);
+
+        host.receive("Alice", parse(alice.message(JOIN)), true);
+        host.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        assert !host.onLine("You have joined [VIP] Eve's party!", "Host");
+        // Stale EMPTY from the earlier /pl is drained silently and ignored
+        assert host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : "Expected fresh /pl re-check, got: " + cmds;
+        cmds.clear();
+        msgs.clear();
+        host.onLine(BAR, "Host");
+        host.onLine("Party Members (2)", "Host");
+        host.onLine("Party Leader: [VIP] Eve ●", "Host");
+        host.onLine("Party Members: Host ●", "Host");
+        host.onLine(BAR, "Host");
+        assert msgs.equals(List.of("Alice " + alice.message(CLOSED))) : msgs;
+        assert !host.busy();
+
+        // Guest: request -> /pl -> "You have joined [VIP] Eve's party!" -> cancels cleanly without sending JOIN or CANCEL
+        party.request("Alice", LOBBY);
+        expect("pl");
+        messages.clear();
+        assert !line("You have joined [VIP] Eve's party!");
+        assert line(EMPTY);
+        assert messages.isEmpty() : messages;
+        assert !party.busy();
+    }
+
+    private void rejectedJoinTicketsRemembered() {
+        // Duplicate player ticket B gets FAILED; after A cancels, replaying B must still reply FAILED, while new ticket C queues
+        Ticket ticketA = new Ticket(LOBBY.id(), id());
+        Ticket ticketB = new Ticket(LOBBY.id(), id());
+        Ticket ticketC = new Ticket(LOBBY.id(), id());
+        receive("Alice", ticketA, JOIN);
+        assert messages.removeLast().equals("Alice " + ticketA.message(QUEUED));
+        receive("Alice", ticketB, JOIN);
+        assert messages.removeLast().equals("Alice " + ticketB.message(FAILED));
+        receive("Alice", ticketA, CANCEL);
+        messages.clear();
+        receive("Alice", ticketB, JOIN);
+        assert messages.equals(List.of("Alice " + ticketB.message(FAILED))) : messages;
+        tick(801);
+        expect();
+        assert !party.busy();
+
+        messages.clear();
+        receive("Alice", ticketC, JOIN);
+        assert messages.equals(List.of("Alice " + ticketC.message(QUEUED)));
+
+        // Full queue ticket gets FULL; once space frees up, replaying same ticket still gets FULL, while fresh ticket queues
+        var fullCase = new BroadcastPartyTest();
+        Ticket first = new Ticket(LOBBY.id(), id());
+        fullCase.receive("User0", first, JOIN);
+        for (int i = 1; i < 16; i++) {
+            fullCase.receive("User" + i, new Ticket(LOBBY.id(), id()), JOIN);
+        }
+        fullCase.receive("Eve", fullCase.eve, JOIN);
+        assert fullCase.messages.getLast().equals("Eve " + fullCase.eve.message(FULL));
+        fullCase.receive("User0", first, CANCEL);
+        fullCase.messages.clear();
+        fullCase.receive("Eve", fullCase.eve, JOIN);
+        assert fullCase.messages.equals(List.of("Eve " + fullCase.eve.message(FULL))) : fullCase.messages;
+        Ticket eveFresh = new Ticket(LOBBY.id(), id());
+        fullCase.messages.clear();
+        fullCase.receive("Eve", eveFresh, JOIN);
+        assert fullCase.messages.equals(List.of("Eve " + eveFresh.message(QUEUED)));
+    }
+
+    private void targetedInviteFailurePreservesOtherListingQueue() {
+        // Alice (listing A) is offline during invite; Eve (listing B) stays queued and gets invited after empty re-check
+        long[] clock = {1L};
+        List<String> cmds = new ArrayList<>();
+        List<String> msgs = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        BroadcastParty host = new BroadcastParty(() -> clock[0], cmds::add,
+                (t, b) -> msgs.add(t + " " + b), notes::add, true);
+
+        host.receive("Alice", parse(alice.message(JOIN)), true);
+        host.deliveryResult("Alice", parse(alice.message(QUEUED)), true);
+        clock[0] += 801;
+        host.tick("mini1");
+        host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl", "p invite Alice")) : cmds;
+        cmds.clear();
+
+        Ticket listingB = new Ticket(id(), id());
+        host.receive("Eve", parse(listingB.message(JOIN)), true);
+        host.deliveryResult("Eve", parse(listingB.message(QUEUED)), true);
+        msgs.clear();
+
+        assert host.onLine("Alice is offline!", "Host");
+        assert msgs.contains("Alice " + alice.message(FAILED)) : msgs;
+        assert !msgs.contains("Eve " + listingB.message(CLOSED)) : "Cleared unrelated listing B queue: " + msgs;
+
+        clock[0] += 801;
+        host.tick("mini1");
+        assert cmds.equals(List.of("pl")) : cmds;
+        cmds.clear();
+        host.onLine(EMPTY, "Host");
+        clock[0] += 1;
+        host.tick("mini1");
+        assert cmds.equals(List.of("p invite Eve")) : cmds;
+    }
+
+    private void manualListTimeoutWithBufferedInviteAbortsCleanly() {
+        // Guest in WAIT_INVITE receives Alice's invite during a manual /pl that times out with no reply -> cancels cleanly instead of hanging
+        Ticket gt = request();
+        receive("Alice", gt, QUEUED);
+        messages.clear();
+        assert !party.manualCommand("pl");
+        assert line("[MVP+] Alice has invited you to join their party!");
+        expect();
+        tick(4_100);
+        expect();
+        assert messages.equals(List.of("Alice " + gt.message(CANCEL))) : messages;
+        assert notices.getLast().contains("查询超时") : notices;
+        tick(4_001);
+        assert !party.busy();
+    }
+
     public static void main(String[] args) {
         if (!BroadcastPartyTest.class.desiredAssertionStatus()) throw new AssertionError("Assertions required");
         new BroadcastPartyTest().protocol();
@@ -1774,6 +1916,11 @@ public final class BroadcastPartyTest {
         new BroadcastPartyTest().manualRosterMarksBatchMemberJoined();
         new BroadcastPartyTest().activeCancelPreservesOtherListingQueue();
         new BroadcastPartyTest().secondManualListClearsPendingDeferredPl();
+        new BroadcastPartyTest().idleManualListDoesNotSwallowNextCommand();
+        new BroadcastPartyTest().joinedOtherDuringCheckEmptyDiscardsStaleResult();
+        new BroadcastPartyTest().rejectedJoinTicketsRemembered();
+        new BroadcastPartyTest().targetedInviteFailurePreservesOtherListingQueue();
+        new BroadcastPartyTest().manualListTimeoutWithBufferedInviteAbortsCleanly();
         System.out.println("BroadcastParty checks passed");
     }
 }

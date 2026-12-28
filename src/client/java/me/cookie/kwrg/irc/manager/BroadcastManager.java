@@ -120,11 +120,18 @@ public final class BroadcastManager {
             for (String area : List.copyOf(ANNOUNCED.keySet())) close(area);
             clearLobbyState(island, server);
         }
-        if (now >= nextRefresh) {
-            nextRefresh = now + REFRESH_INTERVAL_MS;
-            ScoreboardLines.refresh();
-            TabLines.refresh();
+        if (needsSnapshot(island)) {
+            if (now >= nextRefresh) {
+                nextRefresh = now + REFRESH_INTERVAL_MS;
+                ScoreboardLines.refresh();
+                TabLines.refresh();
+                CACHED_PAYLOADS.clear();
+            }
+        } else if (nextRefresh != 0L || !CACHED_PAYLOADS.isEmpty()) {
+            nextRefresh = 0L;
             CACHED_PAYLOADS.clear();
+            ScoreboardLines.clear();
+            TabLines.clear();
         }
 
         for (String area : AREAS) {
@@ -171,6 +178,14 @@ public final class BroadcastManager {
         String payload = areaPayload(area, server);
         CACHED_PAYLOADS.put(area, payload);
         return payload;
+    }
+
+    static boolean needsSnapshot(String island) {
+        if (!BroadcastModule.CONFIG.get().broadcastEnabled) return false;
+        for (String area : AREAS) {
+            if (areaIsland(area).equals(island) && areaEnabled(area)) return true;
+        }
+        return false;
     }
 
     private static boolean isAreaActive(String area, String server) {
@@ -283,11 +298,15 @@ public final class BroadcastManager {
     }
 
     private static String mineshaftPayload(String server) {
-        Shaft shaft = detectShaft();
-        if (shaft == null && mineshaftWaitTicks < MINESHAFT_WAIT_TICKS) return null;
+        return mineshaftPayload(server, ScoreboardLines.raw(), ScoreboardLines.plain(), TabLines.all(), mineshaftWaitTicks);
+    }
+
+    static String mineshaftPayload(String server, List<String> raw, List<String> plain, List<String> tab, int waitTicks) {
+        Shaft shaft = detectShaft(raw, plain, tab);
+        if (shaft == null && waitTicks < MINESHAFT_WAIT_TICKS) return null;
         String title = shaft == null ? "UNKNOWN" : shaft.display().toUpperCase(Locale.ROOT);
         String color = shaft == null ? "\u00a78" : shaft.color();
-        return renderPayload(AREA_MINESHAFT, title, color, server, corpseSummary());
+        return renderPayload(AREA_MINESHAFT, title, color, server, corpseSummary(tab));
     }
 
     private static String volcanoPayload(String server) {
@@ -313,24 +332,42 @@ public final class BroadcastManager {
         return "\u00a77[" + kind.toUpperCase(Locale.ROOT) + "] closed \u00a78@ \u00a77" + server;
     }
 
-    private static Shaft detectShaft() {
-        List<String> raw = ScoreboardLines.raw();
-        List<String> tab = TabLines.all();
+    private static Shaft detectShaft(List<String> raw, List<String> plain, List<String> tab) {
         for (Shaft shaft : SHAFTS) {
             if (containsLine(raw, shaft.id()) || containsLine(tab, shaft.id())) return shaft;
         }
-        List<String> plain = ScoreboardLines.plain();
         for (Shaft shaft : SHAFTS) {
-            if (containsLine(plain, shaft.display()) || containsLine(tab, shaft.display())) return shaft;
+            if (containsShaftDisplay(plain, shaft.display()) || containsShaftDisplay(tab, shaft.display())) return shaft;
         }
         return null;
     }
 
-    private static String corpseSummary() {
+    private static boolean containsShaftDisplay(List<String> lines, String display) {
+        for (String line : lines) {
+            if (isShaftDisplayLine(line) && line.contains(display)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isShaftDisplayLine(String line) {
+        if (line == null) return false;
+        String trimmed = line.strip();
+        if (trimmed.isEmpty()) return false;
+        if (trimmed.contains("Lapis:") || trimmed.contains("Tungsten:")
+                || trimmed.contains("Umber:") || trimmed.contains("Vanguard:")) return false;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        return trimmed.startsWith("⏣")
+                || lower.startsWith("area:")
+                || lower.startsWith("shaft:")
+                || lower.startsWith("type:")
+                || lower.contains("mineshaft");
+    }
+
+    private static String corpseSummary(List<String> tab) {
         int lapis = 0;
         int tungsten = 0;
         int umber = 0;
-        for (String line : TabLines.all()) {
+        for (String line : tab) {
             if (line.contains("Lapis:")) lapis++;
             else if (line.contains("Tungsten:")) tungsten++;
             else if (line.contains("Umber:")) umber++;
@@ -397,8 +434,15 @@ public final class BroadcastManager {
     }
 
     private static void expire(long now) {
-        ACTIVE.entrySet().removeIf(entry -> now - entry.getValue().posted() > ACTIVE_TTL_MS);
         RETIRED.values().removeIf(expiresAt -> now >= expiresAt);
+        for (var it = ACTIVE.entrySet().iterator(); it.hasNext(); ) {
+            var entry = it.next();
+            if (now - entry.getValue().posted() > ACTIVE_TTL_MS) {
+                String user = entry.getKey().substring(0, entry.getKey().indexOf('/'));
+                retire(user, entry.getValue().listing().id(), now);
+                it.remove();
+            }
+        }
     }
 
     private static void retire(String username, String id, long now) {
@@ -542,6 +586,7 @@ public final class BroadcastManager {
     }
 
     public static boolean onCommand(String value) {
+        if (!PARTY.busy() && SkyblockLocation.server().isBlank()) return false;
         return PARTY.manualCommand(value);
     }
 

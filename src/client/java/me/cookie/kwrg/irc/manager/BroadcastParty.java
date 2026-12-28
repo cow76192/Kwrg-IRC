@@ -301,6 +301,7 @@ final class BroadcastParty {
                 }
                 return true;
             }
+            if (!busy()) return false;
             pendingManualList = false;
             hideFooterUntil = 0;
             query = new PartyListQuery(clock.getAsLong(), true);
@@ -423,9 +424,11 @@ final class BroadcastParty {
                         existing.liveQueued++;
                         reply(peer, QUEUED);
                     } else {
+                        rememberHandled(peer, FAILED, now);
                         reply(peer, FAILED);
                     }
                 } else if (queue.size() >= 16) {
+                    rememberHandled(peer, FULL, now);
                     reply(peer, FULL);
                 } else {
                     if (queue.isEmpty()) {
@@ -592,11 +595,14 @@ final class BroadcastParty {
         query = null;
         quietUntil = now + 4_000;
         if (check != Check.MANUAL) abort("队伍查询超时，未执行后续操作，请检查队伍");
-        else if (expired != null) onIncompleteManualQuery(expired);
+        else if (expired != null) onIncompleteManualQuery(expired, "队伍查询超时，未执行后续操作，请检查队伍");
     }
 
     private void revokeEmptyAssumption(String guestAbortReason) {
-        if (phase == Phase.INVITING && batch.isEmpty()) {
+        if (phase == Phase.CHECK_EMPTY) {
+            if (guest != null) abort(guestAbortReason);
+            else finish();
+        } else if (phase == Phase.INVITING && batch.isEmpty()) {
             phase = Phase.IDLE;
             nextAction = 0;
         } else if (guest != null && (phase == Phase.WAIT_ACK || phase == Phase.WAIT_INVITE)) {
@@ -604,9 +610,15 @@ final class BroadcastParty {
         }
     }
 
-    private void onIncompleteManualQuery(PartyListQuery current) {
-        pendingInviteUntil = 0;
-        if (current.hasNonEmptyHeader()) revokeEmptyAssumption("队伍名单不完整，已停止自动组队");
+    private void onIncompleteManualQuery(PartyListQuery current, String reason) {
+        if (current.hasNonEmptyHeader()) {
+            pendingInviteUntil = 0;
+            revokeEmptyAssumption(reason);
+        } else if (guest != null && clock.getAsLong() < pendingInviteUntil) {
+            abort(reason);
+        } else {
+            pendingInviteUntil = 0;
+        }
     }
 
     private boolean validateBatchRoster(PartyListQuery list, String self) {
@@ -787,7 +799,7 @@ final class BroadcastParty {
                 if (result == PartyListQuery.Result.INVALID) {
                     quietUntil = now + 4_000;
                     if (check != Check.MANUAL) abort("队伍名单不完整，已停止自动组队");
-                    else onIncompleteManualQuery(current);
+                    else onIncompleteManualQuery(current, "队伍名单不完整，已停止自动组队");
                     return false;
                 }
                 boolean empty = result == PartyListQuery.Result.EMPTY;
@@ -904,25 +916,30 @@ final class BroadcastParty {
                 pendingInviteUntil = 0;
                 return true;
             }
-            return (hostInvite || guestInvite) && failInvite();
+            return (hostInvite || guestInvite) && failInvite(hostInvite);
         }
-        if ((hostInvite && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches())
-                || (guestInvite && GUEST_UNNAMED_INVITE_FAILED.matcher(line).matches())) {
-            return failInvite();
+        if (hostInvite && HOST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
+            return failInvite(true);
+        }
+        if (guestInvite && GUEST_UNNAMED_INVITE_FAILED.matcher(line).matches()) {
+            return failInvite(false);
         }
         return false;
     }
 
     private boolean abortInviteIfTarget(String target, boolean checkHost, boolean checkGuest) {
-        if ((checkHost && batch.containsKey(key(target)))
-                || (checkGuest && guest != null && guest.player.equalsIgnoreCase(target))) {
-            return failInvite();
+        if (checkHost && batch.containsKey(key(target))) {
+            return failInvite(true);
+        }
+        if (checkGuest && guest != null && guest.player.equalsIgnoreCase(target)) {
+            return failInvite(false);
         }
         return false;
     }
 
-    private boolean failInvite() {
-        abort("邀请或入队失败，请检查队伍状态");
+    private boolean failInvite(boolean hostOnly) {
+        if (hostOnly) abortBatch("邀请或入队失败，请检查队伍状态");
+        else abort("邀请或入队失败，请检查队伍状态");
         return true;
     }
 }

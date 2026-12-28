@@ -16,6 +16,10 @@ public final class BroadcastManagerTest {
         testRepublishSameAreaClosesPreviousListing();
         testReplayedOldListingDoesNotCancelNewerRequest();
         testQueuedDeliveryFailedThroughManager();
+        testMineshaftIgnoresCorpseLines();
+        testIdleCommandNotSwallowed();
+        testExpiredListingRetiredAgainstReplay();
+        testSnapshotOnlyWhenAreaBroadcastEnabled();
     }
 
     private static void testPublishConfirmationAndBackoff() {
@@ -232,5 +236,89 @@ public final class BroadcastManagerTest {
         party.tick("mini1");
         assert cmds.isEmpty() : "Expected no commands after server QUEUED failure: " + cmds;
         assert !party.busy();
+    }
+
+    private static void testMineshaftIgnoresCorpseLines() {
+        List<String> corpsesOnly = List.of(
+                "Umber: NOT LOOTED",
+                "Tungsten: NOT LOOTED",
+                "Lapis: NOT LOOTED",
+                "Vanguard: NOT LOOTED"
+        );
+        // Corpse lines alone must NOT trigger an early UMBER/TUNGSTEN/VANGUARD broadcast at tick 0
+        assert BroadcastManager.mineshaftPayload("mini1", List.of(), List.of(), corpsesOnly, 0) == null;
+
+        // Real shaft ID on scoreboard matches immediately with corpse summary intact
+        String withId = BroadcastManager.mineshaftPayload(
+                "mini1", List.of("07/26/25 m123A TOPA_1"), List.of("07/26/25 m123A TOPA_1"), corpsesOnly, 0);
+        assert withId != null && withId.contains("TOPAZ 1")
+                && withId.contains("Lapis×1 Tungsten×1 Umber×1") : withId;
+
+        // Explicit shaft location line still matches display name
+        String withLocation = BroadcastManager.mineshaftPayload(
+                "mini1", List.of(), List.of("⏣ Umber Mineshaft"), corpsesOnly, 0);
+        assert withLocation != null && withLocation.contains("UMBER") : withLocation;
+
+        // After 100 ticks with only corpse lines, falls back to UNKNOWN
+        String fallback = BroadcastManager.mineshaftPayload("mini1", List.of(), List.of(), corpsesOnly, 100);
+        assert fallback != null && fallback.contains("UNKNOWN") : fallback;
+    }
+
+    private static void testIdleCommandNotSwallowed() {
+        BroadcastManager.reset();
+        assert !BroadcastManager.onCommand("pl");
+        assert !BroadcastManager.onCommand("party list");
+    }
+
+    private static void testExpiredListingRetiredAgainstReplay() {
+        BroadcastManager.reset();
+        long[] clock = {1L};
+        List<String> notices = new ArrayList<>();
+        BroadcastParty party = new BroadcastParty(() -> clock[0], cmd -> { }, (t, m) -> { }, notices::add);
+
+        Listing mini1 = new Listing("TEST", "mini1", "1111111111111111", false);
+        Listing mini2 = new Listing("TEST", "mini2", "2222222222222222", false);
+        assert BroadcastManager.recordAdvertisement(mini1, "Alice", 1L, party);
+
+        // At 900_002ms (> 15m TTL), mini1 expires naturally and mini2 becomes active
+        assert BroadcastManager.recordAdvertisement(mini2, "Alice", 900_002L, party);
+        clock[0] = 900_002L;
+        party.request("Alice", mini2);
+        assert party.onLine("You are not currently in a party.", "Host");
+        assert party.isGuest();
+        notices.clear();
+
+        // 1ms later, a replayed copy of naturally-expired mini1 must be rejected and must not cancel mini2
+        assert !BroadcastManager.recordAdvertisement(mini1, "Alice", 900_003L, party);
+        assert party.isGuest() : "Replayed expired listing cancelled active request for mini2";
+        assert notices.isEmpty() : notices;
+        assert BroadcastManager.resolveActive("Alice", null, 900_003L).equals(mini2);
+        assert BroadcastManager.resolveActive("Alice", mini2.id(), 900_003L).equals(mini2);
+        assert BroadcastManager.resolveActive("Alice", mini1.id(), 900_003L) == null;
+    }
+
+    private static void testSnapshotOnlyWhenAreaBroadcastEnabled() {
+        var cfg = me.cookie.kwrg.module.modules.play.BroadcastModule.CONFIG.get();
+        boolean prevEnabled = cfg.broadcastEnabled;
+        boolean prevMineshaft = cfg.broadcastMineshaft;
+        boolean prevVolcano = cfg.broadcastVolcano;
+        try {
+            cfg.broadcastEnabled = false;
+            cfg.broadcastMineshaft = true;
+            cfg.broadcastVolcano = true;
+            assert !BroadcastManager.needsSnapshot("mineshaft");
+            assert !BroadcastManager.needsSnapshot("crimson_isle");
+
+            cfg.broadcastEnabled = true;
+            cfg.broadcastMineshaft = true;
+            cfg.broadcastVolcano = false;
+            assert BroadcastManager.needsSnapshot("mineshaft");
+            assert !BroadcastManager.needsSnapshot("crimson_isle");
+            assert !BroadcastManager.needsSnapshot("hub");
+        } finally {
+            cfg.broadcastEnabled = prevEnabled;
+            cfg.broadcastMineshaft = prevMineshaft;
+            cfg.broadcastVolcano = prevVolcano;
+        }
     }
 }
