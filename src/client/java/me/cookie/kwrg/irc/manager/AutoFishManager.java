@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -123,48 +124,34 @@ public final class AutoFishManager {
         return AutoFishModule.CONFIG.get().autoFishMaxReelDelay;
     }
 
-    public static void saveCastDelayRange(int minMs, int maxMs) {
+    public static void setCastDelayRange(int minMs, int maxMs, boolean immediate) {
         int clampedMin = Math.clamp(Math.min(minMs, maxMs),
                 AutoFishModule.MIN_CAST_DELAY_BOUND, AutoFishModule.MAX_CAST_DELAY_BOUND);
         int clampedMax = Math.clamp(Math.max(minMs, maxMs),
                 AutoFishModule.MIN_CAST_DELAY_BOUND, AutoFishModule.MAX_CAST_DELAY_BOUND);
-        AutoFishModule.CONFIG.update(settings -> {
+        updateSettings(immediate, settings -> {
             settings.autoFishMinCastDelay = clampedMin;
             settings.autoFishMaxCastDelay = clampedMax;
         });
     }
 
-    public static void saveCastDelayRangeDelayed(int minMs, int maxMs) {
-        int clampedMin = Math.clamp(Math.min(minMs, maxMs),
-                AutoFishModule.MIN_CAST_DELAY_BOUND, AutoFishModule.MAX_CAST_DELAY_BOUND);
-        int clampedMax = Math.clamp(Math.max(minMs, maxMs),
-                AutoFishModule.MIN_CAST_DELAY_BOUND, AutoFishModule.MAX_CAST_DELAY_BOUND);
-        AutoFishModule.CONFIG.updateDelayed(400L, settings -> {
-            settings.autoFishMinCastDelay = clampedMin;
-            settings.autoFishMaxCastDelay = clampedMax;
-        });
-    }
-
-    public static void saveReelDelayRange(int minMs, int maxMs) {
+    public static void setReelDelayRange(int minMs, int maxMs, boolean immediate) {
         int clampedMin = Math.clamp(Math.min(minMs, maxMs),
                 AutoFishModule.MIN_REEL_DELAY_BOUND, AutoFishModule.MAX_REEL_DELAY_BOUND);
         int clampedMax = Math.clamp(Math.max(minMs, maxMs),
                 AutoFishModule.MIN_REEL_DELAY_BOUND, AutoFishModule.MAX_REEL_DELAY_BOUND);
-        AutoFishModule.CONFIG.update(settings -> {
+        updateSettings(immediate, settings -> {
             settings.autoFishMinReelDelay = clampedMin;
             settings.autoFishMaxReelDelay = clampedMax;
         });
     }
 
-    public static void saveReelDelayRangeDelayed(int minMs, int maxMs) {
-        int clampedMin = Math.clamp(Math.min(minMs, maxMs),
-                AutoFishModule.MIN_REEL_DELAY_BOUND, AutoFishModule.MAX_REEL_DELAY_BOUND);
-        int clampedMax = Math.clamp(Math.max(minMs, maxMs),
-                AutoFishModule.MIN_REEL_DELAY_BOUND, AutoFishModule.MAX_REEL_DELAY_BOUND);
-        AutoFishModule.CONFIG.updateDelayed(400L, settings -> {
-            settings.autoFishMinReelDelay = clampedMin;
-            settings.autoFishMaxReelDelay = clampedMax;
-        });
+    private static void updateSettings(boolean immediate, Consumer<AutoFishModule.Settings> change) {
+        if (immediate) {
+            AutoFishModule.CONFIG.update(change);
+        } else {
+            AutoFishModule.CONFIG.updateDelayed(400L, change);
+        }
     }
 
     public static void resetState() {

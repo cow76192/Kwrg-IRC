@@ -1,27 +1,33 @@
 package me.cookie.kwrg.gui.component.pane;
 
 import me.cookie.kwrg.gui.component.BaseGuiComponent;
+import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.UndoablePane;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.RenderUtil;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
-public class SliderPaneComponent extends BaseGuiComponent {
+public class SliderPaneComponent extends BaseGuiComponent implements UndoablePane {
 
     private static final int COMPONENT_HEIGHT = 36;
     private static final int PADDING_X = 10;
     private static final float CARD_RADIUS = 7.0f;
+    private static final int MAX_UNDO_HISTORY = 64;
 
     // 动画速率与参数
     private static final float HOVER_ANIM_SPEED = 6.5f;
@@ -42,9 +48,15 @@ public class SliderPaneComponent extends BaseGuiComponent {
     private Runnable customDelayedSave = null;
 
     // 拖拽与点击状态
+    private boolean focused = false;
     private boolean dragging = false;
     private boolean isDraggingMotion = false;
     private double mouseDownX = 0.0;
+    private float dragStartValue = Float.NaN;
+    private boolean dragRecorded = false;
+
+    private final Deque<Float> undoStack = new ArrayDeque<>();
+    private final Deque<Float> redoStack = new ArrayDeque<>();
 
     // 进度与过渡动画状态
     private float visualProgress = Float.NaN;
@@ -156,17 +168,89 @@ public class SliderPaneComponent extends BaseGuiComponent {
     }
 
     public void resetToDefault() {
+        float before = currentActualValue();
         float defVal = quantize(defaultValue);
+        if (Math.abs(defVal - before) > 1e-5f) {
+            recordUndoValue(before);
+        }
+        applyValueWithGlide(defVal);
+    }
+
+    private void applyValueWithGlide(float targetValue) {
+        float clamped = quantize(targetValue);
         if (Float.isNaN(visualProgress)) {
             visualProgress = normalize(currentActualValue());
         }
         clickAnimFrom = visualProgress;
-        clickAnimTo = normalize(defVal);
+        clickAnimTo = normalize(clamped);
         clickAnimStartMs = System.currentTimeMillis();
         clickAnimating = true;
 
-        setter.accept(defVal);
+        setter.accept(clamped);
         triggerDelayedSave();
+    }
+
+    private void recordUndoValue(float previousValue) {
+        undoStack.push(previousValue);
+        while (undoStack.size() > MAX_UNDO_HISTORY) {
+            undoStack.removeLast();
+        }
+        redoStack.clear();
+        TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+        if (owner != null) {
+            owner.recordPaneEdit(this);
+        }
+    }
+
+    @Override
+    public boolean canUndo() {
+        return !undoStack.isEmpty();
+    }
+
+    @Override
+    public boolean canRedo() {
+        return !redoStack.isEmpty();
+    }
+
+    @Override
+    public boolean undo() {
+        if (undoStack.isEmpty()) {
+            return false;
+        }
+        float current = currentActualValue();
+        float prev = undoStack.pop();
+        redoStack.push(current);
+        applyValueWithGlide(prev);
+        return true;
+    }
+
+    @Override
+    public boolean redo() {
+        if (redoStack.isEmpty()) {
+            return false;
+        }
+        float current = currentActualValue();
+        float next = redoStack.pop();
+        undoStack.push(current);
+        applyValueWithGlide(next);
+        return true;
+    }
+
+    private void finishDrag() {
+        if (dragRecorded && !Float.isNaN(dragStartValue)
+                && Math.abs(currentActualValue() - dragStartValue) <= 1e-5f
+                && !undoStack.isEmpty()
+                && Math.abs(undoStack.peekFirst() - dragStartValue) <= 1e-5f) {
+            undoStack.pop();
+            TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+            if (owner != null) {
+                owner.discardLastPaneEdit(this);
+            }
+        }
+        dragging = false;
+        isDraggingMotion = false;
+        dragRecorded = false;
+        dragStartValue = Float.NaN;
     }
 
     private void triggerDelayedSave() {
@@ -178,14 +262,53 @@ public class SliderPaneComponent extends BaseGuiComponent {
     }
 
     private static boolean isGlfwLeftMouseDown() {
-        var window = Minecraft.getInstance().getWindow();
-        if (window == null) return false;
-        return GLFW.glfwGetMouseButton(window.handle(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.getWindow() == null) return false;
+        return GLFW.glfwGetMouseButton(client.getWindow().handle(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
     }
 
     @Override
     public boolean canFocus(FocusSource source) {
         return true;
+    }
+
+    @Override
+    public void onFocusGained(FocusSource source) {
+        this.focused = true;
+    }
+
+    @Override
+    public void onFocusLost() {
+        this.focused = false;
+        if (this.dragging) {
+            finishDrag();
+            triggerDelayedSave();
+        }
+    }
+
+    @Override
+    public boolean onKeyPress(KeyEvent input) {
+        if (!this.focused || !input.hasControlDown()) {
+            return false;
+        }
+        boolean shift = input.hasShiftDown();
+        if (!shift && input.key() == GLFW.GLFW_KEY_Z) {
+            if (undo()) {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+                if (owner != null) owner.syncDirectPaneUndo(this);
+                return true;
+            }
+            return false;
+        }
+        if (input.key() == GLFW.GLFW_KEY_Y || (shift && input.key() == GLFW.GLFW_KEY_Z)) {
+            if (redo()) {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+                if (owner != null) owner.syncDirectPaneRedo(this);
+                return true;
+            }
+            return false;
+        }
+        return false;
     }
 
     @Override
@@ -206,8 +329,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
                     applyDragAt(mouseX, trackX, trackW);
                 }
             } else {
-                dragging = false;
-                isDraggingMotion = false;
+                finishDrag();
                 triggerDelayedSave();
             }
         }
@@ -364,6 +486,8 @@ public class SliderPaneComponent extends BaseGuiComponent {
             this.dragging = true;
             this.isDraggingMotion = false;
             this.mouseDownX = globalX;
+            this.dragStartValue = currentActualValue();
+            this.dragRecorded = false;
             applyClickAt(globalX, trackX, trackW);
             return true;
         } else if (click.button() == 1) {
@@ -399,8 +523,7 @@ public class SliderPaneComponent extends BaseGuiComponent {
                 this.isDraggingMotion = true;
                 applyDragAt(globalX, trackX, trackW);
             }
-            this.dragging = false;
-            this.isDraggingMotion = false;
+            finishDrag();
             triggerDelayedSave();
             return true;
         }
@@ -408,12 +531,13 @@ public class SliderPaneComponent extends BaseGuiComponent {
     }
 
     private void applyClickAt(double mouseX, float trackX, float trackW) {
+        float before = currentActualValue();
         float ratio = Mth.clamp((float) ((mouseX - trackX) / trackW), 0.0f, 1.0f);
         float newValue = quantize(min + ratio * (max - min));
         float newProgress = normalize(newValue);
 
         if (Float.isNaN(visualProgress)) {
-            visualProgress = normalize(currentActualValue());
+            visualProgress = normalize(before);
         }
 
         clickAnimFrom = visualProgress;
@@ -421,8 +545,14 @@ public class SliderPaneComponent extends BaseGuiComponent {
         clickAnimStartMs = System.currentTimeMillis();
         clickAnimating = true;
 
-        setter.accept(newValue);
-        triggerDelayedSave();
+        if (Math.abs(newValue - before) > 1e-5f) {
+            if (!dragRecorded && !Float.isNaN(dragStartValue)) {
+                recordUndoValue(dragStartValue);
+                dragRecorded = true;
+            }
+            setter.accept(newValue);
+            triggerDelayedSave();
+        }
     }
 
     private void applyDragAt(double mouseX, float trackX, float trackW) {
@@ -431,6 +561,10 @@ public class SliderPaneComponent extends BaseGuiComponent {
         clickAnimating = false;
 
         if (Math.abs(newValue - currentActualValue()) > 1e-5f) {
+            if (!dragRecorded && !Float.isNaN(dragStartValue)) {
+                recordUndoValue(dragStartValue);
+                dragRecorded = true;
+            }
             setter.accept(newValue);
             triggerDelayedSave();
         }

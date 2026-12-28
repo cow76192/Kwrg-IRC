@@ -60,50 +60,53 @@ public class AutoFishModule extends Module {
 
     @Override
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
-        renderUI(panel);
-    }
-
-    private void renderUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(TextInfoPaneComponent.header("延迟配置 (Enter 保存 / 左右拖拽调节)"));
-
-        // 配置项 1：单个 SlotInputPaneComponent 指定抛竿最小~最大延迟范围
-        SlotInputPaneComponent castDelaySlot = new SlotInputPaneComponent(
+        panel.child(TextInfoPaneComponent.header("延迟配置 (自动保存 / 左右拖拽 / Ctrl+Z 撤销)"));
+        panel.child(delayRangePane(
                 "抛竿延迟",
                 AutoFishManager.getMinCastDelayMs(),
                 AutoFishManager.getMaxCastDelayMs(),
                 MIN_CAST_DELAY_BOUND,
                 MAX_CAST_DELAY_BOUND,
-                "ms",
-                (minMs, maxMs) -> {
-                    AutoFishManager.saveCastDelayRange(minMs, maxMs);
-                    ChatNotifier.send("§a[AutoFish] 已更新抛竿延迟 | "
-                            + AutoFishManager.getMinCastDelayMs() + " ~ "
-                            + AutoFishManager.getMaxCastDelayMs() + "ms", NotificationType.SUCCESS);
-                    renderUI(panel);
-                },
-                AutoFishManager::saveCastDelayRangeDelayed
-        ).dragStep(10.0).dragSensitivity(3.0);
-        panel.child(castDelaySlot);
-
-        // 配置项 2：单个 SlotInputPaneComponent 指定上钩后最小~最大收杆延迟范围
-        SlotInputPaneComponent reelDelaySlot = new SlotInputPaneComponent(
+                AutoFishManager::setCastDelayRange
+        ));
+        panel.child(delayRangePane(
                 "收杆延迟",
                 AutoFishManager.getMinReelDelayMs(),
                 AutoFishManager.getMaxReelDelayMs(),
                 MIN_REEL_DELAY_BOUND,
                 MAX_REEL_DELAY_BOUND,
+                AutoFishManager::setReelDelayRange
+        ));
+    }
+
+    @FunctionalInterface
+    private interface DelayRangeSaver {
+        void save(int minMs, int maxMs, boolean immediate);
+    }
+
+    private static SlotInputPaneComponent delayRangePane(
+            String label,
+            int minValue,
+            int maxValue,
+            int minBound,
+            int maxBound,
+            DelayRangeSaver saver
+    ) {
+        return new SlotInputPaneComponent(
+                label,
+                minValue,
+                maxValue,
+                minBound,
+                maxBound,
                 "ms",
                 (minMs, maxMs) -> {
-                    AutoFishManager.saveReelDelayRange(minMs, maxMs);
-                    ChatNotifier.send("§a[AutoFish] 已更新收杆延迟 | "
-                            + AutoFishManager.getMinReelDelayMs() + " ~ "
-                            + AutoFishManager.getMaxReelDelayMs() + "ms", NotificationType.SUCCESS);
-                    renderUI(panel);
+                    saver.save(minMs, maxMs, true);
+                    ChatNotifier.send("§a[AutoFish] 已更新" + label + " | " + minMs + " ~ " + maxMs + "ms",
+                            NotificationType.SUCCESS);
                 },
-                AutoFishManager::saveReelDelayRangeDelayed
+                (minMs, maxMs) -> saver.save(minMs, maxMs, false)
         ).dragStep(10.0).dragSensitivity(3.0);
-        panel.child(reelDelaySlot);
     }
 }

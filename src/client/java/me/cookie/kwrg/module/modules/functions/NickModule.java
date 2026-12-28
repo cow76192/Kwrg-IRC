@@ -94,7 +94,7 @@ public class NickModule extends Module {
                         ChatNotifier.send("§a[Nick] 昵称已更新: §f" + clean, NotificationType.SUCCESS);
                     }
                 },
-                "Enter保存"
+                "自动保存"
         );
 
         if (!NickManager.getCustomNick().isEmpty()) {
@@ -105,66 +105,134 @@ public class NickModule extends Module {
 
         panel.child(TextInfoPaneComponent.header("§eHypixel Rank 预设"));
 
+        PanelItemComponent[] lastRankHolder = new PanelItemComponent[1];
         for (HypixelRank r : HypixelRank.values()) {
             String title = r.getDisplayName();
-            panel.child(new PanelItemComponent(
+            PanelItemComponent rankRow = new PanelItemComponent(
                     title,
-                    PanelItemComponent.ItemType.TRIGGER,
+                    PanelItemComponent.ItemType.TOGGLE,
                     (item, click) -> {
-                        NickManager.setRank(r);
+                        HypixelRank prevRank = NickManager.getRank();
+                        Runnable applyNext = () -> {
+                            NickManager.setRank(r);
+                            rebuildRankColorSections(panel, lastRankHolder[0], inputPane);
+                        };
+                        Runnable restorePrev = () -> {
+                            NickManager.setRank(prevRank);
+                            rebuildRankColorSections(panel, lastRankHolder[0], inputPane);
+                        };
+                        applyNext.run();
+                        if (prevRank != r) {
+                            panel.recordCustomAction(restorePrev, applyNext);
+                        }
                         ChatNotifier.send("§a[Nick] 已应用 Rank: §f" + r.getDisplayName(), NotificationType.SUCCESS);
-                        buildTertiaryUI(panel);
                     },
-                    item -> {}
-            ));
+                    null,
+                    () -> NickManager.getRank() == r
+            );
+            lastRankHolder[0] = rankRow;
+            panel.child(rankRow);
+        }
+
+        rebuildRankColorSections(panel, lastRankHolder[0], inputPane);
+    }
+
+    private void rebuildRankColorSections(TertiaryPanelComponent panel, PanelItemComponent anchor, TextInputPaneComponent inputPane) {
+        if (anchor != null) {
+            panel.clearAfter(anchor);
         }
 
         if (NickManager.getRank() == HypixelRank.MVP_PLUS_PLUS) {
-            panel.child(TextInfoPaneComponent.header("§eMVP++ Tag 颜色 (" + NickManager.getTagColor().name + ")"));
+            panel.child(new TextInfoPaneComponent(
+                    "§eMVP++ Tag 颜色",
+                    () -> Component.literal(NickManager.getTagColor().code + NickManager.getTagColor().name),
+                    false
+            ));
             for (HypixelRank.TagColor color : HypixelRank.TagColor.values()) {
                 panel.child(new PanelItemComponent(
                         color.code + color.name,
-                        PanelItemComponent.ItemType.TRIGGER,
+                        PanelItemComponent.ItemType.TOGGLE,
                         (item, click) -> {
-                            NickManager.setTagColor(color);
+                            HypixelRank.TagColor prevColor = NickManager.getTagColor();
+                            Runnable applyNext = () -> NickManager.setTagColor(color);
+                            Runnable restorePrev = () -> NickManager.setTagColor(prevColor);
+                            applyNext.run();
+                            if (prevColor != color) {
+                                panel.recordCustomAction(restorePrev, applyNext);
+                            }
                             ChatNotifier.send("§a[Nick] Tag 颜色已更新为: " + color.code + color.name, NotificationType.SUCCESS);
-                            buildTertiaryUI(panel);
                         },
-                        item -> {}
+                        null,
+                        () -> NickManager.getTagColor() == color
                 ));
             }
         }
 
         if (NickManager.getRank().supportsPlusColor()) {
-            panel.child(TextInfoPaneComponent.header("§d+ 号颜色 (" + NickManager.getPlusColor().name + ")"));
+            panel.child(new TextInfoPaneComponent(
+                    "§d+ 号颜色",
+                    () -> Component.literal(NickManager.getPlusColor().code + NickManager.getPlusColor().name),
+                    false
+            ));
 
             for (HypixelRank.PlusColor pc : HypixelRank.PlusColor.values()) {
                 panel.child(new PanelItemComponent(
                         pc.code + "+ " + pc.name,
-                        PanelItemComponent.ItemType.TRIGGER,
+                        PanelItemComponent.ItemType.TOGGLE,
                         (item, click) -> {
-                            NickManager.setPlusColor(pc);
+                            HypixelRank.PlusColor prevPlus = NickManager.getPlusColor();
+                            Runnable applyNext = () -> NickManager.setPlusColor(pc);
+                            Runnable restorePrev = () -> NickManager.setPlusColor(prevPlus);
+                            applyNext.run();
+                            if (prevPlus != pc) {
+                                panel.recordCustomAction(restorePrev, applyNext);
+                            }
                             ChatNotifier.send("§a[Nick] +号颜色已更新为: " + pc.code + pc.name, NotificationType.SUCCESS);
-                            buildTertiaryUI(panel);
                         },
-                        item -> {}
+                        null,
+                        () -> NickManager.getPlusColor() == pc
                 ));
             }
         }
 
-        panel.child(new TextInfoPaneComponent(
+        panel.child(new PanelItemComponent(
                 "§c重置 Nick 与 Rank",
-                () -> Component.literal("§7[点击恢复默认]"),
+                PanelItemComponent.ItemType.TRIGGER,
                 () -> {
-                    NickManager.setCustomNick("");
-                    NickManager.setRank(HypixelRank.MVP_PLUS);
-                    NickManager.setPlusColor(HypixelRank.PlusColor.RED);
-                    NickManager.setTagColor(HypixelRank.TagColor.GOLD);
-                    NickManager.setEnabled(false);
-                    inputPane.setText("");
+                    String prevNick = NickManager.getCustomNick();
+                    HypixelRank prevRank = NickManager.getRank();
+                    HypixelRank.PlusColor prevPlus = NickManager.getPlusColor();
+                    HypixelRank.TagColor prevTag = NickManager.getTagColor();
+                    boolean prevEnabled = NickManager.isEnabled();
+
+                    Runnable applyReset = () -> {
+                        NickManager.setCustomNick("");
+                        NickManager.setRank(HypixelRank.MVP_PLUS);
+                        NickManager.setPlusColor(HypixelRank.PlusColor.RED);
+                        NickManager.setTagColor(HypixelRank.TagColor.GOLD);
+                        NickManager.setEnabled(false);
+                        inputPane.replaceTextSilent("");
+                        rebuildRankColorSections(panel, anchor, inputPane);
+                    };
+                    Runnable restorePrev = () -> {
+                        NickManager.setCustomNick(prevNick);
+                        NickManager.setRank(prevRank);
+                        NickManager.setPlusColor(prevPlus);
+                        NickManager.setTagColor(prevTag);
+                        NickManager.setEnabled(prevEnabled);
+                        inputPane.replaceTextSilent(prevNick);
+                        rebuildRankColorSections(panel, anchor, inputPane);
+                    };
+
+                    applyReset.run();
+                    if (!prevNick.isEmpty() || prevRank != HypixelRank.MVP_PLUS
+                            || prevPlus != HypixelRank.PlusColor.RED
+                            || prevTag != HypixelRank.TagColor.GOLD || prevEnabled) {
+                        panel.recordCustomAction(restorePrev, applyReset);
+                    }
                     ChatNotifier.send("§e[Nick] 已重置所有配置", NotificationType.INFO);
-                    buildTertiaryUI(panel);
-                }
+                },
+                null
         ));
     }
 

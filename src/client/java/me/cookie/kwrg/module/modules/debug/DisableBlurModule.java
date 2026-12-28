@@ -2,7 +2,7 @@ package me.cookie.kwrg.module.modules.debug;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
@@ -52,8 +52,6 @@ public class DisableBlurModule extends Module {
     private void renderTertiaryUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        Settings config = CONFIG.get();
-
         panel.child(new TextInfoPaneComponent(
                 "当前参数",
                 () -> {
@@ -91,56 +89,58 @@ public class DisableBlurModule extends Module {
                 () -> !CONFIG.get().disableBlur && Math.abs(CONFIG.get().blurQuality - 8.0f) < 0.05f && Math.abs(CONFIG.get().blurSize - 16.0f) < 0.05f
         ));
 
-        panel.child(TextInfoPaneComponent.header("自定义数值 (回车保存)"));
+        panel.child(TextInfoPaneComponent.header("自定义数值 (右键滑块可重置)"));
 
-        TextInputPaneComponent qualityInput = new TextInputPaneComponent("质量 Quality (当前: " + config.blurQuality + ")", input -> {
-            try {
-                float q = Float.parseFloat(input.trim());
-                if (!Float.isFinite(q) || q < 0.5f || q > 32.0f) {
-                    ChatNotifier.send("§c模糊质量建议在 0.5 ~ 32.0 之间", NotificationType.WARN);
-                    return;
-                }
-                CONFIG.get().blurQuality = q;
-                CONFIG.get().disableBlur = false;
-                IrcConfig.save();
-                ChatNotifier.send("§a模糊质量已更新为: §f" + q, NotificationType.SUCCESS);
-                renderTertiaryUI(panel);
-            } catch (Exception e) {
-                ChatNotifier.send("§c请输入合法的数字格式", NotificationType.WARN);
-            }
-        });
-        qualityInput.setText(String.valueOf(config.blurQuality));
-        panel.child(qualityInput);
+        panel.child(SliderPaneComponent.ofFloat(
+                "模糊质量 Quality",
+                0.5f, 32.0f, 8.0f, 0.5f,
+                () -> CONFIG.get().blurQuality,
+                v -> {
+                    Settings s = CONFIG.get();
+                    s.blurQuality = Math.round(v * 10.0f) / 10.0f;
+                    s.disableBlur = false;
+                },
+                v -> String.format(Locale.ROOT, "%.1f", v)
+        ));
 
-        TextInputPaneComponent sizeInput = new TextInputPaneComponent("半径 Size (当前: " + config.blurSize + ")", input -> {
-            try {
-                float s = Float.parseFloat(input.trim());
-                if (!Float.isFinite(s) || s < 1.0f || s > 64.0f) {
-                    ChatNotifier.send("§c半径数值建议在 1.0 ~ 64.0 之间", NotificationType.WARN);
-                    return;
-                }
-                CONFIG.get().blurSize = s;
-                CONFIG.get().disableBlur = false;
-                IrcConfig.save();
-                ChatNotifier.send("§a模糊半径已更新为: §f" + s, NotificationType.SUCCESS);
-                renderTertiaryUI(panel);
-            } catch (Exception e) {
-                ChatNotifier.send("§c请输入合法的数字格式", NotificationType.WARN);
-            }
-        });
-        sizeInput.setText(String.valueOf(config.blurSize));
-        panel.child(sizeInput);
+        panel.child(SliderPaneComponent.ofFloat(
+                "模糊半径 Size",
+                1.0f, 64.0f, 16.0f, 0.5f,
+                () -> CONFIG.get().blurSize,
+                v -> {
+                    Settings s = CONFIG.get();
+                    s.blurSize = Math.round(v * 10.0f) / 10.0f;
+                    s.disableBlur = false;
+                },
+                v -> String.format(Locale.ROOT, "%.1f", v)
+        ));
     }
 
     private static void applyPreset(float quality, float size, String name, TertiaryPanelComponent panel) {
         Settings config = CONFIG.get();
-        config.disableBlur = false;
-        config.blurQuality = quality;
-        config.blurSize = size;
-        IrcConfig.save();
+        boolean prevDisabled = config.disableBlur;
+        float prevQuality = config.blurQuality;
+        float prevSize = config.blurSize;
 
+        Runnable applyNext = () -> {
+            Settings s = CONFIG.get();
+            s.disableBlur = false;
+            s.blurQuality = quality;
+            s.blurSize = size;
+            IrcConfig.saveDelayed(400L);
+        };
+        Runnable restorePrev = () -> {
+            Settings s = CONFIG.get();
+            s.disableBlur = prevDisabled;
+            s.blurQuality = prevQuality;
+            s.blurSize = prevSize;
+            IrcConfig.saveDelayed(400L);
+        };
+
+        applyNext.run();
+        if (prevDisabled || Math.abs(prevQuality - quality) > 1e-4f || Math.abs(prevSize - size) > 1e-4f) {
+            panel.recordCustomAction(restorePrev, applyNext);
+        }
         ChatNotifier.send("§a已应用 " + name + " 预设: §f" + quality + ", " + size, NotificationType.SUCCESS);
-        panel.clearChildren();
-        ((DisableBlurModule) me.cookie.kwrg.module.ModuleManager.getModule("disableBlur")).renderTertiaryUI(panel);
     }
 }

@@ -2,7 +2,6 @@ package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
-import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.IrcClient;
@@ -90,35 +89,42 @@ public class ModelScaleModule extends Module {
                 () -> CONFIG.get().upsideDown
         ));
 
-        panel.child(new SlotInputPaneComponent(
+        panel.child(SliderPaneComponent.ofInt(
                 "自定义大小",
-                new String[]{String.valueOf(Math.round(PlayerCustomizationManager.getMyScale() * 100))},
-                new String[]{"%"},
-                values -> {
-                    try {
-                        int v = Integer.parseInt(values[0].trim());
-                        v = Math.max(10, Math.min(500, v));
-                        float scale = v / 100.0f;
-                        setMyScale(scale);
-                        ChatNotifier.send("§a[Scale] 模型大小已设为: §f" + v + "%", NotificationType.SUCCESS);
-                        renderScaleUI(panel);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Scale] 请输入有效的数字", NotificationType.ERR);
-                    } catch (Exception ignored) {}
+                10, 500, 100,
+                () -> Math.clamp(Math.round(PlayerCustomizationManager.getMyScale() * 100), 10, 500),
+                v -> {
+                    float scale = v / 100.0f;
+                    if (Math.abs(CONFIG.get().myScale - scale) > 1e-4f) {
+                        CONFIG.get().myScale = scale;
+                        spinSyncPending = true;
+                    }
                 },
-                null
-        ).bounds(new int[][]{{10, 500}}).dragStep(5).precision(0).dragSensitivity(8.0));
+                v -> v + "%"
+        ).step(5));
 
         panel.child(TextInfoPaneComponent.header("挡位预设 (左键应用)"));
         for (float step : PlayerCustomizationManager.SCALE_STEPS) {
-            String label = Math.round(step * 100) + "%";
+            int percent = Math.round(step * 100);
+            String label = percent + "%";
             panel.child(new PanelItemComponent(
                     label,
                     PanelItemComponent.ItemType.TOGGLE,
                     () -> {
-                        setMyScale(step);
+                        float prevScale = CONFIG.get().myScale;
+                        Runnable applyNext = () -> {
+                            CONFIG.updateDelayed(400L, settings -> settings.myScale = step);
+                            spinSyncPending = true;
+                        };
+                        Runnable restorePrev = () -> {
+                            CONFIG.updateDelayed(400L, settings -> settings.myScale = prevScale);
+                            spinSyncPending = true;
+                        };
+                        applyNext.run();
+                        if (Math.abs(prevScale - step) > 1e-4f) {
+                            panel.recordCustomAction(restorePrev, applyNext);
+                        }
                         ChatNotifier.send("§a[Scale] 模型大小已设为: §f" + label, NotificationType.SUCCESS);
-                        renderScaleUI(panel);
                     },
                     null,
                     () -> Math.abs(PlayerCustomizationManager.getMyScale() - step) < 0.001f

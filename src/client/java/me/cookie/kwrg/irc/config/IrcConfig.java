@@ -360,7 +360,7 @@ public class IrcConfig {
         SafePaths.writeStringAtomically(getProfilePath(name), GSON.toJson(profile));
     }
 
-    private static boolean flushPendingSave() {
+    public static synchronized boolean flushPendingSave() {
         return !dirty || save();
     }
 

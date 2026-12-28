@@ -58,7 +58,7 @@ public class RankModule extends Module {
             } catch (Exception e) {
                 ChatNotifier.send("§c[IRC] 保存 Rank 失败: " + e.getMessage(), NotificationType.ERR);
             }
-        });
+        }, "自动保存");
 
         inputPane.setText(initialRank);
 
@@ -74,6 +74,9 @@ public class RankModule extends Module {
                 if (formatted != null && !formatted.isEmpty()) {
                     lastValidDisplay[0] = formatted;
                     isParseError[0] = false;
+                    if (!candidate.equals(CONFIG.get().rank)) {
+                        CONFIG.updateDelayed(400L, settings -> settings.rank = candidate);
+                    }
                 } else {
                     isParseError[0] = true;
                 }

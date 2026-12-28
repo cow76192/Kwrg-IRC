@@ -50,9 +50,15 @@ public class MessageStyleModule extends Module {
             CONFIG.get().chatstyle = clean;
             IrcConfig.save();
             ChatNotifier.send("§a[IRC] 已保存 MessageStyle: §f" + clean, NotificationType.SUCCESS);
-        });
+        }, "自动保存");
         inputPane.setText(initialStyle);
-        inputPane.onTextChanged(text -> currentEditingStyle[0] = text);
+        inputPane.onTextChanged(text -> {
+            currentEditingStyle[0] = text;
+            String clean = text.trim();
+            if (ColorUtil.isValidStyle(clean) && !clean.equals(CONFIG.get().chatstyle)) {
+                CONFIG.updateDelayed(400L, settings -> settings.chatstyle = clean);
+            }
+        });
 
         panel.child(inputPane);
         panel.child(new TextInfoPaneComponent(
@@ -76,10 +82,9 @@ public class MessageStyleModule extends Module {
                     PanelItemComponent.ItemType.TRIGGER,
                     (item, click) -> {
                         String newStyle = ColorUtil.mergePreset(inputPane.getText().trim(), preset);
-                        inputPane.setText(newStyle);
+                        inputPane.applyTextUndoable(newStyle);
                         currentEditingStyle[0] = newStyle;
-                        CONFIG.get().chatstyle = newStyle;
-                        IrcConfig.save();
+                        CONFIG.updateDelayed(400L, settings -> settings.chatstyle = newStyle);
                         ChatNotifier.send("§a[IRC] 已应用 MessageStyle: §f" + newStyle, NotificationType.SUCCESS);
                     },
                     item -> {

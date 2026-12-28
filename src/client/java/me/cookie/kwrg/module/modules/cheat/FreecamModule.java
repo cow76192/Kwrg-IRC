@@ -2,13 +2,15 @@ package me.cookie.kwrg.module.modules.cheat;
 
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.irc.manager.FreecamManager;
 import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.util.ChatNotifier;
+
+import java.util.Locale;
 
 public final class FreecamModule extends Module {
     public static final ModuleConfig<Settings> CONFIG = new ModuleConfig<>(Settings.class, Settings::sanitize);
@@ -49,16 +51,12 @@ public final class FreecamModule extends Module {
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(new SlotInputPaneComponent("移动速度",
-                new String[]{String.valueOf(CONFIG.get().freecamSpeed)}, new String[]{"格/秒"},
-                values -> {
-                    try {
-                        double speed = Double.parseDouble(values[0].trim());
-                        if (!Double.isFinite(speed)) throw new NumberFormatException();
-                        CONFIG.update(settings -> settings.freecamSpeed = Math.clamp(speed, 1.0, 100.0));
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Freecam] 请输入有效的速度", NotificationType.ERR);
-                    }
-                }, null).bounds(new int[][]{{1, 100}}).dragStep(1).precision(1).dragSensitivity(14.0));
+        panel.child(SliderPaneComponent.ofFloat(
+                "移动速度",
+                1.0f, 100.0f, 10.0f, 0.5f,
+                () -> (float) CONFIG.get().freecamSpeed,
+                v -> CONFIG.get().freecamSpeed = Math.round(v * 10.0) / 10.0,
+                v -> String.format(Locale.ROOT, "%.1f 格/秒", v)
+        ));
     }
 }
