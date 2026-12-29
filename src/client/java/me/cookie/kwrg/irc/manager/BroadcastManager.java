@@ -18,11 +18,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public final class BroadcastManager {
+public class BroadcastManager {
 
     private static final String AREA_MINESHAFT = "mineshaft";
     private static final String AREA_VOLCANO = "volcano";
@@ -31,9 +30,8 @@ public final class BroadcastManager {
     private static final String CATACLYSMIC = "CATACLYSMIC";
 
     private static final String TEST = "test";
-    private static final BroadcastParty PARTY = new BroadcastParty(System::currentTimeMillis,
-            command -> Minecraft.getInstance().getConnection().sendCommand(command),
-            BroadcastManager::whisper, message -> ChatNotifier.send("§e[IRC] " + message, NotificationType.INFO), true);
+    private static final BroadcastParty PARTY = new BroadcastParty();
+
     private static final long REFRESH_INTERVAL_MS = 1000L;
     private static final long ACTIVE_TTL_MS = 15L * 60L * 1000L;
     private static final int MAX_RETIRED = 256;
@@ -49,40 +47,40 @@ public final class BroadcastManager {
     private record Shaft(String id, String display, String color) {}
 
     private static final List<Shaft> SHAFTS = List.of(
-            new Shaft("TOPA_1", "Topaz 1", "\u00a7e"),
-            new Shaft("TOPA_2", "Topaz 2", "\u00a7e"),
-            new Shaft("SAPP_1", "Sapphire 1", "\u00a79"),
-            new Shaft("SAPP_2", "Sapphire 2", "\u00a79"),
-            new Shaft("AMET_1", "Amethyst 1", "\u00a75"),
-            new Shaft("AMET_2", "Amethyst 2", "\u00a75"),
-            new Shaft("AMBE_1", "Amber 1", "\u00a76"),
-            new Shaft("AMBE_2", "Amber 2", "\u00a76"),
-            new Shaft("JADE_1", "Jade 1", "\u00a7a"),
-            new Shaft("JADE_2", "Jade 2", "\u00a7a"),
-            new Shaft("TITA_1", "Titanium", "\u00a77"),
-            new Shaft("UMBE_1", "Umber", "\u00a76"),
-            new Shaft("TUNG_1", "Tungsten", "\u00a78"),
-            new Shaft("FAIR_1", "Vanguard", "\u00a7f"),
-            new Shaft("RUBY_1", "Ruby 1", "\u00a7c"),
-            new Shaft("RUBY_2", "Ruby 2", "\u00a7c"),
-            new Shaft("RUBY_C", "Ruby Crystal", "\u00a7c"),
-            new Shaft("ONYX_1", "Onyx 1", "\u00a78"),
-            new Shaft("ONYX_2", "Onyx 2", "\u00a78"),
-            new Shaft("ONYX_C", "Onyx Crystal", "\u00a78"),
-            new Shaft("AQUA_1", "Aquamarine 1", "\u00a71"),
-            new Shaft("AQUA_2", "Aquamarine 2", "\u00a71"),
-            new Shaft("AQUA_C", "Aquamarine Crystal", "\u00a71"),
-            new Shaft("CITR_1", "Citrine 1", "\u00a7e"),
-            new Shaft("CITR_2", "Citrine 2", "\u00a7e"),
-            new Shaft("CITR_C", "Citrine Crystal", "\u00a7e"),
-            new Shaft("PERI_1", "Peridot 1", "\u00a72"),
-            new Shaft("PERI_2", "Peridot 2", "\u00a72"),
-            new Shaft("PERI_C", "Peridot Crystal", "\u00a72"),
-            new Shaft("JASP_1", "Jasper", "\u00a7d"),
-            new Shaft("JASP_C", "Jasper Crystal", "\u00a7d"),
-            new Shaft("OPAL_1", "Opal", "\u00a7f"),
-            new Shaft("OPAL_C", "Opal Crystal", "\u00a7f"),
-            new Shaft("LITT_L", "Littlefoot's Den", "\u00a7b")
+            new Shaft("TOPA_1", "Topaz 1", "§e"),
+            new Shaft("TOPA_2", "Topaz 2", "§e"),
+            new Shaft("SAPP_1", "Sapphire 1", "§9"),
+            new Shaft("SAPP_2", "Sapphire 2", "§9"),
+            new Shaft("AMET_1", "Amethyst 1", "§5"),
+            new Shaft("AMET_2", "Amethyst 2", "§5"),
+            new Shaft("AMBE_1", "Amber 1", "§6"),
+            new Shaft("AMBE_2", "Amber 2", "§6"),
+            new Shaft("JADE_1", "Jade 1", "§a"),
+            new Shaft("JADE_2", "Jade 2", "§a"),
+            new Shaft("TITA_1", "Titanium", "§7"),
+            new Shaft("UMBE_1", "Umber", "§6"),
+            new Shaft("TUNG_1", "Tungsten", "§8"),
+            new Shaft("FAIR_1", "Vanguard", "§f"),
+            new Shaft("RUBY_1", "Ruby 1", "§c"),
+            new Shaft("RUBY_2", "Ruby 2", "§c"),
+            new Shaft("RUBY_C", "Ruby Crystal", "§c"),
+            new Shaft("ONYX_1", "Onyx 1", "§8"),
+            new Shaft("ONYX_2", "Onyx 2", "§8"),
+            new Shaft("ONYX_C", "Onyx Crystal", "§8"),
+            new Shaft("AQUA_1", "Aquamarine 1", "§1"),
+            new Shaft("AQUA_2", "Aquamarine 2", "§1"),
+            new Shaft("AQUA_C", "Aquamarine Crystal", "§1"),
+            new Shaft("CITR_1", "Citrine 1", "§e"),
+            new Shaft("CITR_2", "Citrine 2", "§e"),
+            new Shaft("CITR_C", "Citrine Crystal", "§e"),
+            new Shaft("PERI_1", "Peridot 1", "§2"),
+            new Shaft("PERI_2", "Peridot 2", "§2"),
+            new Shaft("PERI_C", "Peridot Crystal", "§2"),
+            new Shaft("JASP_1", "Jasper", "§d"),
+            new Shaft("JASP_C", "Jasper Crystal", "§d"),
+            new Shaft("OPAL_1", "Opal", "§f"),
+            new Shaft("OPAL_C", "Opal Crystal", "§f"),
+            new Shaft("LITT_L", "Littlefoot's Den", "§b")
     );
 
     private record Advertisement(Listing listing, long posted) {}
@@ -100,15 +98,13 @@ public final class BroadcastManager {
     private static long stateGeneration;
     private static int mineshaftWaitTicks;
 
-    private BroadcastManager() {
-    }
+    private BroadcastManager() {}
 
     public static void init() {
         reset();
     }
 
     public static void onTick(Minecraft mc) {
-        // A lobby transfer can briefly unload the world. DISCONNECT performs the full reset.
         if (mc.level == null || mc.player == null) return;
 
         long now = System.currentTimeMillis();
@@ -144,7 +140,7 @@ public final class BroadcastManager {
             }
         }
         if (now >= testExpiry) close(TEST);
-        PARTY.tick(server);
+        PARTY.tick();
         expire(now);
     }
 
@@ -180,7 +176,7 @@ public final class BroadcastManager {
         return payload;
     }
 
-    static boolean needsSnapshot(String island) {
+    private static boolean needsSnapshot(String island) {
         if (!BroadcastModule.CONFIG.get().broadcastEnabled) return false;
         for (String area : AREAS) {
             if (areaIsland(area).equals(island) && areaEnabled(area)) return true;
@@ -198,7 +194,7 @@ public final class BroadcastManager {
     private static void announceArea(String area, String server) {
         boolean active = BroadcastModule.CONFIG.get().broadcastEnabled && areaEnabled(area);
         if (!active || cachedAreaPayload(area, server) == null) {
-            if (ANNOUNCE_RETRY_AT.remove(area) != null) PARTY.clearOccupiedNotice();
+            ANNOUNCE_RETRY_AT.remove(area);
             close(area);
             return;
         }
@@ -206,13 +202,12 @@ public final class BroadcastManager {
         if (server.isBlank() || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area) || PARTY.busy()
                 || now < ANNOUNCE_RETRY_AT.getOrDefault(area, 0L)) return;
 
-        // Finite backoff also covers a cancelled check, missing response or an existing party.
-        ANNOUNCE_RETRY_AT.put(area, now + 30_000);
+        ANNOUNCE_RETRY_AT.put(area, now + 30_000L);
         PARTY.checkEmpty(() -> {
             if (!isAreaActive(area, server) || ANNOUNCED.containsKey(area) || PUBLISHING.containsKey(area)) return;
             String current = cachedAreaPayload(area, server);
             if (current != null) publish(area, server, current);
-        }, true);
+        });
     }
 
     public static void testBroadcast() {
@@ -234,102 +229,76 @@ public final class BroadcastManager {
         long generation = stateGeneration;
         PUBLISHING.put(area, id);
         send(BroadcastProtocol.tag(body, id)).thenAccept(written -> Minecraft.getInstance().execute(() -> {
+            PUBLISHING.remove(area, id);
+            long now = System.currentTimeMillis();
+            if (!written) {
+                if (generation == stateGeneration) {
+                    ANNOUNCE_RETRY_AT.put(area, now + ANNOUNCE_RETRY_MS);
+                }
+                return;
+            }
             boolean stillValid = TEST.equals(area)
                     ? server.equals(SkyblockLocation.server())
                     : isAreaActive(area, server) && cachedAreaPayload(area, server) != null;
-            finishPublish(area, server, id, generation, written, stillValid, System.currentTimeMillis(), BroadcastManager::send);
-        }));
-    }
-
-    static void beginPublishForTest(String area, String id) {
-        PUBLISHING.put(area, id);
-    }
-
-    static long stateGeneration() {
-        return stateGeneration;
-    }
-
-    static Listing announcedForTest(String area) {
-        return ANNOUNCED.get(area);
-    }
-
-    static long retryAtForTest(String area) {
-        return ANNOUNCE_RETRY_AT.getOrDefault(area, 0L);
-    }
-
-    static boolean isPublishingForTest(String area) {
-        return PUBLISHING.containsKey(area);
-    }
-
-    static void finishPublish(String area, String server, String id, long generation, boolean written,
-            boolean stillValid, long now, Consumer<String> closeSender) {
-        finishPublish(area, server, id, generation, written, stillValid, now, closeSender, PARTY);
-    }
-
-    static void finishPublish(String area, String server, String id, long generation, boolean written,
-            boolean stillValid, long now, Consumer<String> closeSender, BroadcastParty party) {
-        PUBLISHING.remove(area, id);
-        if (!written) {
-            if (generation == stateGeneration) {
-                ANNOUNCE_RETRY_AT.put(area, now + ANNOUNCE_RETRY_MS);
+            if (generation != stateGeneration || !stillValid) {
+                send(BroadcastProtocol.tag(closedLine(area, server), id));
+                return;
             }
-            return;
-        }
-        if (generation != stateGeneration || !stillValid) {
-            closeSender.accept(BroadcastProtocol.tag(closedLine(area, server), id));
-            return;
-        }
-        Listing previous = ANNOUNCED.put(area, new Listing(area, server, id, false));
-        if (previous != null && !previous.id().equals(id)) {
-            party.closeListing(previous.id());
-            closeSender.accept(BroadcastProtocol.tag(closedLine(area, previous.server()), previous.id()));
-        }
-        ANNOUNCE_RETRY_AT.remove(area);
-        if (TEST.equals(area)) {
-            testExpiry = now + ACTIVE_TTL_MS;
-        }
+            Listing previous = ANNOUNCED.put(area, new Listing(area, server, id, false));
+            if (previous != null && !previous.id().equals(id)) {
+                PARTY.closeListing(previous.id());
+                send(BroadcastProtocol.tag(closedLine(area, previous.server()), previous.id()));
+            }
+            PARTY.setHostEligible(true);
+            ANNOUNCE_RETRY_AT.remove(area);
+            if (TEST.equals(area)) {
+                testExpiry = now + ACTIVE_TTL_MS;
+            }
+        }));
     }
 
     private static void close(String area) {
         Listing listing = ANNOUNCED.remove(area);
         if (listing == null) return;
         PARTY.closeListing(listing.id());
+        if (ANNOUNCED.isEmpty()) {
+            PARTY.setHostEligible(false);
+        }
         send(BroadcastProtocol.tag(closedLine(area, listing.server()), listing.id()));
     }
 
     private static String mineshaftPayload(String server) {
-        return mineshaftPayload(server, ScoreboardLines.raw(), ScoreboardLines.plain(), TabLines.all(), mineshaftWaitTicks);
-    }
-
-    static String mineshaftPayload(String server, List<String> raw, List<String> plain, List<String> tab, int waitTicks) {
+        List<String> raw = ScoreboardLines.raw();
+        List<String> plain = ScoreboardLines.plain();
+        List<String> tab = TabLines.all();
         Shaft shaft = detectShaft(raw, plain, tab);
-        if (shaft == null && waitTicks < MINESHAFT_WAIT_TICKS) return null;
+        if (shaft == null && mineshaftWaitTicks < MINESHAFT_WAIT_TICKS) return null;
         String title = shaft == null ? "UNKNOWN" : shaft.display().toUpperCase(Locale.ROOT);
-        String color = shaft == null ? "\u00a78" : shaft.color();
+        String color = shaft == null ? "§8" : shaft.color();
         return renderPayload(AREA_MINESHAFT, title, color, server, corpseSummary(tab));
     }
 
     private static String volcanoPayload(String server) {
-        String stage = volcanoStage();
+        String stage = matchGroup(VOLCANO_STAGE, TabLines.all());
         if (stage == null) return null;
         String normalized = stage.toUpperCase(Locale.ROOT);
         if (!normalized.contains(CATACLYSMIC)) return null;
-        return renderPayload(AREA_VOLCANO, normalized.trim(), "\u00a7c", server, volcanoTimerDetail());
+        return renderPayload(AREA_VOLCANO, normalized.trim(), "§c", server, volcanoTimerDetail());
     }
 
     private static String renderPayload(String kind, String title, String color, String server, String detail) {
         StringBuilder sb = new StringBuilder();
-        sb.append(color).append("\u00a7l[").append(kind.toUpperCase(Locale.ROOT)).append("]\u00a7r ");
-        sb.append(color).append("\u00a7l").append(title);
-        sb.append("\u00a7r \u00a78@ \u00a7a").append(server);
+        sb.append(color).append("§l[").append(kind.toUpperCase(Locale.ROOT)).append("]§r ");
+        sb.append(color).append("§l").append(title);
+        sb.append("§r §8@ §a").append(server);
         if (detail != null && !detail.isEmpty()) {
-            sb.append(" \u00a78| \u00a7f").append(detail);
+            sb.append(" §8| §f").append(detail);
         }
         return sb.toString();
     }
 
     private static String closedLine(String kind, String server) {
-        return "\u00a77[" + kind.toUpperCase(Locale.ROOT) + "] closed \u00a78@ \u00a77" + server;
+        return "§7[" + kind.toUpperCase(Locale.ROOT) + "] closed §8@ §7" + server;
     }
 
     private static Shaft detectShaft(List<String> raw, List<String> plain, List<String> tab) {
@@ -377,14 +346,10 @@ public final class BroadcastManager {
             else if (line.contains("Umber:")) umber++;
         }
         StringBuilder sb = new StringBuilder();
-        if (lapis > 0) sb.append("Lapis\u00d7").append(lapis);
-        if (tungsten > 0) sb.append(sb.isEmpty() ? "" : " ").append("Tungsten\u00d7").append(tungsten);
-        if (umber > 0) sb.append(sb.isEmpty() ? "" : " ").append("Umber\u00d7").append(umber);
+        if (lapis > 0) sb.append("Lapis×").append(lapis);
+        if (tungsten > 0) sb.append(sb.isEmpty() ? "" : " ").append("Tungsten×").append(tungsten);
+        if (umber > 0) sb.append(sb.isEmpty() ? "" : " ").append("Umber×").append(umber);
         return sb.toString();
-    }
-
-    private static String volcanoStage() {
-        return matchGroup(VOLCANO_STAGE, TabLines.all());
     }
 
     private static String volcanoTimer() {
@@ -403,7 +368,7 @@ public final class BroadcastManager {
 
     private static String volcanoTimerDetail() {
         String timer = volcanoTimer();
-        return timer == null ? "" : "\u23f3" + timer.trim();
+        return timer == null ? "" : "⏳" + timer.trim();
     }
 
     private static boolean isEruptionLine(String line) {
@@ -481,17 +446,13 @@ public final class BroadcastManager {
     }
 
     public static boolean recordAdvertisement(Listing listing, String username, long now) {
-        return recordAdvertisement(listing, username, now, PARTY);
-    }
-
-    static boolean recordAdvertisement(Listing listing, String username, long now, BroadcastParty party) {
         expire(now);
         String userPrefix = username.toLowerCase(Locale.ROOT) + "/";
         String key = userPrefix + listing.area();
         Advertisement previous = ACTIVE.get(key);
         if (listing.closed()) {
             retire(username, listing.id(), now);
-            party.cancelRequest(username, listing.id());
+            PARTY.cancelRequest(username, listing.id());
             if (previous != null && previous.listing().id().equals(listing.id())) {
                 ACTIVE.remove(key);
             }
@@ -501,14 +462,12 @@ public final class BroadcastManager {
             return false;
         }
         if (previous != null && previous.listing().id().equals(listing.id())) {
-            // Preserve the first-seen timestamp so duplicate broadcasts cannot extend local TTL.
             return true;
         }
         if (previous != null) {
             retire(username, previous.listing().id(), now);
-            party.cancelRequest(username, previous.listing().id());
+            PARTY.cancelRequest(username, previous.listing().id());
         }
-        // Remove before putting so updated listings move to the tail in recency order.
         ACTIVE.remove(key);
         ACTIVE.put(key, new Advertisement(listing, now));
         return true;
@@ -566,37 +525,18 @@ public final class BroadcastManager {
         return true;
     }
 
-    private static void whisper(String target, String body) {
-        IrcClient.sendMessageTo(target, body).thenAccept(written ->
-                Minecraft.getInstance().execute(() -> onDeliveryResult(target, body, written)));
-    }
-
-    static void onDeliveryResult(String target, String body, boolean written) {
-        onDeliveryResult(target, body, written, PARTY);
-    }
-
-    static void onDeliveryResult(String target, String body, boolean written, BroadcastParty party) {
-        var control = BroadcastProtocol.parse(body);
-        if (control != null) party.deliveryResult(target, control, written);
-    }
-
     public static void onDeliveryFailed(String target, String body) {
-        onDeliveryFailed(target, body, PARTY);
-    }
-
-    static void onDeliveryFailed(String target, String body, BroadcastParty party) {
         var control = BroadcastProtocol.parse(body);
-        if (control != null) party.serverDeliveryFailed(target, control);
+        if (control != null) PARTY.deliveryResult(target, control, false);
     }
 
     public static boolean onCommand(String value) {
-        if (!PARTY.busy() && SkyblockLocation.server().isBlank()) return false;
         return PARTY.manualCommand(value);
     }
 
     public static boolean onSystemChat(String text) {
         if (Minecraft.getInstance().getConnection() == null) return false;
-        if (!PARTY.isGuest() && !lastServer.equals(SkyblockLocation.server())) return false;
+        if (!PARTY.isClientActive() && !lastServer.equals(SkyblockLocation.server())) return false;
         return PARTY.onChat(text, selfName());
     }
 }
