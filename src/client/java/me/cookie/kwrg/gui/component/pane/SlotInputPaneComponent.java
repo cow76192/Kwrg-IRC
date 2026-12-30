@@ -30,6 +30,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 public class SlotInputPaneComponent extends BasePaneComponent implements UndoablePane {
@@ -87,6 +88,12 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
     private boolean isMultiplicative = false;
     private double dragMultiplier = 1.1;
+    private boolean rangeMode = false;
+    private boolean rangeEdited = false;
+    private double rangeInitialMin = Double.NaN;
+    private double rangeInitialMax = Double.NaN;
+    private String rangeSeparator = "~";
+    private Component styledRangeSeparator = FontManagerHelper.apply("~");
     private final List<String>[] slotPresets;
     private IMEPreeditOverlay preeditOverlay = null;
     private boolean hasCursorInputArea = false;
@@ -131,6 +138,119 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
     public SlotInputPaneComponent(String leftLabel, String[] suffixes, Consumer<String[]> onValuesSubmit) {
         this(leftLabel, null, suffixes, onValuesSubmit, null);
+    }
+
+    /**
+     * 在单个面板中配置整数范围 [minValue, maxValue]，并自动约束边界与 min <= max。
+     */
+    public SlotInputPaneComponent(String leftLabel, int minValue, int maxValue,
+                                  int minBound, int maxBound, String suffix,
+                                  BiConsumer<Integer, Integer> onRangeSubmit,
+                                  BiConsumer<Integer, Integer> onRangeChanged) {
+        this(leftLabel,
+                formatInitialIntRange(minValue, maxValue, minBound, maxBound),
+                new String[]{"", suffix != null ? suffix : ""},
+                wrapIntRangeConsumer(minBound, maxBound, onRangeSubmit),
+                wrapIntRangeConsumer(minBound, maxBound, onRangeChanged));
+        int lo = Math.min(minBound, maxBound);
+        int hi = Math.max(minBound, maxBound);
+        this.rangeMode = true;
+        this.rangeInitialMin = Mth.clamp(Math.min(minValue, maxValue), lo, hi);
+        this.rangeInitialMax = Mth.clamp(Math.max(minValue, maxValue), lo, hi);
+        this.bounds(new int[][]{{lo, hi}, {lo, hi}});
+        this.decimalPrecision = 0;
+    }
+
+    public SlotInputPaneComponent(String leftLabel, int minValue, int maxValue,
+                                  int minBound, int maxBound, String suffix,
+                                  BiConsumer<Integer, Integer> onRangeSubmit) {
+        this(leftLabel, minValue, maxValue, minBound, maxBound, suffix, onRangeSubmit, null);
+    }
+
+    /**
+     * 在单个面板中配置小数范围 [minValue, maxValue]，并自动约束边界、小数精度与 min <= max。
+     */
+    public SlotInputPaneComponent(String leftLabel, double minValue, double maxValue,
+                                  double minBound, double maxBound, int precision, String suffix,
+                                  BiConsumer<Double, Double> onRangeSubmit,
+                                  BiConsumer<Double, Double> onRangeChanged) {
+        this(leftLabel,
+                formatInitialDoubleRange(minValue, maxValue, minBound, maxBound, Math.max(0, precision)),
+                new String[]{"", suffix != null ? suffix : ""},
+                wrapDoubleRangeConsumer(minBound, maxBound, onRangeSubmit),
+                wrapDoubleRangeConsumer(minBound, maxBound, onRangeChanged));
+        double lo = Math.min(minBound, maxBound);
+        double hi = Math.max(minBound, maxBound);
+        this.rangeMode = true;
+        this.rangeInitialMin = Mth.clamp(Math.min(minValue, maxValue), lo, hi);
+        this.rangeInitialMax = Mth.clamp(Math.max(minValue, maxValue), lo, hi);
+        this.bounds(new double[][]{{lo, hi}, {lo, hi}});
+        this.decimalPrecision = Math.max(0, precision);
+    }
+
+    public SlotInputPaneComponent(String leftLabel, double minValue, double maxValue,
+                                  double minBound, double maxBound, int precision, String suffix,
+                                  BiConsumer<Double, Double> onRangeSubmit) {
+        this(leftLabel, minValue, maxValue, minBound, maxBound, precision, suffix, onRangeSubmit, null);
+    }
+
+    private static String[] formatInitialIntRange(int minValue, int maxValue, int minBound, int maxBound) {
+        int loBound = Math.min(minBound, maxBound);
+        int hiBound = Math.max(minBound, maxBound);
+        int lo = Mth.clamp(Math.min(minValue, maxValue), loBound, hiBound);
+        int hi = Mth.clamp(Math.max(minValue, maxValue), loBound, hiBound);
+        return new String[]{String.valueOf(lo), String.valueOf(hi)};
+    }
+
+    private static String[] formatInitialDoubleRange(double minValue, double maxValue, double minBound, double maxBound, int precision) {
+        double loBound = Math.min(minBound, maxBound);
+        double hiBound = Math.max(minBound, maxBound);
+        double lo = Mth.clamp(Math.min(minValue, maxValue), loBound, hiBound);
+        double hi = Mth.clamp(Math.max(minValue, maxValue), loBound, hiBound);
+        return new String[]{
+                String.format(Locale.ROOT, "%." + precision + "f", lo),
+                String.format(Locale.ROOT, "%." + precision + "f", hi)
+        };
+    }
+
+    private static Consumer<String[]> wrapIntRangeConsumer(int minBound, int maxBound, BiConsumer<Integer, Integer> consumer) {
+        if (consumer == null) return null;
+        int loBound = Math.min(minBound, maxBound);
+        int hiBound = Math.max(minBound, maxBound);
+        return values -> {
+            if (values == null || values.length < 2) return;
+            try {
+                double a = Double.parseDouble(values[0].trim());
+                double b = Double.parseDouble(values[1].trim());
+                if (!Double.isFinite(a) || !Double.isFinite(b)) return;
+                int v0 = Mth.clamp((int) Math.round(a), loBound, hiBound);
+                int v1 = Mth.clamp((int) Math.round(b), loBound, hiBound);
+                consumer.accept(Math.min(v0, v1), Math.max(v0, v1));
+            } catch (NumberFormatException ignored) {}
+        };
+    }
+
+    private static Consumer<String[]> wrapDoubleRangeConsumer(double minBound, double maxBound, BiConsumer<Double, Double> consumer) {
+        if (consumer == null) return null;
+        double loBound = Math.min(minBound, maxBound);
+        double hiBound = Math.max(minBound, maxBound);
+        return values -> {
+            if (values == null || values.length < 2) return;
+            try {
+                double a = Double.parseDouble(values[0].trim());
+                double b = Double.parseDouble(values[1].trim());
+                if (!Double.isFinite(a) || !Double.isFinite(b)) return;
+                double v0 = Mth.clamp(a, loBound, hiBound);
+                double v1 = Mth.clamp(b, loBound, hiBound);
+                consumer.accept(Math.min(v0, v1), Math.max(v0, v1));
+            } catch (NumberFormatException ignored) {}
+        };
+    }
+
+    public SlotInputPaneComponent rangeSeparator(String separator) {
+        this.rangeSeparator = separator != null ? separator : "";
+        this.styledRangeSeparator = FontManagerHelper.apply(this.rangeSeparator);
+        return this;
     }
 
     public SlotInputPaneComponent leftEditable(String placeholder, String initialValue) {
@@ -204,6 +324,19 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
     public SlotInputPaneComponent precision(int precision) {
         this.decimalPrecision = Math.max(0, precision);
+        if (isRangeModeActive()) {
+            if (!this.rangeEdited && Double.isFinite(this.rangeInitialMin) && Double.isFinite(this.rangeInitialMax)) {
+                this.slotValues[0] = formatSlotValue(clampSlotValue(0, this.rangeInitialMin));
+                this.slotValues[1] = formatSlotValue(clampSlotValue(1, this.rangeInitialMax));
+            } else {
+                for (int i = 0; i < this.slotCount; i++) {
+                    double val = parseSlotDouble(i);
+                    if (Double.isFinite(val)) {
+                        this.slotValues[i] = formatSlotValue(clampSlotValue(i, val));
+                    }
+                }
+            }
+        }
         return this;
     }
 
@@ -255,6 +388,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
     public SlotInputPaneComponent setSlotValues(String[] values) {
         if (values != null) {
+            this.rangeEdited = true;
             for (int i = 0; i < Math.min(this.slotCount, values.length); i++) {
                 this.slotValues[i] = values[i] != null ? values[i] : "";
             }
@@ -410,6 +544,126 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
         return slotIndex >= 0 && slotIndex < this.slotCount && this.slotPresets[slotIndex] != null && !this.slotPresets[slotIndex].isEmpty();
     }
 
+    private boolean isRangeModeActive() {
+        return this.rangeMode && this.slotCount == 2;
+    }
+
+    private double parseSlotDouble(int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= this.slotCount) return Double.NaN;
+        String cur = this.slotValues[slotIndex].trim();
+        if (cur.isEmpty()) return Double.NaN;
+        try {
+            double val = Double.parseDouble(cur);
+            return Double.isFinite(val) ? val : Double.NaN;
+        } catch (NumberFormatException ignored) {
+            return Double.NaN;
+        }
+    }
+
+    private void enforceRangeOrderOnDrag(int draggedSlot, double newVal) {
+        if (!isRangeModeActive() || hasSlotPresets(0) || hasSlotPresets(1)) return;
+        int otherSlot = draggedSlot == 0 ? 1 : 0;
+        double otherVal = parseSlotDouble(otherSlot);
+        if (!Double.isFinite(otherVal)) {
+            this.slotValues[otherSlot] = formatSlotValue(clampSlotValue(otherSlot, newVal));
+            return;
+        }
+        if (draggedSlot == 0 && newVal > otherVal) {
+            this.slotValues[1] = formatSlotValue(clampSlotValue(1, newVal));
+        } else if (draggedSlot == 1 && newVal < otherVal) {
+            this.slotValues[0] = formatSlotValue(clampSlotValue(0, newVal));
+        }
+    }
+
+    private boolean normalizeSlotsForCommit() {
+        boolean actualChanged = false;
+        if (this.slotBounds != null) {
+            for (int i = 0; i < this.slotCount; i++) {
+                if (hasSlotPresets(i) || i >= this.slotBounds.length || this.slotBounds[i] == null) continue;
+
+                String cur = this.slotValues[i].trim();
+                if (cur.isEmpty()) {
+                    this.slotValues[i] = formatSlotValue(this.slotBounds[i][0]);
+                    actualChanged = true;
+                } else {
+                    try {
+                        double val = Double.parseDouble(cur);
+                        if (!Double.isFinite(val)) {
+                            this.slotValues[i] = formatSlotValue(this.slotBounds[i][0]);
+                            actualChanged = true;
+                        } else {
+                            double clamped = clampSlotValue(i, val);
+                            String formatted = formatSlotValue(clamped);
+                            if (!formatted.equals(cur)) {
+                                this.slotValues[i] = formatted;
+                                actualChanged = true;
+                            }
+                        }
+                    } catch (NumberFormatException ignored) {
+                        this.slotValues[i] = formatSlotValue(this.slotBounds[i][0]);
+                        actualChanged = true;
+                    }
+                }
+            }
+        }
+
+        if (isRangeModeActive() && !hasSlotPresets(0) && !hasSlotPresets(1)) {
+            double v0 = parseSlotDouble(0);
+            double v1 = parseSlotDouble(1);
+            if (Double.isFinite(v0) && Double.isFinite(v1) && v0 > v1) {
+                this.slotValues[0] = formatSlotValue(clampSlotValue(0, v1));
+                this.slotValues[1] = formatSlotValue(clampSlotValue(1, v0));
+                actualChanged = true;
+            }
+        }
+
+        clampCursor();
+        return actualChanged;
+    }
+
+    private record SlotLayout(float slotLineWidth, float[] slotStartX, float[] slotOccupiedW, float totalStartX, float separatorX) {}
+
+    private SlotLayout computeSlotLayout(@Nullable Font font, float rightEdge, float textScale) {
+        float slotLineWidth;
+        if (this.slotCount == 1) {
+            slotLineWidth = this.decimalPrecision > 0 ? 38.0f : 32.0f;
+        } else if (isRangeModeActive()) {
+            slotLineWidth = this.decimalPrecision > 0 ? 30.0f : 28.0f;
+        } else {
+            slotLineWidth = this.decimalPrecision > 0 ? 30.0f : 26.0f;
+        }
+
+        float[] slotOccupiedW = new float[this.slotCount];
+        float totalSlotsW = 0.0f;
+        for (int i = 0; i < this.slotCount; i++) {
+            float suffixW = (font != null && this.styledSlotSuffixes[i] != null && !this.slotSuffixes[i].isEmpty())
+                    ? (font.width(this.styledSlotSuffixes[i]) * textScale + 2.0f) : 0.0f;
+            slotOccupiedW[i] = slotLineWidth + suffixW;
+            totalSlotsW += slotOccupiedW[i];
+        }
+
+        boolean drawRangeSep = isRangeModeActive() && !this.rangeSeparator.isEmpty();
+        float sepPad = 3.5f;
+        float sepW = drawRangeSep
+                ? (font != null ? font.width(this.styledRangeSeparator) * textScale : 6.0f)
+                : 0.0f;
+        float slotGap = drawRangeSep ? (sepPad * 2.0f + sepW) : 8.0f;
+
+        if (this.slotCount > 1) {
+            totalSlotsW += slotGap * (this.slotCount - 1);
+        }
+
+        float startX = rightEdge - totalSlotsW;
+        float[] slotStartX = new float[this.slotCount];
+        float curX = startX;
+        for (int i = 0; i < this.slotCount; i++) {
+            slotStartX[i] = curX;
+            curX += slotOccupiedW[i] + slotGap;
+        }
+        float separatorX = drawRangeSep ? (slotStartX[0] + slotOccupiedW[0] + sepPad) : Float.NaN;
+        return new SlotLayout(slotLineWidth, slotStartX, slotOccupiedW, startX, separatorX);
+    }
+
     private double clampSlotValue(int slotIndex, double value) {
         if (this.slotBounds != null && slotIndex >= 0 && slotIndex < this.slotBounds.length && this.slotBounds[slotIndex] != null) {
             return Mth.clamp(value, this.slotBounds[slotIndex][0], this.slotBounds[slotIndex][1]);
@@ -425,6 +679,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
     }
 
     private void notifyValuesChanged() {
+        this.rangeEdited = true;
         if (this.onValuesChanged != null) {
             this.onValuesChanged.accept(this.slotValues);
         }
@@ -503,32 +758,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
         this.preeditOverlay = null;
         this.hasCursorInputArea = false;
 
-        boolean actualChanged = false;
-        if (this.slotBounds != null) {
-            for (int i = 0; i < this.slotCount; i++) {
-                if (hasSlotPresets(i)) continue;
-
-                String cur = this.slotValues[i].trim();
-                if (cur.isEmpty()) {
-                    this.slotValues[i] = formatSlotValue(this.slotBounds[i][0]);
-                    actualChanged = true;
-                } else {
-                    try {
-                        double val = Double.parseDouble(cur);
-                        double clamped = clampSlotValue(i, val);
-                        String formatted = formatSlotValue(clamped);
-                        if (!formatted.equals(cur)) {
-                            this.slotValues[i] = formatted;
-                            actualChanged = true;
-                        }
-                    } catch (NumberFormatException ignored) {
-                        this.slotValues[i] = formatSlotValue(this.slotBounds[i][0]);
-                        actualChanged = true;
-                    }
-                }
-            }
-        }
-
+        boolean actualChanged = normalizeSlotsForCommit();
         if (actualChanged) {
             notifyValuesChanged();
         }
@@ -549,23 +779,9 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             graphics.pose().popMatrix();
         }
 
-        float slotLineWidth = this.slotCount == 1 ? (this.decimalPrecision > 0 ? 38.0f : 32.0f) : (this.decimalPrecision > 0 ? 30.0f : 26.0f);
-        float slotGap = 8.0f;
-        float rightEdge = halfW - 8.0f;
-
-        float[] slotOccupiedW = new float[this.slotCount];
-        float totalSlotsW = 0.0f;
-        for (int i = 0; i < this.slotCount; i++) {
-            float suffixW = (this.styledSlotSuffixes[i] != null && !this.slotSuffixes[i].isEmpty())
-                    ? (font.width(this.styledSlotSuffixes[i]) * textScale + 2.0f) : 0.0f;
-            slotOccupiedW[i] = slotLineWidth + suffixW;
-            totalSlotsW += slotOccupiedW[i];
-        }
-        if (this.slotCount > 1) {
-            totalSlotsW += slotGap * (this.slotCount - 1);
-        }
-
-        float startX = rightEdge - totalSlotsW;
+        SlotLayout layout = computeSlotLayout(font, halfW - 8.0f, textScale);
+        float slotLineWidth = layout.slotLineWidth();
+        float startX = layout.totalStartX();
         boolean blink = (System.currentTimeMillis() - this.lastActionTime < 300) || (System.currentTimeMillis() % 1000 < 500);
         int cursorAbsX = this.x() + 8;
         int cursorAbsY = this.y() + 7;
@@ -604,7 +820,6 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             graphics.pose().popMatrix();
         }
 
-        float curX = startX;
         for (int i = 0; i < this.slotCount; i++) {
             boolean isCurFocused = (this.focused && this.activeSlot == i);
 
@@ -612,7 +827,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             this.slotFocusProgress[i] = Mth.clamp(this.slotFocusProgress[i] + (targetProgress - this.slotFocusProgress[i]) * delta * 0.45f, 0.0f, 1.0f);
             float ease = AnimationUtil.easeOutCubic(this.slotFocusProgress[i]);
 
-            float lineX1 = curX;
+            float lineX1 = layout.slotStartX()[i];
             float lineY = textStartY + font.lineHeight * textScale + 1.5f;
             float lineH = 1.5f;
             float lineR = 0.75f;
@@ -680,7 +895,13 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
                 graphics.pose().popMatrix();
             }
 
-            curX += slotOccupiedW[i] + slotGap;
+            if (i == 0 && !Float.isNaN(layout.separatorX())) {
+                graphics.pose().pushMatrix();
+                graphics.pose().translate(layout.separatorX(), textStartY);
+                graphics.pose().scale(textScale, textScale);
+                RenderUtil.drawText(graphics, this.styledRangeSeparator, 0, 0, 1.0f, AnimationUtil.opaqueArgb(GuiThemeService.textMuted()));
+                graphics.pose().popMatrix();
+            }
         }
 
         if (this.focused) {
@@ -717,6 +938,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
                     String oldVal = this.slotValues[this.activeSlot];
                     String nextVal;
+                    double draggedNumericVal = Double.NaN;
                     if (hasPreset) {
                         List<String> presets = this.slotPresets[this.activeSlot];
                         String currentStr = oldVal.trim();
@@ -754,6 +976,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
                         double factor = Math.pow(this.dragMultiplier, Math.abs(deltaStep));
                         double newVal = deltaStep > 0 ? (currentVal * factor) : (currentVal / factor);
                         newVal = clampSlotValue(this.activeSlot, newVal);
+                        draggedNumericVal = newVal;
                         nextVal = formatSlotValue(newVal);
                     } else {
                         String currentStr = oldVal.trim();
@@ -766,6 +989,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
                         double newVal = currentVal + deltaStep * this.dragStep;
                         newVal = clampSlotValue(this.activeSlot, newVal);
+                        draggedNumericVal = newVal;
                         nextVal = formatSlotValue(newVal);
                     }
 
@@ -775,6 +999,9 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
                             this.dragRecorded = true;
                         }
                         this.slotValues[this.activeSlot] = nextVal;
+                        if (Double.isFinite(draggedNumericVal)) {
+                            enforceRangeOrderOnDrag(this.activeSlot, draggedNumericVal);
+                        }
                         this.cursorPos = nextVal.length();
                         notifyValuesChanged();
                         resetCursorBlink();
@@ -810,22 +1037,8 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             Minecraft client = Minecraft.getInstance();
             Font font = client != null ? client.font : null;
             float textScale = DEFAULT_TEXT_SCALE;
-            float slotLineWidth = this.slotCount == 1 ? (this.decimalPrecision > 0 ? 38.0f : 32.0f) : (this.decimalPrecision > 0 ? 30.0f : 26.0f);
-            float slotGap = 8.0f;
-            float rightEdge = this.width() - 8.0f;
-
-            float[] slotOccupiedW = new float[this.slotCount];
-            float totalSlotsW = 0.0f;
-            for (int i = 0; i < this.slotCount; i++) {
-                float suffixW = (font != null && this.styledSlotSuffixes[i] != null && !this.slotSuffixes[i].isEmpty())
-                        ? (font.width(this.styledSlotSuffixes[i]) * textScale + 2.0f) : 0.0f;
-                slotOccupiedW[i] = slotLineWidth + suffixW;
-                totalSlotsW += slotOccupiedW[i];
-            }
-            if (this.slotCount > 1) {
-                totalSlotsW += slotGap * (this.slotCount - 1);
-            }
-            float startX = rightEdge - totalSlotsW;
+            SlotLayout layout = computeSlotLayout(font, this.width() - 8.0f, textScale);
+            float startX = layout.totalStartX();
 
             if (this.leftEditable && localX < startX - 4.0f) {
                 this.leftFocused = true;
@@ -840,15 +1053,18 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             }
             this.leftFocused = false;
 
-            float curX = startX;
             int clickedSlot = -1;
             for (int i = 0; i < this.slotCount; i++) {
-                float slotEnd = curX + slotOccupiedW[i];
-                if (localX >= curX - 3.0f && localX <= slotEnd + 3.0f) {
+                float slotStart = layout.slotStartX()[i];
+                float slotEnd = slotStart + layout.slotOccupiedW()[i];
+                if (localX >= slotStart - 3.0f && localX <= slotEnd + 3.0f) {
                     clickedSlot = i;
                     break;
                 }
-                curX += slotOccupiedW[i] + slotGap;
+            }
+            if (clickedSlot == -1 && isRangeModeActive() && localX >= startX - 3.0f) {
+                float mid = (layout.slotStartX()[0] + layout.slotLineWidth() + layout.slotStartX()[1]) * 0.5f;
+                clickedSlot = localX <= mid ? 0 : 1;
             }
 
             if (clickedSlot != -1) {
@@ -904,7 +1120,11 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             String curVal = this.selectAll ? "" : this.slotValues[this.activeSlot];
             int insertPos = this.selectAll ? 0 : Mth.clamp(this.cursorPos, 0, curVal.length());
 
-            if (this.slotBounds != null) {
+            boolean hasBounds = this.slotBounds != null
+                    && this.activeSlot < this.slotBounds.length
+                    && this.slotBounds[this.activeSlot] != null;
+
+            if (hasBounds) {
                 boolean isDigit = codepoint >= '0' && codepoint <= '9';
                 boolean isDot = (codepoint == '.' && this.decimalPrecision > 0 && !curVal.contains("."));
                 boolean isMinus = (codepoint == '-' && insertPos == 0 && !curVal.contains("-") && this.slotBounds[this.activeSlot][0] < 0);
@@ -916,7 +1136,7 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
             String candidate = curVal.substring(0, insertPos) + inserted + curVal.substring(insertPos);
             int nextCursor = insertPos + inserted.length();
 
-            if (this.slotBounds != null) {
+            if (hasBounds) {
                 if (!candidate.equals("-") && !candidate.equals(".") && !candidate.equals("-.")) {
                     try {
                         double num = Double.parseDouble(candidate);
@@ -1120,6 +1340,13 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
 
         // 回车提交
         if (input.key() == GLFW.GLFW_KEY_ENTER || input.key() == GLFW.GLFW_KEY_KP_ENTER) {
+            if (isRangeModeActive()) {
+                UndoState beforeNormalize = captureUndoState();
+                if (normalizeSlotsForCommit()) {
+                    pushUndoState(beforeNormalize);
+                    notifyValuesChanged();
+                }
+            }
             if (this.onValuesSubmit != null) {
                 this.onValuesSubmit.accept(this.slotValues);
             }
@@ -1271,7 +1498,10 @@ public class SlotInputPaneComponent extends BasePaneComponent implements Undoabl
                 String candidate = cur.substring(0, insertPos) + cleanClip + cur.substring(insertPos);
                 int nextCursor = insertPos + cleanClip.length();
 
-                if (this.slotBounds != null && !candidate.isEmpty()) {
+                boolean hasBounds = this.slotBounds != null
+                        && this.activeSlot < this.slotBounds.length
+                        && this.slotBounds[this.activeSlot] != null;
+                if (hasBounds && !candidate.isEmpty()) {
                     if (this.decimalPrecision == 0 && candidate.contains(".")) return true;
                     if (this.slotBounds[this.activeSlot][0] >= 0 && candidate.contains("-")) return true;
                     try {

@@ -88,6 +88,7 @@ public class CookieMain implements ClientModInitializer {
             GreetingManager.onSessionJoin();
             IrcClient.connect();
             DanceRoomManager.resetStateAndRelease();
+            AutoFishManager.resetState();
             RefillManager.reset();
             String configuredFont = FontModule.CONFIG.get().guiFont;
             if (configuredFont != null && !configuredFont.isBlank() && !me.cookie.kwrg.gui.util.FontManagerHelper.DEFAULT_FONT.equalsIgnoreCase(configuredFont)) {
@@ -100,6 +101,7 @@ public class CookieMain implements ClientModInitializer {
             AntiNickManager.reset();
             GreetingManager.onSessionDisconnect();
             DanceRoomManager.resetStateAndRelease();
+            AutoFishManager.resetState();
             RefillManager.reset();
             AutoLManager.reset();
             IrcClient.disconnect();

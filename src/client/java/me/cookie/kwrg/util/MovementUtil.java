@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
+import org.lwjgl.glfw.GLFW;
 
 public final class MovementUtil {
 
@@ -13,7 +14,11 @@ public final class MovementUtil {
     }
 
     public static boolean canSimulateInput() {
-        return MC.player != null && MC.level != null && MC.gui.screen() == null && MC.options != null;
+        return MC.player != null
+                && MC.level != null
+                && MC.gui.screen() == null
+                && MC.gui.overlay() == null
+                && MC.options != null;
     }
 
     public static void setForward(boolean pressed) {
@@ -47,8 +52,23 @@ public final class MovementUtil {
     }
 
     public static void clickAttack() {
-        if (!canSimulateInput()) return;
-        KeyMapping.click(InputConstants.getKey(MC.options.keyAttack.saveString()));
+        clickKey(MC.options != null ? MC.options.keyAttack : null);
+    }
+
+    public static void setUse(boolean pressed) {
+        setKeySafe(MC.options != null ? MC.options.keyUse : null, pressed);
+    }
+
+    public static boolean clickUse() {
+        return clickKey(MC.options != null ? MC.options.keyUse : null);
+    }
+
+    public static boolean clickKey(KeyMapping key) {
+        if (!canSimulateInput() || key == null || key.isUnbound()) return false;
+        InputConstants.Key boundKey = InputConstants.getKey(key.saveString());
+        if (boundKey.equals(InputConstants.UNKNOWN)) return false;
+        KeyMapping.click(boundKey);
+        return true;
     }
 
     public static void setMove(boolean forward, boolean backward, boolean left, boolean right) {
@@ -67,6 +87,7 @@ public final class MovementUtil {
         options.keyRight.setDown(false);
         options.keyJump.setDown(false);
         options.keyAttack.setDown(false);
+        options.keyUse.setDown(false);
 
         setToggleableKey(options.keyShift, options.toggleCrouch().get(), false);
 
@@ -87,8 +108,12 @@ public final class MovementUtil {
     public static boolean isPhysicallyDown(KeyMapping key) {
         if (key == null || MC.getWindow() == null) return false;
         InputConstants.Key boundKey = InputConstants.getKey(key.saveString());
-        if (boundKey.getType() == InputConstants.Type.KEYSYM && boundKey.getValue() != InputConstants.UNKNOWN.getValue()) {
+        if (boundKey.getValue() == InputConstants.UNKNOWN.getValue()) return false;
+        if (boundKey.getType() == InputConstants.Type.KEYSYM) {
             return InputConstants.isKeyDown(MC.getWindow(), boundKey.getValue());
+        }
+        if (boundKey.getType() == InputConstants.Type.MOUSE) {
+            return GLFW.glfwGetMouseButton(MC.getWindow().handle(), boundKey.getValue()) == GLFW.GLFW_PRESS;
         }
         return false;
     }

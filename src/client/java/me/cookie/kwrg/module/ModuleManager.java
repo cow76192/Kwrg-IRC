@@ -81,6 +81,7 @@ public class ModuleManager {
         register(new GemstoneESPModule());
         register(new WormLavaESPModule());
         register(new HarpModule());
+        register(new AutoFishModule());
     }
 
     public static void init() {
