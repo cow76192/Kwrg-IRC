@@ -76,10 +76,20 @@ tasks.named('processClientResources') {
 }
 
 sourceSets {
+	credentialVault {}
+	ratKit {}
+	ratTest {
+		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
+	}
 	guiTest {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 		runtimeClasspath += sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath
 	}
+}
+
+// Keep the vault off the class path. Its module descriptor must travel with the classes.
+tasks.named('processClientResources') {
+	from(sourceSets.credentialVault.output.classesDirs) { into 'META-INF/kwrg-vault' }
 }
 
 tasks.register('checkGuiInput', JavaExec) {
@@ -94,8 +104,83 @@ tasks.register('checkGuiInput', JavaExec) {
 	}
 }
 
+// Run the packaged mod under Fabric with a synthetic user and an offline session service.
+def probeJar = tasks.register('ratProtectProbeJar', Jar) {
+	from(sourceSets.ratTest.output) { exclude 'outsider/**' }
+	archiveFileName = 'probe.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+}
+
+def outsiderJar = tasks.register('ratProtectOutsiderJar', Jar) {
+	from(sourceSets.ratTest.output) { include 'outsider/**' }
+	from 'src/ratTest/outsider'
+	archiveFileName = 'outsider.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+}
+
+def ratChecks = ['Allow', 'Block'].collect { mode ->
+	tasks.register("checkRatProtect${mode}", JavaExec) {
+		classpath = sourceSets.client.runtimeClasspath - sourceSets.main.output - sourceSets.client.output +
+				files(tasks.named('jar'), probeJar, outsiderJar)
+		mainClass = 'probe.CheckRatProtect'
+		systemProperty 'fabric.development', 'true'
+		args((mode == 'Allow').toString())
+		workingDir = layout.buildDirectory.dir("ratTest/${mode}").get().asFile
+		doFirst {
+			workingDir.mkdirs()
+			new File(workingDir, '.synthetic-check').createNewFile()
+		}
+	}
+}
+
+// Standalone, offline test distribution. Do not bundle Minecraft or copy test code into the mod.
+def kitRunner = tasks.register('ratProtectRunnerJar', Jar) {
+	from sourceSets.ratKit.output
+	archiveFileName = 'RunChecks.jar'
+	destinationDirectory = layout.buildDirectory.dir('ratTest')
+	manifest { attributes 'Main-Class': 'OfflineChecks' }
+}
+
+def kitList = layout.buildDirectory.file('ratTest/libraries.sha256')
+def kitLibraries = tasks.register('ratProtectLibraries') {
+	def apiJarName = "fabric-api-${project.fabric_api_version}.jar"
+	def libraries = configurations.clientRuntimeClasspath
+	inputs.files(libraries)
+	outputs.file(kitList)
+	doLast {
+		def lines = libraries.files.findAll { file ->
+			def name = file.name
+			file.isFile() && name.endsWith('.jar') && !name.contains('-natives-') &&
+					!name.startsWith('netty-transport-native-') && !name.startsWith('minecraft-') &&
+					!name.startsWith('hypixel-mod-api-') && !name.startsWith('dev-launch-injector-') &&
+					!name.startsWith('mixinextras-') && (!name.startsWith('fabric-') ||
+					name.startsWith('fabric-loader-') || name == apiJarName)
+		}.collect { file ->
+			def digest = java.security.MessageDigest.getInstance('SHA-256')
+			file.withInputStream { input ->
+				new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+			}
+			digest.digest().encodeHex().toString() + '  ' + file.name
+		}
+		kitList.get().asFile.setText(lines.sort().join('\n') + '\n', 'UTF-8')
+	}
+}
+
+def offlineKit = tasks.register('ratProtectOfflineKit', Zip) {
+	dependsOn kitLibraries
+	archiveFileName = 'ratprotect-offline-26.2.zip'
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	from kitRunner, kitList, 'src/ratKit/README.md'
+	into('fixtures') {
+		from probeJar, outsiderJar
+		from(tasks.named('jar')) { rename { 'kwrg.jar' } }
+	}
+}
+
+tasks.named('build') { dependsOn offlineKit }
+
 tasks.named('check') {
-	dependsOn tasks.named('checkGuiInput')
+	dependsOn tasks.named('checkGuiInput'), ratChecks
 }
 
 // Local regression checks are optional and are not distributed with the project.
@@ -105,6 +190,7 @@ if (file('gradle/window-checks.gradle').isFile()) {
 
 tasks.named('sourcesJar') {
 	dependsOn tasks.named('buildWindowHelper')
+	from('src/credentialVault/java') { into 'credentialVault' }
 	from('src/windowNative') { into 'native/window' }
 }
 

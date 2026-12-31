@@ -9,6 +9,7 @@ import me.cookie.kwrg.irc.manager.*;
 import me.cookie.kwrg.module.ModuleManager;
 import me.cookie.kwrg.module.modules.style.FontModule;
 import me.cookie.kwrg.module.modules.style.ParticleLyricsModule;
+import me.cookie.kwrg.ratprotect.RatProtect;
 import me.cookie.kwrg.render.particleLyrics.WorldParticleLyricsRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.EmojiUtil;
@@ -61,6 +62,7 @@ public class CookieMain implements ClientModInitializer {
         WormLavaESPManager.init();
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ParticleLyricsModule.stop());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(RatProtect::stopping);
 
         CompletableFuture.runAsync(() -> {
             try {
@@ -73,6 +75,7 @@ public class CookieMain implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            RatProtect.flush(client);
             ChatNotifier.flush();
             TpsTracker.tick();
             ExperimentsManager.onTick(client);

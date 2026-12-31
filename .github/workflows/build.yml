@@ -26,3 +26,9 @@ jobs:
         with:
           name: Artifacts
           path: build/libs/
+      - name: capture offline RatProtect checks
+        uses: actions/upload-artifact@v7
+        with:
+          name: RatProtect-offline
+          path: build/distributions/ratprotect-offline-26.2.zip
+          if-no-files-found: error

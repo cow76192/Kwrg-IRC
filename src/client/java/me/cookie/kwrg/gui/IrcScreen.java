@@ -2,6 +2,7 @@ package me.cookie.kwrg.gui;
 
 import me.cookie.cookieGlib.CookieBlur;
 import me.cookie.cookieGlib.ui.UiRoot;
+import me.cookie.kwrg.ratprotect.RatProtectScreen;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.ParticleBackgroundComponent;
 import me.cookie.kwrg.gui.component.RadialMenuComponent;
@@ -57,6 +58,14 @@ public class IrcScreen extends Screen {
     /** 打开点位管理浮层。 */
     public void openWaypointOverlay(float originX, float originY, PanelItemComponent source) {
         openOverlay(() -> new WaypointScreen(this, source, originX, originY));
+    }
+
+    public void openRatProtectOverlay(float originX, float originY, PanelItemComponent source) {
+        openOverlay(() -> new RatProtectScreen(this, source, originX, originY));
+    }
+
+    public boolean hasOverlay(OverlayScreen overlay) {
+        return pointOverlay == overlay;
     }
 
     /** 打开自动补充设置浮层。 */
