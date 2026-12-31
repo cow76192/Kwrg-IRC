@@ -6,6 +6,7 @@ import com.mojang.authlib.yggdrasil.YggdrasilUserApiService;
 import com.mojang.authlib.yggdrasil.YggdrassilTelemetrySession;
 import com.mojang.realmsclient.client.FileUpload;
 import com.mojang.realmsclient.client.RealmsClient;
+import me.cookie.kwrg.gui.TokenLoginScreen;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.User;
 
@@ -69,12 +70,13 @@ public final class ProtectedCredential {
 
     /** The action can only report success. Its caller must consume a live, one-shot UI confirmation. */
     public interface ClipboardAction {
-        boolean kwrg$copyConfirmed(RatProtectScreen screen);
+        boolean kwrg$copyConfirmed(TokenLoginScreen screen);
     }
 
     @SuppressWarnings("unchecked")
-    public boolean copyConfirmed(Object owner, RatProtectScreen screen) {
-        if (!(owner instanceof User user) || screen == null || !screen.consumeApproval(user)) return false;
+    public boolean copyConfirmed(Object owner, TokenLoginScreen screen) {
+        if (!(owner instanceof User user) || screen == null || screen.getClass() != TokenLoginScreen.class
+                || !screen.consumeCopyApproval(user)) return false;
         return ((Predicate<Object>) sealed).test(owner);
     }
 

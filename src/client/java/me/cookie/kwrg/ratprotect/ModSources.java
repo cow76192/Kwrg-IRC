@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
@@ -96,6 +97,16 @@ final class ModSources {
         return pins;
     }
 
+    String location(Identity identity) {
+        if (identity == null) return null;
+        for (var entry : identities.entrySet()) {
+            if (identity.equals(entry.getValue())) {
+                return entry.getKey().toString();
+            }
+        }
+        return null;
+    }
+
     // Merged code has the target's CodeSource. Only attribute the recorded mixin if exactly
     // one loaded root contains its class. This evidence never conveys permission.
     Identity mixinOwner(String mixin) {
@@ -150,10 +161,15 @@ final class ModSources {
             temp = Files.createTempFile(allowlist.getParent(), "ratprotect-", ".tmp");
             Files.write(temp, lines);
             if (!readPins(temp).equals(updated)) return false;
-            Files.move(temp, allowlist, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(temp, allowlist, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temp, allowlist, StandardCopyOption.REPLACE_EXISTING);
+            }
             pins = Set.copyOf(updated);
             return true;
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException e) {
+            LoggerFactory.getLogger("RatProtect").warn("[RatProtect] Failed to update allowlist: {}", e.getClass().getSimpleName());
             return false;
         } finally {
             if (temp != null) {

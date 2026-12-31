@@ -1,9 +1,9 @@
 package me.cookie.kwrg.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import me.cookie.kwrg.gui.TokenLoginScreen;
 import me.cookie.kwrg.ratprotect.ProtectedCredential;
 import me.cookie.kwrg.ratprotect.RatProtect;
-import me.cookie.kwrg.ratprotect.RatProtectScreen;
 import net.minecraft.client.User;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,7 +18,7 @@ abstract class UserTokenMixin implements ProtectedCredential.ClipboardAction {
     @Unique private volatile ProtectedCredential kwrg$credential;
 
     @Override
-    public boolean kwrg$copyConfirmed(RatProtectScreen screen) {
+    public boolean kwrg$copyConfirmed(TokenLoginScreen screen) {
         return kwrg$credential.copyConfirmed(this, screen);
     }
 
