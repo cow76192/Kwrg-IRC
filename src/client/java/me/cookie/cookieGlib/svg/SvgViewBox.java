@@ -39,6 +39,37 @@ public record SvgViewBox(double x, double y, double width, double height, Alignm
         return new SvgViewBox(x, y, width, height, Alignment.DEFAULT);
     }
 
+    public record Size(double width, double height) {}
+
+    /** 声明的逻辑尺寸独立于设备像素，缺少一边时由 viewBox 的宽高比推导。 */
+    public static Size intrinsicSize(SvgNode root) {
+        double w = SvgNumbers.length(root.attribute("width"), Double.NaN, -1);
+        double h = SvgNumbers.length(root.attribute("height"), Double.NaN, -1);
+        SvgViewBox box = root.viewBox();
+        if (box != null && box.width > 0 && box.height > 0) {
+            if (w <= 0) w = h > 0 ? h * box.width / box.height : box.width;
+            if (h <= 0) h = w * box.height / box.width;
+        }
+        return new Size(w, h);
+    }
+
+    /** 资源定义处的用户坐标系不随引用它的图形移动到另一个嵌套视口。 */
+    public static SvgViewBox definition(SvgNode resource, double width, double height) {
+        for (SvgNode node = resource.parent(); node != null; node = node.parent()) {
+            if (!"svg".equals(node.tag()) && !"symbol".equals(node.tag())) continue;
+            if (node.viewBox() != null) return node.viewBox();
+            if (node.parent() != null) {
+                SvgViewBox outer = definition(node, width, height);
+                width = outer.width;
+                height = outer.height;
+            }
+            width = SvgNumbers.length(node.attribute("width"), width, width);
+            height = SvgNumbers.length(node.attribute("height"), height, height);
+            break;
+        }
+        return implicit(0, 0, width, height);
+    }
+
     public static SvgViewBox image(int width, int height, String aspectRatio) {
         return new SvgViewBox(0, 0, width, height, Alignment.parse(aspectRatio));
     }

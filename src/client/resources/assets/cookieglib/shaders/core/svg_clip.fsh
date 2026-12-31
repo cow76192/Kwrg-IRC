@@ -9,6 +9,5 @@ out vec4 fragColor;
 void main() {
     if (any(lessThan(paintUv, vec2(0))) || any(greaterThan(paintUv, vec2(1)))) discard;
     vec4 paint = texture(Sampler0, paintUv);
-    paint.a *= texture(Sampler1, maskUv).a * opacity;
-    fragColor = paint;
+    fragColor = paint * (texture(Sampler1, maskUv).a * opacity);
 }

@@ -124,27 +124,42 @@ public final class SvgAtlas {
         return source.getRGB(0, 0, w, h, null, 0, w);
     }
 
-    /** 将 ARGB 图像就地转换为 NativeImage 所需的 ABGR 像素数组，供单图和独立图层直接上传。 */
-    public static int[] toAbgr(BufferedImage source) {
-        int[] data = rawArgb(source);
-        for (int i = 0; i < data.length; i++) {
-            int argb = data[i];
-            data[i] = (argb & 0xff00ff00) | ((argb >>> 16) & 255) | ((argb & 255) << 16);
+    private static int abgr(int argb, boolean premultiply) {
+        int alpha = argb >>> 24;
+        if (!premultiply || alpha == 255) {
+            return (argb & 0xff00ff00) | ((argb >>> 16) & 255) | ((argb & 255) << 16);
         }
+        if (alpha == 0) return 0;
+        int red = ((argb >>> 16 & 255) * alpha + 127) / 255;
+        int green = ((argb >>> 8 & 255) * alpha + 127) / 255;
+        int blue = ((argb & 255) * alpha + 127) / 255;
+        return (alpha << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    public static int[] toAbgr(BufferedImage source) {
+        return toAbgr(source, false);
+    }
+
+    /** 上传前一次完成通道交换与颜色预乘。描边覆盖率的四个独立通道只需交换顺序。 */
+    public static int[] toAbgr(BufferedImage source, boolean premultiply) {
+        int[] data = rawArgb(source);
+        for (int i = 0; i < data.length; i++) data[i] = abgr(data[i], premultiply);
         return data;
     }
 
-    /** 将 ARGB 源图像逐行转换并写入图集 ABGR 像素缓冲区，避免中间数组分配。 */
     public static void blitAbgr(BufferedImage source, int[] destAbgr, int destWidth, int destX, int destY) {
+        blitAbgr(source, destAbgr, destWidth, destX, destY, false);
+    }
+
+    /** 上传图集时直接写入预乘的 ABGR 数据，不分配中间像素数组。 */
+    public static void blitAbgr(BufferedImage source, int[] destAbgr, int destWidth, int destX, int destY,
+                                boolean premultiply) {
         int w = source.getWidth(), h = source.getHeight();
         int[] src = rawArgb(source);
         for (int row = 0; row < h; row++) {
             int srcOff = row * w;
             int dstOff = (destY + row) * destWidth + destX;
-            for (int col = 0; col < w; col++) {
-                int argb = src[srcOff + col];
-                destAbgr[dstOff + col] = (argb & 0xff00ff00) | ((argb >>> 16) & 255) | ((argb & 255) << 16);
-            }
+            for (int col = 0; col < w; col++) destAbgr[dstOff + col] = abgr(src[srcOff + col], premultiply);
         }
     }
 

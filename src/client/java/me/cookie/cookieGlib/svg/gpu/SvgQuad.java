@@ -37,7 +37,8 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
             .withFragmentShader(shader)
             .withBindGroupLayout(BindGroupLayouts.MATRICES_PROJECTION)
             .withBindGroupLayout(mask ? BindGroupLayouts.SAMPLER0_SAMPLER1 : BindGroupLayouts.SAMPLER0)
-            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+            .withColorTargetState(new ColorTargetState(mask
+                    ? BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA : BlendFunction.TRANSLUCENT))
             .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
             .withPrimitiveTopology(PrimitiveTopology.QUADS)
             .withCull(false)
@@ -69,7 +70,8 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
         var clip = GuiRenderContext.scissor(graphics);
         var bounds = GuiRenderContext.bounds(pose, x0, y0, x1 - x0, y1 - y0, clip);
         if (bounds != null) {
-            int color = (alpha << 24) | (rgb & 0xffffff);
+            // 预乘纹理的颜色和透明度一起淡出，描边着色器则独立读取覆盖率与原色。
+            int color = strokeLevel < 0 ? alpha * 0x01010101 : (alpha << 24) | (rgb & 0xffffff);
             GuiRenderContext.state(graphics).addGuiElement(new SvgQuad(
                     pose, clip, bounds, texture, x0, y0, x1, y1, u0, v0, u1, v1, color, uv, strokeLevel));
         }
@@ -78,7 +80,7 @@ record SvgQuad(Matrix3x2f pose, ScreenRectangle scissorArea, ScreenRectangle bou
     @Override
     public RenderPipeline pipeline() {
         if (strokeLevel >= 0) return STROKE;
-        return uv == null ? RenderPipelines.GUI_TEXTURED : CLIP;
+        return uv == null ? RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA : CLIP;
     }
 
     @Override

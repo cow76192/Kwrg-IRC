@@ -6,14 +6,17 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.PathIterator;
+import java.awt.geom.Rectangle2D;
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class SvgPath {
 
     private static final int CUBIC = 1;
     private static final int QUADRATIC = 2;
-    private static final double QUARTER_TURN = Math.PI / 2.0;
     // 单条路径最大段数与测长展平步数上限，防止超长路径数据拖慢解析线程。
-    private static final int MAX_SEGMENTS = 16384;
+    static final int MAX_SEGMENTS = 16384;
     private static final int MAX_LENGTH_STEPS = 100000;
 
     private SvgPath() {
@@ -62,7 +65,113 @@ public final class SvgPath {
         return path;
     }
 
-    public record Parsed(Path2D.Double path, int segments) {
+    /** 同一帧的描边、标记和包围盒都要取自同一条路径。 */
+    public static final class Geometry {
+        public static final Geometry EMPTY = new Geometry(null, null);
+        private final Parsed parsed;
+        private final Path2D path;
+        private final Path2D drawingPath;
+        private final double lengthScale;
+        private volatile Rectangle2D bounds;
+
+        public Geometry(Parsed parsed, String pathLength) {
+            this.parsed = parsed;
+            path = parsed == null || parsed.path().getCurrentPoint() == null ? null : parsed.path();
+            drawingPath = SvgPath.drawingPath(path);
+            lengthScale = SvgPath.lengthScale(path, pathLength);
+        }
+
+        /** 标记与路径测量读取原始顶点，填充和描边使用已处理零长度起点的副本。 */
+        public Path2D path() { return path; }
+        public Path2D drawingPath() { return drawingPath; }
+        public double lengthScale() { return lengthScale; }
+        public int segments() { return parsed == null ? 0 : parsed.segments(); }
+
+        public boolean isArcInterior(int cubic) {
+            return parsed != null && parsed.arcInteriors() != null && parsed.arcInteriors().get(cubic);
+        }
+
+        public OmittedVertex omittedVertex(int index) {
+            return parsed == null || parsed.omitted().isEmpty() ? null : parsed.omitted().get(index);
+        }
+
+        public Rectangle2D bounds() {
+            if (path == null) return null;
+            Rectangle2D cached = bounds;
+            if (cached == null) bounds = cached = path.getBounds2D();
+            return (Rectangle2D) cached.clone();
+        }
+    }
+
+    /** Path2D 会合并相邻移动、重复闭合等操作，标记仍需原始顶点。 */
+    public record OmittedVertex(int type, double x, double y) {}
+
+    public record Parsed(Path2D.Double path, int segments, BitSet arcInteriors, Map<Integer, OmittedVertex> omitted) {
+        public Parsed(Path2D.Double path, int segments) {
+            this(path, segments, null, Map.of());
+        }
+    }
+
+    /**
+     * AWT 会把开头的零长度边当成水平方向参与连接。绘制时从首个有效方向起笔，
+     * 仅有一个点的子路径则保留一条开放的零长度边，让端帽决定可见范围。
+     */
+    public static Path2D drawingPath(Path2D original) {
+        if (original == null) return null;
+        double[] p = new double[6];
+        double x = 0, y = 0;
+        boolean start = false;
+        for (PathIterator it = original.getPathIterator(null); !it.isDone(); it.next()) {
+            int type = it.currentSegment(p);
+            if (type == PathIterator.SEG_MOVETO) {
+                x = p[0];
+                y = p[1];
+                start = true;
+            } else {
+                if (start && stationary(type, p, x, y)) return withoutEmptyStarts(original, p);
+                start = false;
+            }
+        }
+        return original;
+    }
+
+    private static boolean stationary(int type, double[] p, double x, double y) {
+        if (type == PathIterator.SEG_CLOSE) return true;
+        int count = type == PathIterator.SEG_CUBICTO ? 6 : type == PathIterator.SEG_QUADTO ? 4 : 2;
+        for (int i = 0; i < count; i += 2) if (p[i] != x || p[i + 1] != y) return false;
+        return true;
+    }
+
+    private static Path2D withoutEmptyStarts(Path2D original, double[] p) {
+        Path2D.Double result = new Path2D.Double(original.getWindingRule());
+        double x = 0, y = 0;
+        boolean start = false, pending = false;
+        for (PathIterator it = original.getPathIterator(null); !it.isDone(); it.next()) {
+            int type = it.currentSegment(p);
+            if (type == PathIterator.SEG_MOVETO) {
+                if (pending) result.lineTo(x, y);
+                result.moveTo(x = p[0], y = p[1]);
+                start = true;
+                pending = false;
+            } else if (start && stationary(type, p, x, y)) {
+                pending = true;
+                if (type == PathIterator.SEG_CLOSE) {
+                    result.lineTo(x, y);
+                    result.moveTo(x, y);
+                    pending = false;
+                }
+            } else {
+                start = pending = false;
+                switch (type) {
+                    case PathIterator.SEG_LINETO -> result.lineTo(p[0], p[1]);
+                    case PathIterator.SEG_QUADTO -> result.quadTo(p[0], p[1], p[2], p[3]);
+                    case PathIterator.SEG_CUBICTO -> result.curveTo(p[0], p[1], p[2], p[3], p[4], p[5]);
+                    case PathIterator.SEG_CLOSE -> result.closePath();
+                }
+            }
+        }
+        if (pending) result.lineTo(x, y);
+        return result;
     }
 
     public static Path2D.Double points(String raw, boolean closed) {
@@ -99,7 +208,20 @@ public final class SvgPath {
         }
         Parser parser = new Parser(d, path);
         parser.run();
-        return new Parsed(path, parser.segments);
+        return new Parsed(path, parser.segments, parser.arcInteriors,
+                parser.omitted == null ? Map.of() : Map.copyOf(parser.omitted));
+    }
+
+    static Parsed fromCommands(String commands, double[] values, boolean closed) {
+        Path2D.Double path = new Path2D.Double();
+        Parser parser = new Parser("", path);
+        parser.coordinates = values;
+        for (int i = 0; i < commands.length(); i++) {
+            if (!parser.segment(commands.charAt(i))) break;
+        }
+        if (closed && parser.segments != 0) path.closePath();
+        return new Parsed(path, parser.segments, parser.arcInteriors,
+                parser.omitted == null ? Map.of() : Map.copyOf(parser.omitted));
     }
 
     private static final class Parser {
@@ -107,6 +229,8 @@ public final class SvgPath {
         private final SvgNumbers input;
         private final Path2D.Double path;
         private final double[] values = new double[6];
+        private double[] coordinates;
+        private int offset;
         private double currentX;
         private double currentY;
         private double startX;
@@ -116,6 +240,16 @@ public final class SvgPath {
         private int controlKind;
         private char command;
         private int segments;
+        private int cubicCount;
+        private BitSet arcInteriors;
+        private Map<Integer, OmittedVertex> omitted;
+        private int pendingMove = -1;
+        private boolean lastClosed;
+
+        private void omit(int index, int type) {
+            if (omitted == null) omitted = new HashMap<>();
+            omitted.put(index, new OmittedVertex(type, currentX, currentY));
+        }
 
         Parser(String text, Path2D.Double path) {
             this.input = new SvgNumbers(text);
@@ -124,23 +258,35 @@ public final class SvgPath {
 
         void run() {
             if (input.peek() != 'M' && input.peek() != 'm') return;
-            while (!input.end()) {
+            while (!input.end() && segments < MAX_SEGMENTS) {
                 char ch = input.peek();
                 if (isCommand(ch)) {
                     input.take(ch);
                     input.spaces();
-                    if (ch == 'Z' || ch == 'z') {
-                        close();
-                        continue;
-                    }
                     command = ch;
                 }
                 // 仅输出完整的路径段，遇到无效输入或达到段数上限时保留此前解析成功的部分。
-                if (command == 0 || segments >= MAX_SEGMENTS || !apply(command)) return;
-                segments++;
+                if (!segment(command)) return;
                 if (command == 'M') command = 'L';
                 else if (command == 'm') command = 'l';
             }
+        }
+
+        private boolean segment(char command) {
+            if (command == 'Z' || command == 'z') {
+                if (lastClosed) omit(segments, PathIterator.SEG_CLOSE);
+                close();
+                pendingMove = -1;
+                lastClosed = true;
+            } else {
+                if (command == 0 || !apply(command)) return false;
+                if (omitted == null || !omitted.containsKey(segments)) {
+                    pendingMove = command == 'M' || command == 'm' ? segments : -1;
+                    lastClosed = false;
+                }
+            }
+            segments++;
+            return true;
         }
 
         private boolean apply(char cmd) {
@@ -181,6 +327,7 @@ public final class SvgPath {
             }
             double x = relative ? values[0] + currentX : values[0];
             double y = relative ? values[1] + currentY : values[1];
+            if (pendingMove >= 0) omit(pendingMove, PathIterator.SEG_MOVETO);
             path.moveTo(x, y);
             currentX = x;
             currentY = y;
@@ -247,6 +394,7 @@ public final class SvgPath {
                 y += currentY;
             }
             path.curveTo(x1, y1, x2, y2, x, y);
+            cubicCount++;
             controlX = x2;
             controlY = y2;
             controlKind = CUBIC;
@@ -320,6 +468,7 @@ public final class SvgPath {
             double x1 = currentX;
             double y1 = currentY;
             if (x1 == x && y1 == y) {
+                omit(segments, PathIterator.SEG_LINETO);
                 return;
             }
             double rx = Math.abs(radiusX);
@@ -380,24 +529,34 @@ public final class SvgPath {
             } else if (!sweep && delta > 0.0) {
                 delta -= Math.PI * 2.0;
             }
-            int segments = (int) Math.ceil(Math.abs(delta) / QUARTER_TURN);
-            if (segments < 1) {
-                segments = 1;
-            }
-            double step = delta / segments;
             AffineTransform transform = new AffineTransform();
             transform.translate(centerX, centerY);
             transform.rotate(phi);
             transform.scale(rx, ry);
-            double angle = startAngle;
-            for (int i = 0; i < segments; i++) {
-                Arc2D segment = new Arc2D.Double(-1.0, -1.0, 2.0, 2.0, Math.toDegrees(-angle), Math.toDegrees(-step), Arc2D.OPEN);
-                path.append(segment.getPathIterator(transform), true);
-                angle += step;
+            // 一个 A 命令可拆成多段三次曲线。跳过起点，记录内部接缝，只有原始终点能放置标记。
+            Arc2D arc = new Arc2D.Double(-1, -1, 2, 2, Math.toDegrees(-startAngle), Math.toDegrees(-delta), Arc2D.OPEN);
+            PathIterator pieces = arc.getPathIterator(transform);
+            pieces.next();
+            if (pieces.isDone()) path.lineTo(x, y);
+            while (!pieces.isDone()) {
+                pieces.currentSegment(values);
+                pieces.next();
+                if (!pieces.isDone()) {
+                    if (arcInteriors == null) arcInteriors = new BitSet();
+                    arcInteriors.set(cubicCount);
+                }
+                path.curveTo(values[0], values[1], values[2], values[3],
+                        pieces.isDone() ? x : values[4], pieces.isDone() ? y : values[5]);
+                cubicCount++;
             }
         }
 
         private boolean readArguments(int count) {
+            if (coordinates != null) {
+                System.arraycopy(coordinates, offset, values, 0, count);
+                offset += count;
+                return true;
+            }
             for (int i = 0; i < count; i++) {
                 double value = input.number();
                 if (Double.isNaN(value)) return false;
@@ -408,6 +567,7 @@ public final class SvgPath {
         }
 
         private int readFlag() {
+            if (coordinates != null) return (int) coordinates[offset++];
             char flag = input.peek();
             if (flag != '0' && flag != '1') return -1;
             input.take(flag);

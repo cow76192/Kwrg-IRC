@@ -4,9 +4,11 @@ import me.cookie.cookieGlib.svg.SvgNode;
 import me.cookie.cookieGlib.svg.SvgParser;
 import me.cookie.cookieGlib.svg.effect.SvgAnimation;
 import me.cookie.cookieGlib.svg.effect.SvgCssAnimation;
+import me.cookie.cookieGlib.svg.effect.SvgMotion;
 import me.cookie.cookieGlib.svg.effect.SvgFilter;
 import me.cookie.cookieGlib.svg.style.SvgStyle;
 import me.cookie.cookieGlib.svg.style.SvgTransform;
+import me.cookie.cookieGlib.svg.style.SvgTransform.Origin;
 
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
@@ -33,6 +35,7 @@ final class SvgSubtree {
     private final int canvasWidth;
     private final int canvasHeight;
     private final boolean hasCssAnimations;
+    private boolean requiresFullSampling;
     private final Set<SvgNode> text = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<SvgNode> moving = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<SvgNode, SvgStyle> styleCache = new IdentityHashMap<>();
@@ -45,21 +48,32 @@ final class SvgSubtree {
         final Transform parent;
         final AffineTransform local;
         final SvgAnimation.Track track;
+        final SvgMotion motion;
         final SvgCssAnimation css;
+        final Origin origin;
         final boolean fixed;
         final boolean rotates;
         final AffineTransform fixedWorld;
         final double maxScale;
         final Transform dynamicRoot;
 
-        Transform(int id, Transform parent, AffineTransform local, SvgAnimation.Track track, SvgCssAnimation css) {
+        Transform(int id, Transform parent, AffineTransform local, SvgAnimation.Track track,
+                  SvgCssAnimation css, Origin origin, SvgMotion motion) {
             this.id = id;
             this.parent = parent;
+            this.motion = motion;
+            // 静态节点只需换算一次，动画则必须围绕原点应用每帧最终的局部矩阵。
+            if (track == null && css == null) {
+                local = origin.apply(local);
+                origin = Origin.ZERO;
+            }
+            this.origin = origin;
             this.local = local == null ? null : new AffineTransform(local);
             this.track = track;
             this.css = css;
-            this.fixed = track == null && css == null && (parent == null || parent.fixed);
+            this.fixed = track == null && css == null && motion == null && (parent == null || parent.fixed);
             this.rotates = (parent != null && parent.rotates)
+                    || (motion != null && motion.rotates())
                     || (track != null && track.rotates())
                     || (css != null && css.rotates());
             if (fixed) {
@@ -82,7 +96,7 @@ final class SvgSubtree {
                     ownScale = localScale * (track == null ? 1.0 : track.maxScale());
                 }
                 this.maxScale = baseScale * ownScale;
-                this.dynamicRoot = (track != null || css != null) ? this : parent.dynamicRoot;
+                this.dynamicRoot = (track != null || css != null || motion != null) ? this : parent.dynamicRoot;
             }
         }
 
@@ -127,21 +141,20 @@ final class SvgSubtree {
         }
 
         private void applyOwn(AffineTransform target, long time) {
+            if (motion != null) motion.apply(target, time);
+            if (origin != Origin.ZERO) target.translate(origin.x(), origin.y());
             if (css != null) {
                 css.applyTransform(target, time, local);
-                return;
-            }
-            // additive="replace" 轨道在生效区间内替代节点自身静态 transform，同时保留祖先变换；失效区间回退静态局部变换。
-            if (track != null && track.replace()) {
+            } else if (track != null && track.replace()) {
+                // 替换动画失效时回退静态局部变换。
                 if (!track.apply(target, time) && local != null) {
                     target.concatenate(local);
                 }
-                return;
+            } else {
+                if (local != null) target.concatenate(local);
+                if (track != null) track.apply(target, time);
             }
-            if (local != null) {
-                target.concatenate(local);
-            }
-            if (track != null) track.apply(target, time);
+            if (origin != Origin.ZERO) target.translate(-origin.x(), -origin.y());
         }
 
         /** 返回从指定祖先（要求中间链路均为静态变换）到当前节点的相对变换。 */
@@ -200,6 +213,11 @@ final class SvgSubtree {
                         SvgStyle rootStyle, int width, int height) {
         var plan = new SvgSubtree(document, viewport, width, height);
         SvgNode root = document.root();
+        // 标记可以伸出引用图形的包围盒，交给按完整路径绘制的管线处理。
+        if (root.index().values().stream().anyMatch(n -> "marker".equals(n.tag()))) return null;
+        // 混合模式依赖已绘制的背景，不能把参与混合的前后景拆成独立纹理。
+        if (document.rules().stream().anyMatch(rule -> rule.declarations().containsKey("mix-blend-mode")
+                || rule.important().containsKey("mix-blend-mode"))) return null;
         // 根 <svg> 存在动画或组级合成效果（opacity/mask/filter/clip-path）时回退软件合成，保证与规范一致。
         if (SvgAnimation.animated(root) || plan.cssAnimation(rootStyle) != null
                 || rootStyle.opacity("opacity", 1) != 1
@@ -209,6 +227,7 @@ final class SvgSubtree {
         }
 
         plan.mark(root, rootStyle);
+        if (plan.requiresFullSampling) return null;
         // 隐藏组中的定义仍可被外部图层引用，分层时跳过该组会把动画固化在首帧。
         for (SvgNode node : plan.moving) {
             if ("stop".equals(node.tag()) || "clippath".equals(node.tag())
@@ -217,7 +236,7 @@ final class SvgSubtree {
                 return null;
             }
         }
-        Transform rootTransform = plan.makeTransform(null, base, null, null);
+        Transform rootTransform = new Transform(plan.nextTransformId++, null, base, null, null, Origin.ZERO, null);
         if (!(rootTransform.maxScale > 0) || !Double.isFinite(rootTransform.maxScale)) {
             return null;
         }
@@ -242,11 +261,6 @@ final class SvgSubtree {
         return allGeometryRepaint ? null : new Plan(plan.batches, plan.nextTransformId);
     }
 
-    private Transform makeTransform(Transform parent, AffineTransform local,
-                                    SvgAnimation.Track track, SvgCssAnimation css) {
-        return new Transform(nextTransformId++, parent, local, track, css);
-    }
-
     private SvgStyle styleOf(SvgStyle parent, SvgNode node) {
         SvgStyle cached = styleCache.get(node);
         if (cached != null) return cached;
@@ -258,15 +272,26 @@ final class SvgSubtree {
 
     private SvgCssAnimation cssAnimation(SvgStyle style) {
         if (!hasCssAnimations) return null;
-        String shorthand = style.get("animation");
-        if (shorthand == null) return null;
-        SvgCssAnimation animation = document.animations().get(shorthand);
+        if (style.animationList().isEmpty()) return null;
+        // 独立时间轴无法合并成一个图层轨道，交给逐帧矢量计划或软件管线按声明顺序采样。
+        if (style.animationList().size() > 1) {
+            requiresFullSampling = true;
+            return null;
+        }
+        SvgCssAnimation animation = document.animations().get(style.animationList().getFirst());
+        if (animation != null && animation.needsLayout()) requiresFullSampling = true;
         return animation == null ? null : animation.withoutImportant(style);
     }
 
-    private SvgCssAnimation layerAnimation(SvgStyle style) {
-        SvgCssAnimation animation = cssAnimation(style);
-        return animation == null ? null : animation.withBaseTransform(style.get("transform"));
+    // 基础矩阵、缺省关键帧和变换原点必须共用同一个参考框。
+    private Transform nodeTransform(Transform parent, SvgNode node, SvgStyle style,
+                                    SvgAnimation.Track track, SvgCssAnimation css) {
+        Rectangle2D box = SvgRenderer.referenceBox(document, node, style, viewport, 0);
+        AffineTransform local = style.readTransform(node, box.getWidth(), box.getHeight());
+        SvgCssAnimation transform = css != null && css.changesTransform()
+                ? css.withBaseTransform(style.get("transform"), box.getWidth(), box.getHeight(), style.number("font-size", 16))
+                : null;
+        return new Transform(nextTransformId++, parent, local, track, transform, Origin.of(style, box), node.motion());
     }
 
     private static boolean hasRef(String value) {
@@ -274,10 +299,17 @@ final class SvgSubtree {
     }
 
     private boolean mark(SvgNode node, SvgStyle parentStyle) {
-        boolean dynamic = SvgAnimation.isAnimation(node.tag());
+        // 实例内部的动画无法用原定义的静态纹理表示，交给逐帧矢量计划或软件采样。
+        if (node.animatedInstance()) requiresFullSampling = true;
+        if (node.declarations().inline("mix-blend-mode") != null) requiresFullSampling = true;
+        boolean dynamic = node.hasAnimation();
         if ("text".equals(node.tag())) text.add(node);
+        if ("textpath".equals(node.tag())) {
+            SvgNode path = SvgRenderer.resolve(document, node.href());
+            if (path != null && (SvgAnimation.animated(path) || hasCssAnimations)) dynamic = true;
+        }
         SvgStyle style = null;
-        if (hasCssAnimations && !dynamic && !SvgRenderer.SKIP.contains(node.tag())) {
+        if (hasCssAnimations && !SvgAnimation.isAnimation(node.tag())) {
             style = node == document.root() ? parentStyle : styleOf(parentStyle, node);
             if (cssAnimation(style) != null) dynamic = true;
         }
@@ -335,20 +367,17 @@ final class SvgSubtree {
         SvgAnimation.Track opacityTrack = null;
 
         Map<String, SvgAnimation.Track> geoTracks = null;
-        boolean hasNonAnimationChild = false;
-        for (SvgNode child : node.children()) {
-            if (!SvgAnimation.isAnimation(child.tag())) {
-                hasNonAnimationChild = true;
-                continue;
-            }
-
+        boolean hasNonAnimationChild = node.children().stream().anyMatch(child -> !SvgAnimation.isAnimation(child.tag()));
+        for (SvgNode child : node.animationTracks()) {
             if ("animatetransform".equals(child.tag())) {
+                if (style.blocksSmil("transform")) continue;
                 if (transformTrack != null || (css != null && css.changesTransform())) return null;
                 transformTrack = SvgAnimation.Track.compile(node, child, Double.NaN, style);
                 if (transformTrack == null) return null;
             } else {
                 String key = child.attribute("attributeName");
                 if (key == null) return null;
+                if (style.blocksSmil(key)) continue;
                 if ("opacity".equals(key)) {
                     if (container || opacityTrack != null || (css != null && css.changesOpacity())) return null;
                     opacityTrack = SvgAnimation.Track.compile(node, child, viewport.lengthBasis(key), style);
@@ -373,8 +402,11 @@ final class SvgSubtree {
         // 图层纹理随祖先一起缩放，固定宽度描边交由逐帧矢量计划或软件渲染。
         if (!container && style.nonScalingStroke()) return false;
 
-        SvgCssAnimation css = layerAnimation(style);
+        SvgCssAnimation css = cssAnimation(style);
         if (container && css != null && css.changesPaint()) return false;
+        // 首帧没有描边时，预先裁出的纹理容不下动画中新增的描边。
+        if (css != null && css.changesStrokePaint() && "none".equalsIgnoreCase(style.get("stroke", "none"))) return false;
+        if ("use".equals(node.tag()) && css != null && css.changesPaint()) return false;
 
         LeafAnim anim = parseAnimations(node, style, container, css);
         if (anim == null) return false;
@@ -382,19 +414,19 @@ final class SvgSubtree {
         if (!container) {
             if (anim.hasNonAnimChild()) return false;
 
-            boolean cssTransform = css != null && css.changesTransform();
+            boolean movingTransform = anim.transform() != null || node.motion() != null || css != null && css.changesTransform();
             boolean cssOpacity = css != null && css.changesOpacity();
             boolean cssPaint = css != null && css.changesPaint();
             if (anim.geometry() != null) {
                 // 局部重绘节点在光栅化阶段需要求值 SMIL 几何属性，避免与同一节点的变换/透明度动画叠加。
-                if (anim.transform() != null || anim.opacity() != null || css != null) return false;
+                if (movingTransform || anim.opacity() != null || css != null || SvgRenderer.usesObjectBox(style)) return false;
                 return geometry(node, parent, style, ancestor, clip, depth, anim.geometry());
             }
 
             boolean needsGlow = hasRef(style.get("filter"))
                     && SvgScene.glowSigma(SvgRenderer.resolve(document, style.get("filter"))) > 0;
             boolean needsSpecial = cssPaint
-                    || ((anim.transform() != null || cssTransform) && style.readTransform(node) != null)
+                    || (movingTransform && hasRef(style.get("transform")))
                     || ((anim.opacity() != null || cssOpacity) && style.opacity("opacity", 1) != 1);
             if (needsSpecial || needsGlow) {
                 Batch special = makeSpecialBatch(node, style, ancestor, clip, anim.transform(), anim.opacity(), css, null);
@@ -405,8 +437,8 @@ final class SvgSubtree {
                 if (needsSpecial) return false;
             }
 
-            Transform target = (anim.transform() != null || cssTransform)
-                    ? makeTransform(ancestor, null, anim.transform(), cssTransform ? css : null)
+            Transform target = movingTransform
+                    ? nodeTransform(ancestor, node, style, anim.transform(), css)
                     : ancestor;
             if (!(target.maxScale > 0) || !Double.isFinite(target.maxScale)) return false;
             return flush(List.of(node), parent, target, clip, depth, anim.opacity(), cssOpacity ? css : null);
@@ -418,16 +450,15 @@ final class SvgSubtree {
             return false;
         }
 
-        boolean cssTransform = css != null && css.changesTransform();
-        Transform transform = makeTransform(ancestor, style.readTransform(node), anim.transform(), cssTransform ? css : null);
+        // 子图形运动会改变参考框，不能把依赖它的变换原点或相对裁剪固定在首帧。
+        List<SvgNode> children = "switch".equals(node.tag()) ? SvgRenderer.switchChildren(node) : node.children();
+        boolean movingChildren = children.stream()
+                .anyMatch(child -> !SvgAnimation.isAnimation(child.tag()) && moving.contains(child));
+        if (movingChildren && SvgRenderer.usesObjectBox(style)) return false;
+        Transform transform = nodeTransform(ancestor, node, style, anim.transform(), css);
         if (!(transform.maxScale > 0) || !Double.isFinite(transform.maxScale)) return false;
 
         if (hasRef(style.get("clip-path"))) {
-            // 子图形运动时，组的包围盒可能逐帧变化，不能把相对裁剪固化成首帧的 GPU 蒙版。
-            List<SvgNode> children = "switch".equals(node.tag())
-                    ? SvgRenderer.switchChildren(node) : node.children();
-            boolean movingChildren = children.stream()
-                    .anyMatch(child -> !SvgAnimation.isAnimation(child.tag()) && moving.contains(child));
             Shape shape = SvgRenderer.clipShape(document, movingChildren ? null : node, style, viewport, 0);
             if (shape == null || shape.getBounds2D().isEmpty()) return false;
 
@@ -460,7 +491,7 @@ final class SvgSubtree {
             SvgStyle childStyle = styleOf(groupStyle, child);
             if (!SvgRenderer.mayDraw(child, childStyle)) continue;
 
-            SvgCssAnimation css = layerAnimation(childStyle);
+            SvgCssAnimation css = cssAnimation(childStyle);
             LeafAnim anim = parseAnimations(child, childStyle, false, css);
             if (anim == null || anim.hasNonAnimChild() || anim.geometry() != null) return false;
 
@@ -488,7 +519,8 @@ final class SvgSubtree {
             return null;
         }
 
-        AffineTransform localTransform = style.readTransform(node);
+        SvgNode instance = node;
+        SvgStyle instanceStyle = style;
         float baseOpacity = style.opacity("opacity", 1);
         if ("use".equals(node.tag())) {
             SvgNode target = SvgRenderer.resolve(document, node.href());
@@ -498,9 +530,9 @@ final class SvgSubtree {
             }
 
             style = SvgStyle.of(style, target, document.rules(), Map.of());
-            if (style.readTransform(target) != null || hasRef(style.get("filter"))
+            if (hasRef(style.get("transform")) || hasRef(style.get("filter"))
                     || hasRef(style.get("mask")) || hasRef(style.get("clip-path"))
-                    || style.get("animation") != null || style.opacity("opacity", 1) != 1 || !style.visible()) {
+                    || !style.animationList().isEmpty() || style.opacity("opacity", 1) != 1 || !style.visible()) {
                 return null;
             }
             node = target;
@@ -534,11 +566,12 @@ final class SvgSubtree {
         boolean cssTransform = css != null && css.changesTransform();
         boolean cssOpacity = css != null && css.changesOpacity();
         // 蒙版裁剪批次需要独立子节点，以便通过 parent 取得裁剪组世界矩阵并对自身局部变换求逆。
-        Transform target = (clipMask != null || localTransform != null || transformTrack != null || cssTransform)
-                ? makeTransform(ancestor, localTransform, transformTrack, cssTransform ? css : null)
+        Transform target = (clipMask != null || hasRef(instanceStyle.get("transform"))
+                || transformTrack != null || cssTransform || instance.motion() != null)
+                ? nodeTransform(ancestor, instance, instanceStyle, transformTrack, css)
                 : ancestor;
         if (!(target.maxScale > 0) || !Double.isFinite(target.maxScale)) return null;
-        Special special = new Special(shape, style, node.pathLengthScale(shape), css, filter, clipMask);
+        Special special = new Special(shape, style, node.pathLengthScale(shape, style), css, filter, clipMask);
         return new Batch(List.of(), target, box, clip, List.of(), opacityTrack, cssOpacity ? css : null, baseOpacity, special);
     }
 
@@ -566,7 +599,7 @@ final class SvgSubtree {
                     box.getWidth() + pad * 2, box.getHeight() + pad * 2);
         }
 
-        AffineTransform local = style.readTransform(node);
+        AffineTransform local = SvgRenderer.staticTransform(document, node, style, viewport);
         if (local != null) {
             box = local.createTransformedShape(box).getBounds2D();
         }
@@ -764,7 +797,7 @@ final class SvgSubtree {
                 if (target == null || moving.contains(target) || hasRef(style.get("filter"))) return null;
                 SvgStyle targetStyle = SvgStyle.of(style, target, document.rules(), Map.of());
                 if (!SvgRenderer.mayDraw(target, targetStyle)) return new Rectangle2D.Double();
-                if (targetStyle.readTransform(target) != null) return null;
+                if (hasRef(targetStyle.get("transform"))) return null;
                 result = shapeBounds(target, targetStyle);
                 if (result == null) return null;
                 result.setRect(result.getX() + viewport.length(node, style, "x", 0),
@@ -775,7 +808,7 @@ final class SvgSubtree {
                 result = shapeBounds(node, style);
             }
         }
-        AffineTransform local = style.readTransform(node);
+        AffineTransform local = SvgRenderer.staticTransform(document, node, style, viewport);
         return local == null || result == null ? result : local.createTransformedShape(result).getBounds2D();
     }
 
@@ -783,7 +816,7 @@ final class SvgSubtree {
         if (style.nonScalingStroke()) return null;
         Rectangle2D rawBox;
         if ("path".equals(node.tag()) || "polygon".equals(node.tag()) || "polyline".equals(node.tag())) {
-            rawBox = node.pathBounds();
+            rawBox = node.geometry(style).bounds();
         } else {
             Shape shape = SvgRenderer.shapeOf(node, viewport, style);
             rawBox = shape == null ? null : shape.getBounds2D();

@@ -91,6 +91,10 @@ final class SvgVariables {
     private String lookup(String key, int depth) {
         String raw = local.get(key);
         if (raw == null) return inherited.get(key);
+        // 自定义属性的全局关键字在变量自身的层叠阶段生效，不传给使用 var() 的属性。
+        if ("initial".equalsIgnoreCase(raw)) return null;
+        if ("unset".equalsIgnoreCase(raw) || "inherit".equalsIgnoreCase(raw)
+                || "revert".equalsIgnoreCase(raw) || "revert-layer".equalsIgnoreCase(raw)) return inherited.get(key);
         String cached = resolved.get(key);
         if (cached != null) return cached == INVALID ? null : cached;
         if (!resolving.add(key)) return CYCLE;

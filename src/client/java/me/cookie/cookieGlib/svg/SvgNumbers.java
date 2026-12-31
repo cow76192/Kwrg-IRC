@@ -1,6 +1,8 @@
 package me.cookie.cookieGlib.svg;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.DoubleUnaryOperator;
 
@@ -45,6 +47,47 @@ public final class SvgNumbers {
         return comma;
     }
 
+    /** 读取一个以空白分隔的 CSS 值，保留 calc() 内部的空格。 */
+    public String component() {
+        while (Character.isWhitespace(peek())) position++;
+        int start = position, depth = 0;
+        while (!end()) {
+            char ch = peek();
+            if (depth == 0 && Character.isWhitespace(ch)) break;
+            if (ch == '(') depth++;
+            if (ch == ')') depth--;
+            position++;
+        }
+        String value = text.substring(start, position);
+        while (Character.isWhitespace(peek())) position++;
+        return value;
+    }
+
+    /** 按顶层逗号分隔 CSS 列表，函数参数和引号内的逗号保持原样。 */
+    public static List<String> cssList(String raw, int limit) {
+        if (raw == null || raw.isBlank()) return List.of();
+        if (!raw.contains(",")) return List.of(raw.trim());
+        List<String> values = new ArrayList<>();
+        int start = 0, depth = 0;
+        char quote = 0;
+        for (int i = 0; i <= raw.length(); i++) {
+            char ch = i == raw.length() ? ',' : raw.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) quote = 0;
+                else if (ch == '\\') i++;
+            } else if (ch == '\'' || ch == '"') quote = ch;
+            else if (ch == '(') depth++;
+            else if (ch == ')') depth--;
+            else if (ch == ',' && depth == 0) {
+                String value = raw.substring(start, i).trim();
+                if (value.isEmpty() || values.size() == limit) return List.of();
+                values.add(value);
+                start = i + 1;
+            }
+        }
+        return depth == 0 && quote == 0 ? List.copyOf(values) : List.of();
+    }
+
     private boolean digits() {
         int start = position;
         while (peek() >= '0' && peek() <= '9') position++;
@@ -74,17 +117,39 @@ public final class SvgNumbers {
     }
 
     public static double[] list(String raw) {
+        return list(raw, false);
+    }
+
+    public static double[] list(String raw, boolean angles) {
+        return list(raw, angles, Double.NaN, Double.NaN, Double.NaN);
+    }
+
+    /** 文字的坐标列表允许每个值使用不同的长度单位。 */
+    public static double[] lengths(String raw, double basis, double fontSize) {
+        return list(raw, false, basis, basis, fontSize);
+    }
+
+    /** translate 的两个百分比分量分别以参考框宽、高为基准。 */
+    public static double[] lengths(String raw, double width, double height, double fontSize) {
+        return list(raw, false, width, height, fontSize);
+    }
+
+    private static double[] list(String raw, boolean angles, double width, double height, double fontSize) {
         if (raw == null || raw.isBlank()) return new double[0];
-        SvgNumbers cursor = new SvgNumbers(raw);
+        SvgNumbers cursor = new SvgNumbers(raw, fontSize);
+        boolean lengths = Double.isFinite(width);
         double[] values = new double[6];
         int count = 0;
         while (true) {
-            double value = cursor.number();
-            if (Double.isNaN(value)) return new double[0];
+            double value = lengths ? cursor.operand(count == 1 ? height : width, 0)
+                    : angles ? cursor.angle() : cursor.number();
+            if (!Double.isFinite(value) || lengths && Math.abs(value) > Float.MAX_VALUE) return new double[0];
             if (count == values.length) values = Arrays.copyOf(values, count * 2);
             values[count++] = value;
+            int end = cursor.position;
             boolean comma = cursor.separator();
             if (cursor.end()) return comma ? new double[0] : Arrays.copyOf(values, count);
+            if (lengths && end == cursor.position) return new double[0];
         }
     }
 
@@ -99,6 +164,26 @@ public final class SvgNumbers {
         return cursor.end() && Math.abs(value) <= Float.MAX_VALUE ? value : fallback;
     }
 
+    /**
+     * Blink 的简单长度快速路径只读取七位小数。周期渐变接缝对最后一位尤为敏感。
+     * 科学计数法、计算表达式和路径坐标仍保留原有精度。
+     * @see <a href="https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc">Chromium 简单长度解析</a>
+     */
+    public static String simpleLength(String value) {
+        if (value == null || value.length() < 9 || value.startsWith("+")) return value;
+        int dot = value.indexOf('.');
+        if (dot < 0 || dot + 8 >= value.length()) return value;
+        int end = value.length();
+        if (value.endsWith("%")) end--;
+        else if (value.regionMatches(true, end - 2, "px", 0, 2)) end -= 2;
+        if (end <= dot + 8) return value;
+        for (int i = value.startsWith("-") ? 1 : 0; i < end; i++) {
+            char c = value.charAt(i);
+            if (i != dot && (c < '0' || c > '9')) return value;
+        }
+        return value.substring(0, dot + 8) + value.substring(end);
+    }
+
     /** 虚线偏移可从组继承，直到绘制子图形才知道 pathLength。用 0 和 100 分离长度与百分比两项。 */
     public static String dashOffset(DoubleUnaryOperator sample) {
         double length = sample.applyAsDouble(0);
@@ -109,15 +194,30 @@ public final class SvgNumbers {
         return "calc(" + length + " + " + percent + "%)";
     }
 
-    private double dimension(double basis) {
-        double number = number();
-        if (Double.isNaN(number)) return Double.NaN;
+    private String unit() {
         int start = position;
         if (!take('%')) {
             while (Character.isLetter(peek())) position++;
         }
-        String unit = text.substring(start, position).toLowerCase(Locale.ROOT);
-        double factor = switch (unit) {
+        return text.substring(start, position).toLowerCase(Locale.ROOT);
+    }
+
+    /** 色相、旋转和错切共享角度单位，统一换算为度。 */
+    public double angle() {
+        double degrees = number();
+        return switch (unit()) {
+            case "", "deg" -> degrees;
+            case "grad" -> degrees * 0.9;
+            case "rad" -> Math.toDegrees(degrees);
+            case "turn" -> degrees * 360;
+            default -> Double.NaN;
+        };
+    }
+
+    private double dimension(double basis) {
+        double number = number();
+        if (Double.isNaN(number)) return Double.NaN;
+        double factor = switch (unit()) {
             case "", "px" -> 1;
             case "%" -> basis / 100;
             case "em" -> em;

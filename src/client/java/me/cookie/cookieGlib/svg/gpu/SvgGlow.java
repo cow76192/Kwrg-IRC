@@ -12,6 +12,7 @@ import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import me.cookie.cookieGlib.svg.render.SvgDashPath;
+import me.cookie.cookieGlib.svg.render.SvgScene;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.system.MemoryStack;
@@ -48,7 +49,8 @@ final class SvgGlow implements AutoCloseable {
                 .withFragmentShader(Identifier.fromNamespaceAndPath("cookieglib", "core/svg_glow"))
                 .withBindGroupLayout(vertical ? BindGroupLayouts.SAMPLER0_SAMPLER1 : BindGroupLayouts.SAMPLER0)
                 .withBindGroupLayout(BindGroupLayout.builder().withUniform("SvgBlur", UniformType.UNIFORM_BUFFER).build())
-                .withColorTargetState(ColorTargetState.DEFAULT)
+                .withColorTargetState(vertical ? ColorTargetState.DEFAULT
+                        : new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL))
                 .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                 .withCull(false);
         if (vertical) builder.withShaderDefine("VERTICAL");
@@ -64,8 +66,9 @@ final class SvgGlow implements AutoCloseable {
         return RenderSystem.getDevice().precompilePipeline(DASH).isValid();
     }
 
-    SvgGlow(int width, int height, double sigma, SvgDashPath dash) {
-        this.dash = dash;
+    SvgGlow(int width, int height, SvgScene.Layer layer) {
+        this.dash = layer.dash();
+        double sigma = layer.sigma();
         var device = RenderSystem.getDevice();
         int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
         try (var stack = MemoryStack.stackPush()) {
@@ -75,13 +78,15 @@ final class SvgGlow implements AutoCloseable {
                 endpoints = device.createBuffer(() -> "SVG dash segments", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST,
                         SvgDashPath.BUFFER_SIZE);
             }
-            scratch = device.createTexture("SVG blur", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+            scratch = device.createTexture("SVG blur", usage, GpuFormat.RGBA16_FLOAT, width, height, 1, 1);
             scratchView = device.createTextureView(scratch);
             output = device.createTexture("SVG glow", usage, GpuFormat.RGBA8_UNORM, width, height, 1, 1);
             outputView = device.createTextureView(output);
             var params = stack.calloc(16);
             params.putFloat(0, (float) Math.ceil(3 * sigma));
             params.putFloat(4, (float) (.5 / (sigma * sigma)));
+            params.putFloat(8, layer.linearBlur() ? 1 : 0);
+            params.putFloat(12, layer.linearMerge() ? 1 : 0);
             kernel = device.createBuffer(() -> "SVG blur kernel", GpuBuffer.USAGE_UNIFORM, params);
         } catch (RuntimeException ex) {
             close();

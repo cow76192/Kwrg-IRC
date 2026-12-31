@@ -208,10 +208,10 @@ public final class SvgCompositor implements AutoCloseable {
     private record Key(SvgNode root, int width, int height) {}
 
     private record Pixels(int width, int height, int[] abgr) {
-        static Pixels of(BufferedImage image) {
+        static Pixels of(BufferedImage image, boolean premultiply) {
             if (image == null) return null;
             // 同一条目在上传完成前不会提交下一帧，可就地转换画布的像素格式。
-            return new Pixels(image.getWidth(), image.getHeight(), SvgAtlas.toAbgr(image));
+            return new Pixels(image.getWidth(), image.getHeight(), SvgAtlas.toAbgr(image, premultiply));
         }
 
         void upload(DynamicTexture texture) {
@@ -222,24 +222,34 @@ public final class SvgCompositor implements AutoCloseable {
 
     private record AtlasUpload(int pageIndex, Pixels pixels) {}
 
-    private record Update(int index, SvgScene.Layer layer, Pixels paint, Pixels mask) {}
+    private record Update(int index, SvgScene.Layer layer, Pixels paint, Pixels mask) {
+        static Update layer(int index, SvgScene.Layer layer, BufferedImage image, boolean initial) {
+            return new Update(index, layer, Pixels.of(image, layer.strokeColor() == null),
+                    initial ? Pixels.of(layer.mask(), false) : null);
+        }
+    }
 
     private record Frame(SvgScene scene, SvgRenderer.Playback playback, List<AtlasUpload> atlases,
                          List<Update> updates, SvgVectorPlan vectorPlan, long time, long costMs) {
         static Frame prepare(SvgParser.Document doc, Key key, long previous, long time, boolean initial, boolean software,
                              SvgScene scene, SvgRenderer.Playback playback) {
             long start = System.nanoTime();
-            if (initial && !software && doc.animated()) scene = SvgScene.compile(doc, key.width, key.height);
+            // 双圆渐变优先交给片元管线。若还包含矢量计划无法合成的效果，仍可复用静态子树。
+            SvgVectorPlan vectorPlan = null;
+            boolean vectorFirst = initial && !software && doc.animated() && doc.root().index().values().stream()
+                    .anyMatch(n -> "radialgradient".equals(n.tag()) && (n.attribute("fr") != null
+                            || n.attribute("fx") != null || n.attribute("fy") != null));
+            if (vectorFirst) vectorPlan = SvgVectorPlan.compile(doc, key.width, key.height, time);
+            if (initial && !software && doc.animated() && vectorPlan == null) scene = SvgScene.compile(doc, key.width, key.height);
             List<AtlasUpload> atlases = List.of();
             List<Update> updates = new ArrayList<>();
-            SvgVectorPlan vectorPlan = null;
             if (scene == null) {
                 // 静态纯矢量与未走分层合成的纯矢量动画优先走 GPU 解析面积光栅化，避免 CPU 整图光栅与上传。
-                if (!software) vectorPlan = SvgVectorPlan.compile(doc, key.width, key.height, time);
+                if (!software && !vectorFirst) vectorPlan = SvgVectorPlan.compile(doc, key.width, key.height, time);
                 if (vectorPlan == null) {
                     if (playback == null && doc.animated()) playback = new SvgRenderer.Playback(doc, key.width, key.height);
                     BufferedImage image = playback == null ? SvgRenderer.render(doc, key.width, key.height) : playback.frame(time);
-                    updates.add(new Update(0, null, Pixels.of(image), null));
+                    updates.add(new Update(0, null, Pixels.of(image, true), null));
                 }
             } else if (initial && !scene.atlas().pages().isEmpty()) {
                 // 首次光栅化在后台直接拼入图集缓冲区并转换 ABGR，减少渲染线程拷贝与纹理数量。
@@ -255,9 +265,9 @@ public final class SvgCompositor implements AutoCloseable {
                     SvgAtlas.Slot slot = atlas.slotOf(index);
                     if (slot != null) {
                         SvgAtlas.Page page = pages.get(slot.pageIndex());
-                        SvgAtlas.blitAbgr(image, buffers[slot.pageIndex()], page.width(), slot.x(), slot.y());
+                        SvgAtlas.blitAbgr(image, buffers[slot.pageIndex()], page.width(), slot.x(), slot.y(), true);
                     } else {
-                        updates.add(new Update(index, layer, Pixels.of(image), Pixels.of(layer.mask())));
+                        updates.add(Update.layer(index, layer, image, true));
                     }
                 });
                 List<AtlasUpload> built = new ArrayList<>(pages.size());
@@ -268,7 +278,7 @@ public final class SvgCompositor implements AutoCloseable {
                 atlases = List.copyOf(built);
             } else {
                 scene.forEachUpdate(initial, previous, time, (index, layer) -> updates.add(
-                        new Update(index, layer, Pixels.of(layer.texture(time)), initial ? Pixels.of(layer.mask()) : null)));
+                        Update.layer(index, layer, layer.texture(time), initial)));
             }
             return new Frame(scene, playback, atlases, updates, vectorPlan, time, (System.nanoTime() - start) / 1_000_000L);
         }
@@ -560,7 +570,7 @@ public final class SvgCompositor implements AutoCloseable {
                 paintWidth = source.width;
                 paintHeight = source.height;
                 if (layer != null && layer.sigma() > 0) {
-                    glow = new SvgGlow(source.width, source.height, layer.sigma(), layer.dash());
+                    glow = new SvgGlow(source.width, source.height, layer);
                 }
                 if (update.mask != null) {
                     mask = new DynamicTexture("SVG clip", update.mask.width, update.mask.height, false);

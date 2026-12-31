@@ -10,7 +10,19 @@ layout(std140) uniform SvgBlur {
 
 out vec4 fragColor;
 
-// 模糊时使用预乘透明度，直到最后一次合成才还原颜色，避免透明边缘变暗。
+// 颜色空间变换只作用于原色，透明度和两次卷积始终保持预乘。
+vec4 convertSpace(vec4 color, bool toLinear) {
+    if (color.a <= 0.0) return vec4(0);
+    vec3 c = clamp(color.rgb / color.a, 0.0, 1.0);
+    if (toLinear) {
+        c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+    } else {
+        c = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, 12.92 * c, lessThanEqual(c, vec3(0.0031308)));
+    }
+    return vec4(c * color.a, color.a);
+}
+
+// 从颜色纹理到最终混合都保持预乘，避免双线性过滤把透明边缘压暗。
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 size = textureSize(Sampler0, 0);
@@ -28,7 +40,7 @@ void main() {
         if (all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, size))) {
             vec4 sampleColor = texelFetch(Sampler0, p, 0);
 #ifndef VERTICAL
-            sampleColor.rgb *= sampleColor.a;
+            if (kernel.z > 0.0) sampleColor = convertSpace(sampleColor, true);
 #endif
             sum += sampleColor * weight;
         }
@@ -36,8 +48,11 @@ void main() {
     vec4 result = sum / normalization;
 #ifdef VERTICAL
     vec4 source = texelFetch(Sampler1, pixel, 0);
-    result = vec4(source.rgb * source.a, source.a) + result * (1.0 - source.a);
-    result.rgb /= max(result.a, 0.00001);
+    bool linearMerge = kernel.w > 0.0;
+    if (kernel.z != kernel.w) result = convertSpace(result, linearMerge);
+    if (linearMerge) source = convertSpace(source, true);
+    result = source + result * (1.0 - source.a);
+    if (linearMerge) result = convertSpace(result, false);
 #endif
     fragColor = result;
 }

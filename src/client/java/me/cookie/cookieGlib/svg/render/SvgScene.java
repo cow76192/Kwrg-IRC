@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /** 将 SVG 统一按静态子树与专用着色器叶节点编译成局部坐标系图层；无法独立合成时返回 null 回退软件渲染。 */
 public final class SvgScene {
@@ -46,11 +47,15 @@ public final class SvgScene {
 
     /** 编译过程不调用 GPU。返回 null 时，调用方应使用软件渲染整张纹理。 */
     public static SvgScene compile(SvgParser.Document document, int width, int height) {
+        if (document == null || !document.animated() || width <= 0 || height <= 0
+                || width > MAX_TILE_SIZE || height > MAX_TILE_SIZE) return null;
+        return SvgRenderer.rasterPass(() -> build(document, width, height));
+    }
+
+    private static SvgScene build(SvgParser.Document document, int width, int height) {
         SvgNode root = document.root();
         var box = root.viewBox();
-        if (!document.animated() || width <= 0 || height <= 0
-                || width > MAX_TILE_SIZE || height > MAX_TILE_SIZE
-                || SvgNumbers.length(root.attribute("width"), width, width) == 0
+        if (SvgNumbers.length(root.attribute("width"), width, width) == 0
                 || SvgNumbers.length(root.attribute("height"), height, height) == 0) return null;
 
         if (box == null) {
@@ -65,7 +70,8 @@ public final class SvgScene {
         SvgStyle style = SvgStyle.of(SvgStyle.root(), root, document.rules(), Map.of());
         if (!style.displayed()) return null;
         AffineTransform base = box.transform(width, height);
-        AffineTransform transform = style.readTransform(root);
+        AffineTransform transform = SvgRenderer.staticTransform(document, root, style,
+                new SvgRenderer.Viewport(box.width(), box.height(), 1));
         if (transform != null) base.preConcatenate(transform);
 
         float scale = (float) Math.sqrt(Math.abs(base.getDeterminant()));
@@ -75,8 +81,7 @@ public final class SvgScene {
         var plan = SvgSubtree.compile(document, scene.viewport, base, style, width, height);
         if (plan == null) return null;
         scene.transformCount = plan.transformCount();
-        if (!scene.buildBatches(plan.batches(), width, height, 1.5)
-                && !scene.buildBatches(plan.batches(), width, height, 1)) return null;
+        if (!scene.buildBatches(plan.batches(), width, height)) return null;
 
         for (Layer layer : scene.layers) if (layer.repaint()) scene.repainting.add(layer);
         if (scene.layers.isEmpty()) return null;
@@ -123,9 +128,8 @@ public final class SvgScene {
         return sigma.length == 1 ? sigma[0] : 0;
     }
 
-    private boolean buildBatches(List<SvgSubtree.Batch> batches, int width, int height, double sampling) {
-        layers.clear();
-        pixels = 0;
+    private boolean buildBatches(List<SvgSubtree.Batch> batches, int width, int height) {
+        double sampling = 1.5;
         // 限制单帧局部重绘总像素，防止大面积重绘退化为比软件渲染更重的纹理上传。
         int maxRepaintPixels = Math.max(65536, (width * height) / 2);
         int repaintPixels = 0;
@@ -154,9 +158,9 @@ public final class SvgScene {
 
             Layer layer = new Layer(batch, tile, mask, sigma);
             int area = tile.width * tile.height;
-            pixels += area * ((sigma > 0 ? 3 : 1) + (layer.dash == null ? 0 : 1));
+            // 辉光中间纹理为半精度浮点，每像素按两份 RGBA8 计入显存预算。
+            pixels += area * ((sigma > 0 ? 4 : 1) + (layer.dash == null ? 0 : 1));
             if (mask != null) pixels += mask.width * mask.height;
-            if (pixels > MAX_PIXELS) return false;
 
             if (layer.repaint()) {
                 repaintPixels += area;
@@ -164,6 +168,26 @@ public final class SvgScene {
             }
 
             layers.add(layer);
+            // 超出总预算时只缩小已超采样的旋转层，后续图层沿用同一倍率。
+            while (pixels > MAX_PIXELS) {
+                if (sampling <= 1) return false;
+                sampling -= .25;
+                if (!reduceSampling(sampling)) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean reduceSampling(double sampling) {
+        for (int i = 0; i < layers.size(); i++) {
+            Layer layer = layers.get(i);
+            var batch = layer.batch;
+            // 只有普通静态瓦片会超过变换链的最大倍率。滤镜、蒙版和动态虚线不重新编译。
+            if (batch.bounds() == null || batch.special() != null || layer.tile.scale <= batch.transform().maxScale) continue;
+            Tile tile = Tile.of(batch.bounds(), batch.transform().maxScale * sampling, TILE_PADDING);
+            if (tile == null) return false;
+            pixels += tile.width * tile.height - layer.tile.width * layer.tile.height;
+            layers.set(i, new Layer(batch, tile, null, 0));
         }
         return true;
     }
@@ -181,7 +205,7 @@ public final class SvgScene {
             return Tile.of(box, targetScale, TILE_PADDING);
         }
         double scale = targetScale;
-        // 小型旋转部件只栅格化一次，提高采样率可减轻斜边和细线旋转模糊；超预算时按原倍率重试。
+        // 小型旋转部件只栅格化一次，提高采样率可减轻斜边和细线旋转模糊。
         if (!batch.geometryRepaint() && batch.transform().rotates && side * scale <= MAX_TILE_SIZE / 2.0) {
             scale *= sampling;
         }
@@ -350,12 +374,13 @@ public final class SvgScene {
         return false;
     }
 
-    public void forEachUpdate(boolean initial, long previous, long time, java.util.function.BiConsumer<Integer, Layer> update) {
+    public void forEachUpdate(boolean initial, long previous, long time, BiConsumer<Integer, Layer> update) {
         SvgRenderer.rasterPass(() -> {
             for (int i = 0; i < layers.size(); i++) {
                 Layer layer = layers.get(i);
                 if (initial || layer.changed(previous, time)) update.accept(i, layer);
             }
+            return null;
         });
     }
 
@@ -364,6 +389,8 @@ public final class SvgScene {
         private final Tile tile;
         private final Tile mask;
         private final double sigma;
+        private final boolean linearBlur;
+        private final boolean linearMerge;
         private final boolean repaint;
         private final SvgDashPath dash;
         private final Color strokeColor;
@@ -377,6 +404,14 @@ public final class SvgScene {
             this.mask = mask;
             this.sigma = sigma;
             var special = batch.special();
+            if (sigma > 0 && special != null && !singleColor(special)) {
+                var filter = special.filter();
+                SvgStyle parent = SvgStyle.definition(filter, document.rules());
+                linearBlur = SvgFilter.usesLinearRgb(SvgStyle.of(parent, filter.children().getFirst(), document.rules(), Map.of()));
+                linearMerge = SvgFilter.usesLinearRgb(SvgStyle.of(parent, filter.children().getLast(), document.rules(), Map.of()));
+            } else {
+                linearBlur = linearMerge = false;
+            }
             if (special == null) {
                 repaint = batch.geometryRepaint();
                 dash = null;
@@ -430,7 +465,19 @@ public final class SvgScene {
         public boolean repaint() { return repaint; }
         public SvgDashPath dash() { return dash; }
         public Color strokeColor() { return strokeColor; }
+        // 纯色图层仅有覆盖率变化，模糊和合成都不需要进行颜色空间转换。
+        private static boolean singleColor(SvgSubtree.Special special) {
+            String fill = special.style().get("fill", "black");
+            String stroke = special.style().get("stroke", "none");
+            return ("none".equalsIgnoreCase(fill) || "none".equalsIgnoreCase(stroke))
+                    && SvgPaint.innerId(fill) == null && SvgPaint.innerId(stroke) == null
+                    && (special.css() == null || !special.css().changesPaint()
+                    || special.css().onlyPaintChange("stroke-dashoffset"));
+        }
+
         public double sigma() { return sigma; }
+        public boolean linearBlur() { return linearBlur; }
+        public boolean linearMerge() { return linearMerge; }
         public int width() { return mask == null ? tile.width : mask.width; }
         public int height() { return mask == null ? tile.height : mask.height; }
 
@@ -465,7 +512,7 @@ public final class SvgScene {
             int[] data = ((DataBufferInt) packed.getRaster().getDataBuffer()).getData();
             SvgStyle sample = special.style().copy();
             for (int i = 0; i < 4; i++) {
-                sample.props().put("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
+                sample.setSample("stroke-width", Double.toString(maxWidth * (i + 1) / 4));
                 var image = tile.draw(g -> SvgRenderer.paintShape(g, document, sample,
                         special.shape(), 1, special.pathScale(), viewport, 0L));
                 int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();

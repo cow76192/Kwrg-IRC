@@ -22,5 +22,5 @@ void main() {
     float edgeDistance = 0.5 - sqrt(distanceSquared);
     float coverage = clamp(edgeDistance + header.y, 0.0, 1.0) - max(edgeDistance - header.y, 0.0);
     vec4 paint = texelFetch(Sampler0, ivec2(p), 0);
-    fragColor = vec4(paint.rgb, paint.a * coverage);
+    fragColor = paint * coverage;
 }

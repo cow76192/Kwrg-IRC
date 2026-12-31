@@ -8,6 +8,7 @@ import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.shaders.UniformType;
+import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.GpuTexture;
@@ -25,7 +26,7 @@ import java.util.Optional;
 
 /**
  * 基于解析面积覆盖率（Green 定理水平梯形积分）的 GPU 矢量光栅化器。
- * 复用一组离屏浮点和预乘缓冲，在 GPU 上直接完成四通道覆盖率累积、顺序混合与非预乘还原，避免 CPU 像素光栅化和整图上传。
+ * 复用离屏浮点缓冲，在 GPU 上完成四通道覆盖率累积和预乘混合，避免 CPU 像素光栅化和整图上传。
  */
 final class SvgVectorRasterizer implements AutoCloseable {
     private static final Vector4f ZERO = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
@@ -43,7 +44,7 @@ final class SvgVectorRasterizer implements AutoCloseable {
             .addAttribute("Bounds", GpuFormat.RGBA32_FLOAT)
             .addAttribute("Clip", GpuFormat.RGBA32_FLOAT)
             .addAttribute("Color", GpuFormat.RGBA32_FLOAT)
-            .addAttribute("Meta", GpuFormat.RG32_FLOAT)
+            .addAttribute("Meta", GpuFormat.RGBA32_FLOAT)
             .build();
 
     private static final RenderPipeline EDGE = RenderPipeline.builder()
@@ -62,7 +63,7 @@ final class SvgVectorRasterizer implements AutoCloseable {
             .withLocation(Identifier.fromNamespaceAndPath("cookieglib", "pipeline/svg_vector_cover"))
             .withVertexShader(Identifier.fromNamespaceAndPath("cookieglib", "core/svg_vector_cover"))
             .withFragmentShader(Identifier.fromNamespaceAndPath("cookieglib", "core/svg_vector_cover"))
-            .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+            .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER1)
             .withBindGroupLayout(BindGroupLayout.builder().withUniform("SvgRaster", UniformType.UNIFORM_BUFFER).build())
             .withColorTargetState(new ColorTargetState(Optional.of(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA),
                     GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL))
@@ -83,6 +84,8 @@ final class SvgVectorRasterizer implements AutoCloseable {
 
     private GpuTexture coverage;
     private GpuTextureView coverageView;
+    private GpuTexture gradients;
+    private GpuTextureView gradientView;
     private GpuTexture premul;
     private GpuTextureView premulView;
     private GpuBuffer viewportUniform;
@@ -119,6 +122,7 @@ final class SvgVectorRasterizer implements AutoCloseable {
 
         ensureScratch(plan.width(), plan.height());
         lastUsedFrame = frameNumber;
+        GpuTextureView table = uploadGradients(encoder, plan.gradients());
         try (var stack = MemoryStack.stackPush()) {
             var params = stack.calloc(16);
             params.putFloat(0, scratchWidth);
@@ -150,6 +154,7 @@ final class SvgVectorRasterizer implements AutoCloseable {
                     clearedPremul = true;
                     pass.setPipeline(COVER);
                     pass.bindTexture("Sampler0", coverageView, nearest);
+                    pass.bindTexture("Sampler1", table, nearest);
                     pass.setUniform("SvgRaster", viewportUniform);
                     pass.setVertexBuffer(0, coverBuffer.slice(batch.shapeStart() * COVER_STRIDE,
                             batch.shapeCount() * COVER_STRIDE));
@@ -169,6 +174,28 @@ final class SvgVectorRasterizer implements AutoCloseable {
         } finally {
             if (coverBuffer != null) coverBuffer.close();
             edgeBuffer.close();
+        }
+    }
+
+    private GpuTextureView uploadGradients(CommandEncoder encoder, float[] data) {
+        // 纯色图不访问第二个采样器，复用已有绑定，省去分配和上传。
+        if (data.length == 0) return coverageView;
+        int width = SvgVectorPlan.GRADIENT_WIDTH;
+        int height = data.length / (width * 4);
+        if (gradients == null || gradients.getHeight(0) < height) {
+            closeGradients();
+            var device = RenderSystem.getDevice();
+            gradients = device.createTexture("SVG gradients", GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+                    GpuFormat.RGBA32_FLOAT, width, height, 1, 1);
+            gradientView = device.createTextureView(gradients);
+        }
+        ByteBuffer raw = MemoryUtil.memAlloc(data.length * Float.BYTES);
+        try {
+            raw.asFloatBuffer().put(data);
+            encoder.writeToTexture(gradients, raw, 0, 0, 0, 0, width, height);
+            return gradientView;
+        } finally {
+            MemoryUtil.memFree(raw);
         }
     }
 
@@ -208,7 +235,13 @@ final class SvgVectorRasterizer implements AutoCloseable {
         }
     }
 
+    private void closeGradients() {
+        if (gradientView != null) { gradientView.close(); gradientView = null; }
+        if (gradients != null) { gradients.close(); gradients = null; }
+    }
+
     private void closeScratchTextures() {
+        closeGradients();
         if (premulView != null) { premulView.close(); premulView = null; }
         if (premul != null) { premul.close(); premul = null; }
         if (coverageView != null) { coverageView.close(); coverageView = null; }

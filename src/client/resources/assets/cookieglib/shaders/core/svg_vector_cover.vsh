@@ -3,7 +3,7 @@
 in vec4 Bounds;
 in vec4 Clip;
 in vec4 Color;
-in vec2 Meta;
+in vec4 Meta;
 
 layout(std140) uniform SvgRaster {
     vec4 viewport;
@@ -11,7 +11,7 @@ layout(std140) uniform SvgRaster {
 
 flat out vec4 vClip;
 flat out vec4 vColor;
-flat out vec2 vMeta;
+flat out vec4 vMeta;
 
 void main() {
     int corner = gl_VertexID == 0 ? 0

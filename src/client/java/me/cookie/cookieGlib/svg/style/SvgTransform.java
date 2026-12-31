@@ -2,10 +2,52 @@ package me.cookie.cookieGlib.svg.style;
 
 import me.cookie.cookieGlib.svg.SvgNumbers;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
+import java.util.Locale;
 
 public final class SvgTransform {
 
     private SvgTransform() {
+    }
+
+    /** 几何变换和渐变变换共用 CSS 参考框与变换原点。 */
+    public record Origin(double x, double y) {
+        public static final Origin ZERO = new Origin(0, 0);
+
+        public AffineTransform apply(AffineTransform local) {
+            if (this == ZERO || local == null) return local;
+            AffineTransform result = AffineTransform.getTranslateInstance(x, y);
+            result.concatenate(local);
+            result.translate(-x, -y);
+            return result;
+        }
+
+        public static Origin of(SvgStyle style, Rectangle2D box) {
+            return position(style, box, style.get("transform-origin", "0 0"));
+        }
+
+        public static Origin position(SvgStyle style, Rectangle2D box, String raw) {
+            SvgNumbers values = new SvgNumbers(raw.trim().toLowerCase(Locale.ROOT));
+            String x = values.component(), y = values.end() ? "center" : values.component();
+            // 第三个分量是深度，二维绘制只校验它的长度语法。
+            if (!values.end() && (!Double.isFinite(style.length(values.component(), Double.NaN, Double.NaN))
+                    || !values.end())) return ZERO;
+            if ("top".equals(x) || "bottom".equals(x) || "left".equals(y) || "right".equals(y)) {
+                String swap = x;
+                x = y;
+                y = swap;
+            }
+            double ox = box.getX() + offset(x, box.getWidth(), "left", "right", style);
+            double oy = box.getY() + offset(y, box.getHeight(), "top", "bottom", style);
+            return Double.isFinite(ox) && Double.isFinite(oy) && (ox != 0 || oy != 0) ? new Origin(ox, oy) : ZERO;
+        }
+
+        private static double offset(String raw, double size, String start, String end, SvgStyle style) {
+            if (start.equals(raw)) return 0;
+            if (end.equals(raw)) return size;
+            if ("center".equals(raw)) return size / 2;
+            return style.length(raw, size, Double.NaN);
+        }
     }
 
     public static AffineTransform parse(String raw) {
@@ -53,6 +95,8 @@ public final class SvgTransform {
                 default -> null;
             };
             case "matrix" -> count == 6 ? new AffineTransform(v) : null;
+            case "skew" -> count == 1 || count == 2 ? AffineTransform.getShearInstance(
+                    Math.tan(Math.toRadians(v[0])), count == 2 ? Math.tan(Math.toRadians(v[1])) : 0) : null;
             case "skewX" -> count == 1 ? AffineTransform.getShearInstance(Math.tan(Math.toRadians(v[0])), 0) : null;
             case "skewY" -> count == 1 ? AffineTransform.getShearInstance(0, Math.tan(Math.toRadians(v[0]))) : null;
             default -> null;
