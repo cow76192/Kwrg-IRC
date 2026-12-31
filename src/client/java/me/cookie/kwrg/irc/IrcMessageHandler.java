@@ -132,12 +132,16 @@ public class IrcMessageHandler {
 
             if ("private_message".equals(type)) {
                 if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    if (BroadcastManager.onPrivateMessage(obj.get("username").getAsString(), obj.get("content").getAsString())) return;
                     ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
                             + " §7» §r" + obj.get("content").getAsString());
                 }
                 return;
             }
             if ("private_message_failed".equals(type)) {
+                if (obj.has("content") && obj.get("content").isJsonPrimitive()) {
+                    BroadcastManager.onDeliveryFailed(obj.get("target").getAsString(), obj.get("content").getAsString());
+                }
                 ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
                 return;
             }
@@ -404,10 +408,23 @@ public class IrcMessageHandler {
         }
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
+    private record ParsedBroadcast(String body, BroadcastProtocol.Listing listing) {
+        static ParsedBroadcast parse(boolean hasChannel, String content) {
+            String raw = content != null ? content : "";
+            var listing = hasChannel ? null : BroadcastProtocol.listing(me.cookie.kwrg.util.skyblock.HypixelText.strip(raw));
+            return new ParsedBroadcast(listing != null ? BroadcastProtocol.display(raw) : raw, listing);
+        }
+    }
+
+    public static java.util.List<ChatNotifier.AnimatedSegment> buildFormattedSegments(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
+        boolean hasChannel = channel != null && !channel.isBlank();
+        return buildFormattedSegments(channel, hasChannel, rank, nameStyle, username, chatStyle,
+                ParsedBroadcast.parse(hasChannel, content), prefix, suffix);
+    }
+
+    private static java.util.List<ChatNotifier.AnimatedSegment> buildFormattedSegments(String channel, boolean hasChannel, String rank, String nameStyle, String username, String chatStyle, ParsedBroadcast parsed, String prefix, String suffix) {
         java.util.List<ChatNotifier.AnimatedSegment> segments = new java.util.ArrayList<>();
 
-        boolean hasChannel = channel != null && !channel.isBlank();
         if (hasChannel) {
             String cleanChannel = channel.trim();
             if (cleanChannel.startsWith("#")) {
@@ -426,8 +443,7 @@ public class IrcMessageHandler {
         segments.add(new ChatNotifier.AnimatedSegment(username, nameStyle, false));
         segments.add(new ChatNotifier.AnimatedSegment(" §7: §r", "", true));
 
-        String body = content != null ? content : "";
-
+        String body = parsed.body();
         if (prefix != null && !prefix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(prefix, "", true));
         }
@@ -437,13 +453,22 @@ public class IrcMessageHandler {
         }
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
+        if (parsed.listing() != null) BroadcastManager.appendButton(segments, parsed.listing(), username);
+        return segments;
+    }
+
+    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username, String chatStyle, String content, String prefix, String suffix) {
+        boolean hasChannel = channel != null && !channel.isBlank();
+        ParsedBroadcast parsed = ParsedBroadcast.parse(hasChannel, content);
+        java.util.List<ChatNotifier.AnimatedSegment> segments = buildFormattedSegments(
+                channel, hasChannel, rank, nameStyle, username, chatStyle, parsed, prefix, suffix);
 
         ChatNotifier.sendAnimatedInChatScreen(segments);
         ChatModule.playConfiguredSound();
 
         for (String target : ImportantPlayerModule.CONFIG.get().importantPlayers) {
             if (target.equalsIgnoreCase(username)) {
-                showImportantTitle(rank, nameStyle, username, chatStyle, body);
+                showImportantTitle(rank, nameStyle, username, chatStyle, parsed.body());
                 break;
             }
         }

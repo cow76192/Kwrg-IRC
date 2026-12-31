@@ -2,6 +2,8 @@ package me.cookie.kwrg.mixin;
 
 import me.cookie.kwrg.irc.IrcClient;
 import me.cookie.kwrg.irc.manager.AutoLManager;
+import me.cookie.kwrg.irc.manager.BroadcastManager;
+import net.minecraft.client.Minecraft;
 import me.cookie.kwrg.irc.manager.PlayerFinderManager;
 import me.cookie.kwrg.module.modules.functions.AutoPurchasePassModule;
 import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
@@ -48,6 +50,10 @@ public abstract class ClientPacketListenerMixin {
             return;
         }
         PlayerFinderManager.onCommandSent(command);
+        if (BroadcastManager.onCommand(command)) {
+            ci.cancel();
+            return;
+        }
 
         String lower = command.trim().toLowerCase();
         if (lower.equals("ac") || lower.startsWith("ac ") ||
@@ -75,10 +81,13 @@ public abstract class ClientPacketListenerMixin {
     private void onHandleSystemChat(ClientboundSystemChatPacket packet, CallbackInfo ci) {
         if (packet == null || packet.content() == null) return;
 
+        boolean silent = !packet.overlay() && Minecraft.getInstance().isSameThread()
+                && BroadcastManager.onSystemChat(packet.content().getString());
+
         AutoPurchasePassModule.onSystemChat((ClientPacketListener) (Object) this, packet.content());
         AutoLManager.onSystemChat(packet.content().getString());
 
-        if (PlayerFinderManager.processSystemChat(packet.content().getString())) {
+        if (PlayerFinderManager.processSystemChat(packet.content().getString()) || silent) {
             ci.cancel();
         }
     }

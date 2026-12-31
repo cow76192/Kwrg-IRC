@@ -7,6 +7,8 @@ import me.cookie.kwrg.module.modules.style.GuiStyleModule;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 
+import java.awt.*;
+
 public class GuiColorManager {
 
     public static final String DEFAULT_COLOR = String.format("#%06X", GuiThemeService.DEFAULT_PANEL_BG);
@@ -17,7 +19,7 @@ public class GuiColorManager {
         GuiStyleModule.Settings config = GuiStyleModule.CONFIG.get();
         if (config.guiColor == null || config.guiColor.isEmpty()) config.guiColor = DEFAULT_COLOR;
 
-        java.awt.Color c = ColorUtil.parseSingleColor(config.guiColor);
+        Color c = ColorUtil.parseSingleColor(config.guiColor);
         GuiThemeService.setPanelBg(c != null
                 ? (c.getRed() << 16) | (c.getGreen() << 8) | c.getBlue()
                 : GuiThemeService.DEFAULT_PANEL_BG);
@@ -30,7 +32,7 @@ public class GuiColorManager {
     }
 
     public static int setGuiColor(String colorStr) {
-        java.awt.Color c = ColorUtil.parseSingleColor(colorStr);
+        Color c = ColorUtil.parseSingleColor(colorStr);
         if (c == null) {
             ChatNotifier.sendInChatScreen("§c[IRC] 无法解析的颜色格式！支持 #HEX, rgb(...), hsl(...)");
             return 0;

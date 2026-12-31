@@ -5,6 +5,7 @@ import me.cookie.kwrg.module.modules.config.LoadModule;
 import me.cookie.kwrg.module.modules.config.ShareModule;
 import me.cookie.kwrg.module.modules.debug.*;
 import me.cookie.kwrg.module.modules.functions.*;
+import me.cookie.kwrg.module.modules.play.BroadcastModule;
 import me.cookie.kwrg.module.modules.functions.AutoLModule;
 import me.cookie.kwrg.module.modules.play.PlayModule;
 import me.cookie.kwrg.module.modules.style.*;
@@ -23,6 +24,7 @@ public class ModuleManager {
         register(new ClearIndexCacheModule());
         register(new ReloadRepoModule());
         register(new PingModule());
+        register(new BroadcastTestModule());
         register(new DisableBlurModule());
         register(new GuiFpsModule());
         register(new TitleStyleModule());
@@ -69,6 +71,7 @@ public class ModuleManager {
         register(new ParticleLyricsModule());
         // --- PLAY 模块 ---
         register(new PlayModule());
+        register(new BroadcastModule());
         register(new AutoLModule());
 
         // --- CHEAT 模块 ---

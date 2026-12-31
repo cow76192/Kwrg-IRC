@@ -5,6 +5,7 @@ import me.cookie.kwrg.irc.IrcMessageHandler;
 import me.cookie.kwrg.module.modules.debug.NavigatorWeightModule;
 import me.cookie.kwrg.render.WaypointRenderer;
 import me.cookie.kwrg.render.WorldOverlayRender;
+import me.cookie.kwrg.util.ChatButton;
 import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.Navigator;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -13,10 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.network.chat.ClickEvent;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -50,10 +47,13 @@ public final class ChatWaypointManager {
 
     private static final String NUMBER = "-?\\d{1,9}(?:\\.\\d{1,14})?";
     private static final Pattern LABELED_PATTERN = Pattern.compile(
-            "(?i)(?<![\\w:.])x\\s*[:：=]?\\s*(" + NUMBER + ")\\s*[,，]?\\s*y\\s*[:：=]?\\s*(" + NUMBER + ")\\s*[,，]?\\s*z\\s*[:：=]?\\s*(" + NUMBER + ")(?![\\d.])"
+            "(?i)(?<![\\w:.])x\\s*[:：=]?\\s*(" + NUMBER + ")\\s*[,，]?\\s*y\\s*[:：=]?\\s*(" + NUMBER + ")\\s*[,，]?\\s*z\\s*[:：=]?\\s*(" + NUMBER + ")(?![\\d]|\\.\\d)"
+    );
+    private static final Pattern STRICT_LABELED_PATTERN = Pattern.compile(
+            "(?i)x\\s*[:：=]\\s*(" + NUMBER + ")\\s*[,，]?\\s*y\\s*[:：=]\\s*(" + NUMBER + ")\\s*[,，]?\\s*z\\s*[:：=]\\s*(" + NUMBER + ")(?![\\d]|\\.\\d)"
     );
     private static final Pattern BARE_PATTERN = Pattern.compile(
-            "(?<![\\d.\\-])(" + NUMBER + ")\\s+(" + NUMBER + ")\\s+(" + NUMBER + ")(?![\\d.])"
+            "(?<![A-Za-z\\d.\\-/])(?<!\\d:)(" + NUMBER + ")\\s+(" + NUMBER + ")\\s+(" + NUMBER + ")(?![\\d]|\\.\\d)"
     );
     private static final Pattern FORMATTING_PATTERN = Pattern.compile("§[0-9a-fk-orA-FK-OR]");
     private static final Pattern UNSAFE_PATTERN = Pattern.compile("[^A-Za-z0-9_\\[\\]+ ]");
@@ -80,18 +80,45 @@ public final class ChatWaypointManager {
         POINTS.clear();
     }
 
-    private static int[] parse(String message) {
+    public static int[] parse(String message) {
         if (message == null || message.isEmpty()) return null;
 
         String text = FORMATTING_PATTERN.matcher(message).replaceAll("");
         if (text.length() > MAX_MESSAGE_LENGTH) return null;
 
         Matcher matcher = LABELED_PATTERN.matcher(text);
-        if (!matcher.find()) {
-            matcher = BARE_PATTERN.matcher(text.trim());
-            if (!matcher.matches()) return null;
+        if (matcher.find()) {
+            return blockPos(matcher.group(1), matcher.group(2), matcher.group(3));
         }
-        return blockPos(matcher.group(1), matcher.group(2), matcher.group(3));
+
+        matcher = STRICT_LABELED_PATTERN.matcher(text);
+        if (matcher.find()) {
+            return blockPos(matcher.group(1), matcher.group(2), matcher.group(3));
+        }
+
+        String trimmed = text.trim();
+        matcher = BARE_PATTERN.matcher(trimmed);
+        while (matcher.find()) {
+            if (hasAdjacentNumber(trimmed, matcher.start(), matcher.end())) continue;
+            int[] pos = blockPos(matcher.group(1), matcher.group(2), matcher.group(3));
+            if (pos != null) return pos;
+        }
+        return null;
+    }
+
+    private static boolean hasAdjacentNumber(String text, int start, int end) {
+        int i = start - 1;
+        while (i >= 0 && Character.isWhitespace(text.charAt(i))) i--;
+        if (i >= 0 && i < start - 1 && Character.isDigit(text.charAt(i))) return true;
+
+        int j = end;
+        while (j < text.length() && Character.isWhitespace(text.charAt(j))) j++;
+        if (j > end && j < text.length()) {
+            char c = text.charAt(j);
+            if (Character.isDigit(c)) return true;
+            if (c == '-' && j + 1 < text.length() && Character.isDigit(text.charAt(j + 1))) return true;
+        }
+        return false;
     }
 
     private static int[] blockPos(String x, String y, String z) {
@@ -113,14 +140,7 @@ public final class ChatWaypointManager {
 
         String label = label(rank, username);
         String command = "/irc waypoint chat " + coord[0] + " " + coord[1] + " " + coord[2] + " " + label;
-        Style style = Style.EMPTY
-                .withColor(COLOR)
-                .withBold(true)
-                .withUnderlined(true)
-                .withClickEvent(new ClickEvent.RunCommand(command))
-                .withHoverEvent(new HoverEvent.ShowText(Component.literal("§a标记 §f" + label + " §a的坐标")));
-        segments.add(new ChatNotifier.AnimatedSegment(" ", "", true));
-        segments.add(new ChatNotifier.AnimatedSegment(BUTTON_TEXT, "", true, style));
+        ChatButton.append(segments, BUTTON_TEXT, command, "§a标记 §f" + label + " §a的坐标");
     }
 
     private static String label(String rank, String username) {

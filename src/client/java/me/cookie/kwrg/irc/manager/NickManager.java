@@ -97,11 +97,12 @@ public class NickManager {
 
     public static String getRealPlayerName() {
         Minecraft mc = Minecraft.getInstance();
+        if (mc == null) return "";
         if (mc.player != null) {
             GameProfile profile = mc.player.getGameProfile();
             return profile.name();
         }
-        return mc.getUser().getName();
+        return mc.getUser() == null ? "" : mc.getUser().getName();
     }
 
     public static String protectText(String text) {
