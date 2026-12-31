@@ -2,6 +2,8 @@ package me.cookie.kwrg.gui.component.pane;
 
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import me.cookie.kwrg.gui.component.BasePaneComponent;
+import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.UndoablePane;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
 import me.cookie.kwrg.gui.util.FontManagerHelper;
@@ -28,10 +30,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
-public class TextInputPaneComponent extends BasePaneComponent {
+public class TextInputPaneComponent extends BasePaneComponent implements UndoablePane {
 
     private static final int BASE_HEIGHT = 26;
-    private static final int MAX_UNDO_HISTORY = 64;
+    private static final int MAX_UNDO_HISTORY = 128;
 
     private final String placeholder;
     private final Component styledPlaceholder;
@@ -109,6 +111,33 @@ public class TextInputPaneComponent extends BasePaneComponent {
         clearTabCycle();
         markDirty();
         notifyTextChanged();
+        return this;
+    }
+
+    /** 以可撤销方式替换文本并触发变更回调（供预设、重置、快捷清空使用）。 */
+    public TextInputPaneComponent applyTextUndoable(String text) {
+        String next = text != null ? text : "";
+        if (next.equals(this.text)) {
+            return this;
+        }
+        pushUndoState();
+        this.text = next;
+        this.cursorPos = this.text.length();
+        this.selectionAnchor = this.cursorPos;
+        clearTabCycle();
+        notifyTextChanged();
+        resetCursorBlink();
+        return this;
+    }
+
+    /** 仅同步文本显示，不清空撤销栈也不触发 onTextChanged（供组合撤销/预设同步使用）。 */
+    public TextInputPaneComponent replaceTextSilent(String text) {
+        this.text = text != null ? text : "";
+        this.cursorPos = this.text.length();
+        this.selectionAnchor = this.cursorPos;
+        clearTabCycle();
+        markDirty();
+        resetCursorBlink();
         return this;
     }
 
@@ -205,6 +234,10 @@ public class TextInputPaneComponent extends BasePaneComponent {
             while (this.undoStack.size() > MAX_UNDO_HISTORY) {
                 this.undoStack.removeLast();
             }
+            TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+            if (owner != null) {
+                owner.recordPaneEdit(this);
+            }
         }
         this.redoStack.clear();
     }
@@ -214,7 +247,18 @@ public class TextInputPaneComponent extends BasePaneComponent {
         this.redoStack.clear();
     }
 
-    private boolean undo() {
+    @Override
+    public boolean canUndo() {
+        return !this.undoStack.isEmpty();
+    }
+
+    @Override
+    public boolean canRedo() {
+        return !this.redoStack.isEmpty();
+    }
+
+    @Override
+    public boolean undo() {
         if (this.undoStack.isEmpty()) return false;
         this.redoStack.push(new UndoState(this.text, this.cursorPos, this.selectionAnchor));
         UndoState prev = this.undoStack.pop();
@@ -222,7 +266,8 @@ public class TextInputPaneComponent extends BasePaneComponent {
         return true;
     }
 
-    private boolean redo() {
+    @Override
+    public boolean redo() {
         if (this.redoStack.isEmpty()) return false;
         this.undoStack.push(new UndoState(this.text, this.cursorPos, this.selectionAnchor));
         UndoState next = this.redoStack.pop();
@@ -233,7 +278,7 @@ public class TextInputPaneComponent extends BasePaneComponent {
     private void restoreState(UndoState state) {
         this.text = state.text();
         this.cursorPos = state.cursorPos();
-        this.selectionAnchor = state.selectionAnchor();
+        this.selectionAnchor = this.focused ? state.selectionAnchor() : this.cursorPos;
         clearTabCycle();
         clampCursor();
         notifyTextChanged();
@@ -789,14 +834,22 @@ public class TextInputPaneComponent extends BasePaneComponent {
 
         // 撤销填充 / 编辑 (Ctrl + Z)
         if (ctrl && !shift && input.key() == GLFW.GLFW_KEY_Z) {
-            undo();
-            return true;
+            if (undo()) {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+                if (owner != null) owner.syncDirectPaneUndo(this);
+                return true;
+            }
+            return false;
         }
 
         // 重做 (Ctrl + Y 或 Ctrl + Shift + Z)
         if ((ctrl && input.key() == GLFW.GLFW_KEY_Y) || (ctrl && shift && input.key() == GLFW.GLFW_KEY_Z)) {
-            redo();
-            return true;
+            if (redo()) {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(this);
+                if (owner != null) owner.syncDirectPaneRedo(this);
+                return true;
+            }
+            return false;
         }
 
         // 全选 Ctrl+A
@@ -841,74 +894,83 @@ public class TextInputPaneComponent extends BasePaneComponent {
             return true;
         }
 
-        // 光标上移
-        var font = Minecraft.getInstance().font;
-        updateLayoutCache(font, Math.max(154, this.width() - 16));
+        // 光标上移 / 下移 / Home / End（仅在这些导航键按需更新行缓存，避免无客户端测试环境 NPE）
+        if (input.key() == GLFW.GLFW_KEY_UP || input.key() == GLFW.GLFW_KEY_DOWN
+                || input.key() == GLFW.GLFW_KEY_HOME || input.key() == GLFW.GLFW_KEY_END) {
+            Minecraft client = Minecraft.getInstance();
+            Font font = client != null ? client.font : null;
+            if (font != null) {
+                updateLayoutCache(font, Math.max(154, this.width() - 16));
+            }
 
-        if (input.key() == GLFW.GLFW_KEY_UP) {
-            clearTabCycle();
-            int curLineIdx = getCursorLineIndex(this.cachedLines);
-            if (curLineIdx > 0) {
-                LineInfo curLine = this.cachedLines.get(curLineIdx);
-                LineInfo prevLine = this.cachedLines.get(curLineIdx - 1);
-                int curOffset = Mth.clamp(this.cursorPos - curLine.start, 0, curLine.text.length());
-                int targetX = font.width(FontManagerHelper.apply(curLine.text.substring(0, curOffset)));
-                int prevOffset = getCharIndexAtX(font, prevLine.text, targetX);
-                this.cursorPos = prevLine.start + prevOffset;
-            } else {
-                this.cursorPos = 0;
+            if (input.key() == GLFW.GLFW_KEY_UP) {
+                clearTabCycle();
+                if (font != null && !this.cachedLines.isEmpty()) {
+                    int curLineIdx = getCursorLineIndex(this.cachedLines);
+                    if (curLineIdx > 0) {
+                        LineInfo curLine = this.cachedLines.get(curLineIdx);
+                        LineInfo prevLine = this.cachedLines.get(curLineIdx - 1);
+                        int curOffset = Mth.clamp(this.cursorPos - curLine.start, 0, curLine.text.length());
+                        int targetX = font.width(FontManagerHelper.apply(curLine.text.substring(0, curOffset)));
+                        int prevOffset = getCharIndexAtX(font, prevLine.text, targetX);
+                        this.cursorPos = prevLine.start + prevOffset;
+                    } else {
+                        this.cursorPos = 0;
+                    }
+                } else {
+                    this.cursorPos = 0;
+                }
+                if (!shift) {
+                    this.selectionAnchor = this.cursorPos;
+                }
+                clampCursor();
+                resetCursorBlink();
+                return true;
             }
-            if (!shift) {
-                this.selectionAnchor = this.cursorPos;
-            }
-            clampCursor();
-            resetCursorBlink();
-            return true;
-        }
 
-        // 光标下移
-        if (input.key() == GLFW.GLFW_KEY_DOWN) {
-            clearTabCycle();
-            int curLineIdx = getCursorLineIndex(this.cachedLines);
-            if (curLineIdx < this.cachedLines.size() - 1) {
-                LineInfo curLine = this.cachedLines.get(curLineIdx);
-                LineInfo nextLine = this.cachedLines.get(curLineIdx + 1);
-                int curOffset = Mth.clamp(this.cursorPos - curLine.start, 0, curLine.text.length());
-                int targetX = font.width(FontManagerHelper.apply(curLine.text.substring(0, curOffset)));
-                int nextOffset = getCharIndexAtX(font, nextLine.text, targetX);
-                this.cursorPos = nextLine.start + nextOffset;
-            } else {
-                this.cursorPos = this.text.length();
+            if (input.key() == GLFW.GLFW_KEY_DOWN) {
+                clearTabCycle();
+                if (font != null && !this.cachedLines.isEmpty()) {
+                    int curLineIdx = getCursorLineIndex(this.cachedLines);
+                    if (curLineIdx < this.cachedLines.size() - 1) {
+                        LineInfo curLine = this.cachedLines.get(curLineIdx);
+                        LineInfo nextLine = this.cachedLines.get(curLineIdx + 1);
+                        int curOffset = Mth.clamp(this.cursorPos - curLine.start, 0, curLine.text.length());
+                        int targetX = font.width(FontManagerHelper.apply(curLine.text.substring(0, curOffset)));
+                        int nextOffset = getCharIndexAtX(font, nextLine.text, targetX);
+                        this.cursorPos = nextLine.start + nextOffset;
+                    } else {
+                        this.cursorPos = this.text.length();
+                    }
+                } else {
+                    this.cursorPos = this.text.length();
+                }
+                if (!shift) {
+                    this.selectionAnchor = this.cursorPos;
+                }
+                clampCursor();
+                resetCursorBlink();
+                return true;
             }
-            if (!shift) {
-                this.selectionAnchor = this.cursorPos;
-            }
-            clampCursor();
-            resetCursorBlink();
-            return true;
-        }
 
-        // Home
-        if (input.key() == GLFW.GLFW_KEY_HOME) {
-            clearTabCycle();
-            if (ctrl) {
-                this.cursorPos = 0;
-            } else {
-                int curLineIdx = getCursorLineIndex(this.cachedLines);
-                this.cursorPos = this.cachedLines.get(curLineIdx).start;
+            if (input.key() == GLFW.GLFW_KEY_HOME) {
+                clearTabCycle();
+                if (ctrl || this.cachedLines.isEmpty()) {
+                    this.cursorPos = 0;
+                } else {
+                    int curLineIdx = getCursorLineIndex(this.cachedLines);
+                    this.cursorPos = this.cachedLines.get(curLineIdx).start;
+                }
+                if (!shift) {
+                    this.selectionAnchor = this.cursorPos;
+                }
+                clampCursor();
+                resetCursorBlink();
+                return true;
             }
-            if (!shift) {
-                this.selectionAnchor = this.cursorPos;
-            }
-            clampCursor();
-            resetCursorBlink();
-            return true;
-        }
 
-        // End
-        if (input.key() == GLFW.GLFW_KEY_END) {
             clearTabCycle();
-            if (ctrl) {
+            if (ctrl || this.cachedLines.isEmpty()) {
                 this.cursorPos = this.text.length();
             } else {
                 int curLineIdx = getCursorLineIndex(this.cachedLines);
@@ -962,7 +1024,8 @@ public class TextInputPaneComponent extends BasePaneComponent {
 
         // 剪贴板粘贴 (Ctrl + V)
         if (ctrl && input.key() == GLFW.GLFW_KEY_V) {
-            String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
+            Minecraft client = Minecraft.getInstance();
+            String clip = client != null ? client.keyboardHandler.getClipboard() : null;
             if (clip != null && !clip.isEmpty()) {
                 String cleanClip = clip.replaceAll("[\r\n]", "");
                 if (!cleanClip.isEmpty() || hasSelection()) {
@@ -976,8 +1039,9 @@ public class TextInputPaneComponent extends BasePaneComponent {
 
         // 复制 (Ctrl + C)
         if (ctrl && input.key() == GLFW.GLFW_KEY_C) {
-            if (hasSelection()) {
-                Minecraft.getInstance().keyboardHandler.setClipboard(getSelectedText());
+            Minecraft client = Minecraft.getInstance();
+            if (client != null && hasSelection()) {
+                client.keyboardHandler.setClipboard(getSelectedText());
             }
             return true;
         }
@@ -987,7 +1051,10 @@ public class TextInputPaneComponent extends BasePaneComponent {
             if (!this.readOnly && hasSelection()) {
                 pushUndoState();
                 clearTabCycle();
-                Minecraft.getInstance().keyboardHandler.setClipboard(getSelectedText());
+                Minecraft client = Minecraft.getInstance();
+                if (client != null) {
+                    client.keyboardHandler.setClipboard(getSelectedText());
+                }
                 replaceSelection("");
             }
             return true;

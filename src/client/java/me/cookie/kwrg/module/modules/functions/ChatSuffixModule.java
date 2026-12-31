@@ -7,6 +7,7 @@ import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.config.ModuleConfig;
+import me.cookie.kwrg.irc.manager.ChatWaypointManager;
 import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
@@ -109,7 +110,10 @@ public class ChatSuffixModule extends Module {
                     CONFIG.get().chatSuffixPrefix = value;
                     IrcConfig.save();
                 },
-                value -> editingPrefix[0] = value));
+                value -> {
+                    editingPrefix[0] = value;
+                    CONFIG.updateDelayed(400L, c -> c.chatSuffixPrefix = value);
+                }));
 
         panel.child(new TextInfoPaneComponent(
                 "前缀效果 (点击复制)",
@@ -122,7 +126,10 @@ public class ChatSuffixModule extends Module {
                     CONFIG.get().chatSuffix = value;
                     IrcConfig.save();
                 },
-                value -> editingSuffix[0] = value);
+                value -> {
+                    editingSuffix[0] = value;
+                    CONFIG.updateDelayed(400L, c -> c.chatSuffix = value);
+                });
         panel.child(suffixPane);
 
         panel.child(new TextInfoPaneComponent(
@@ -153,10 +160,9 @@ public class ChatSuffixModule extends Module {
                     preset,
                     PanelItemComponent.ItemType.TRIGGER,
                     (clicked, click) -> {
-                        suffixPane.setText(preset);
+                        suffixPane.applyTextUndoable(preset);
                         editingSuffix[0] = preset;
-                        CONFIG.get().chatSuffix = preset;
-                        IrcConfig.save();
+                        CONFIG.updateDelayed(400L, c -> c.chatSuffix = preset);
                         ChatNotifier.send("§a 已应用后缀预设: §f" + preset, NotificationType.SUCCESS);
                     },
                     clicked -> {
@@ -171,7 +177,7 @@ public class ChatSuffixModule extends Module {
 
     private static TextInputPaneComponent createValuePane(String rightHint, String label, String initialValue,
                                                           Consumer<String> saver, Consumer<String> editingConsumer) {
-        TextInputPaneComponent pane = new TextInputPaneComponent( "Enter保存|Shift点击清空|右键复制", submitted -> {
+        TextInputPaneComponent pane = new TextInputPaneComponent("自动保存|Shift点击清空|右键复制", submitted -> {
             saver.accept(submitted);
             ChatNotifier.send("§a 已保存 " + label + ": §f" + submitted, NotificationType.SUCCESS);
         }, rightHint) {
@@ -179,8 +185,8 @@ public class ChatSuffixModule extends Module {
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
                 boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
                 if (click.button() == 0 && shift) {
-                    setText("");
-                    saver.accept("");
+                    applyTextUndoable("");
+                    editingConsumer.accept("");
                     ChatNotifier.send("§e 已清空 " + label + " §7", NotificationType.INFO);
                     return true;
                 }
@@ -308,14 +314,28 @@ public class ChatSuffixModule extends Module {
         String suffix = convertCodes(suffixValue, false);
         if (prefix.isEmpty() && suffix.isEmpty()) return message;
 
+        String prefixGap = needsPrefixSpace(prefix, message) ? " " : "";
         String gap = needsSpace(message, suffix) ? " " : "";
-        if (exceedsLimit(prefix, message, gap, suffix)) return message;
+        if (exceedsLimit(prefix, prefixGap, message, gap, suffix)) return message;
 
-        return (prefix + message + gap + suffix).replace("§", "");
+        return (prefix + prefixGap + message + gap + suffix).replace("§", "");
     }
 
-    private static boolean exceedsLimit(String prefix, String message, String gap, String suffix) {
-        return prefix.length() + message.length() + gap.length() + suffix.length() > MAX_MESSAGE_LENGTH;
+    private static boolean exceedsLimit(String prefix, String prefixGap, String message, String gap, String suffix) {
+        return prefix.length() + prefixGap.length() + message.length() + gap.length() + suffix.length() > MAX_MESSAGE_LENGTH;
+    }
+
+    private static boolean needsPrefixSpace(String prefixText, String message) {
+        if (prefixText == null || prefixText.isEmpty() || message == null || message.isEmpty()) return false;
+        if (Character.isWhitespace(prefixText.charAt(prefixText.length() - 1))) return false;
+        if (Character.isWhitespace(message.charAt(0))) return false;
+        if (ChatWaypointManager.parse(message) == null) return false;
+
+        char prev = prefixText.charAt(prefixText.length() - 1);
+        return (prev >= 'a' && prev <= 'z')
+                || (prev >= 'A' && prev <= 'Z')
+                || (prev >= '0' && prev <= '9')
+                || prev == '_' || prev == ':' || prev == '.' || prev == '-' || prev == '/';
     }
 
     private static boolean needsSpace(String message, String suffixText) {
@@ -325,7 +345,9 @@ public class ChatSuffixModule extends Module {
 
         // 即使后缀以标点开头，也不能让它成为 URL 的一部分。
         if (ChatText.endsInLink(message)) return true;
+        char last = message.charAt(message.length() - 1);
         char c = suffixText.charAt(0);
+        if ((last >= '0' && last <= '9') && ((c >= '0' && c <= '9') || c == '.')) return true;
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
@@ -339,15 +361,17 @@ public class ChatSuffixModule extends Module {
         String suffixValue = resolveSuffixValue(config, message);
         boolean follow = config.chatSuffixFollowMessageStyle;
 
+        String prefixText = convertCodes(config.chatSuffixPrefix, false);
         String suffixText = convertCodes(suffixValue, false);
+        String prefixGap = follow && needsPrefixSpace(prefixText, message) ? " " : "";
         String gap = needsSpace(message, suffixText) ? " " : "";
-        String prefix = follow ? convertCodes(config.chatSuffixPrefix, false) : buildSentValue(config.chatSuffixPrefix);
+        String prefix = follow ? prefixText : buildSentValue(config.chatSuffixPrefix);
         String suffix = follow ? suffixText : buildSentValue(suffixValue);
 
         if (prefix.isEmpty() && suffix.isEmpty()) return IrcDecoration.plain(message);
-        if (exceedsLimit(prefix, message, gap, suffix)) return IrcDecoration.plain(message);
+        if (exceedsLimit(prefix, prefixGap, message, gap, suffix)) return IrcDecoration.plain(message);
 
-        if (follow) return IrcDecoration.plain(prefix + message + gap + suffix);
+        if (follow) return IrcDecoration.plain(prefix + prefixGap + message + gap + suffix);
         return new IrcDecoration(message, prefix, buildSentValue(gap + suffixValue));
     }
 

@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import me.cookie.kwrg.irc.manager.BroadcastManager;
+import me.cookie.kwrg.irc.manager.BroadcastProtocol;
 import me.cookie.kwrg.irc.manager.ChatWaypointManager;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
 import me.cookie.kwrg.irc.manager.IrcCapeManager;
@@ -149,12 +151,16 @@ public class IrcMessageHandler {
 
             if ("private_message".equals(type)) {
                 if (mc.getUser().getName().equalsIgnoreCase(obj.get("target").getAsString())) {
+                    if (BroadcastManager.onPrivateMessage(obj.get("username").getAsString(), obj.get("content").getAsString())) return;
                     ChatNotifier.sendInChatScreen("§d[IRC 私信] §f" + obj.get("username").getAsString()
                             + " §7» §r" + obj.get("content").getAsString());
                 }
                 return;
             }
             if ("private_message_failed".equals(type)) {
+                if (obj.has("content") && obj.get("content").isJsonPrimitive()) {
+                    BroadcastManager.onDeliveryFailed(obj.get("target").getAsString(), obj.get("content").getAsString());
+                }
                 ChatNotifier.sendInChatScreen("§c[IRC] 私信发送失败，无法投递给 " + obj.get("target").getAsString());
                 return;
             }
@@ -427,24 +433,27 @@ public class IrcMessageHandler {
         }
     }
 
-    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
-                                               String chatStyle, String content, String prefix, String suffix) {
-        // 仅在前面还有待解码的图片时延后正文，避免后发文字越过图片。
-        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
-                content, prefix, suffix, null));
+    private record ParsedBroadcast(String body, BroadcastProtocol.Listing listing) {
+        static ParsedBroadcast parse(boolean hasChannel, String content) {
+            String raw = content != null ? content : "";
+            var listing = hasChannel ? null : BroadcastProtocol.listing(me.cookie.kwrg.util.skyblock.HypixelText.strip(raw));
+            return new ParsedBroadcast(listing != null ? BroadcastProtocol.display(raw) : raw, listing);
+        }
     }
 
-    static void displayLocalMessage(String channel, String rank, String nameStyle, String username,
-                                    String chatStyle, String prefix, String suffix, SvgMessage message) {
-        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
-                message.content(), prefix, suffix, message));
+    private record FormattedMessage(List<ChatNotifier.AnimatedSegment> segments, int bodyIndex, String body) {}
+
+    public static List<ChatNotifier.AnimatedSegment> buildFormattedSegments(String channel, String rank, String nameStyle, String username,
+                                                                            String chatStyle, String content, String prefix, String suffix) {
+        boolean hasChannel = channel != null && !channel.isBlank();
+        return buildFormatted(channel, hasChannel, rank, nameStyle, username, chatStyle,
+                ParsedBroadcast.parse(hasChannel, content), prefix, suffix).segments();
     }
 
-    private static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
-                                        String chatStyle, String content, String prefix, String suffix, SvgMessage message) {
+    private static FormattedMessage buildFormatted(String channel, boolean hasChannel, String rank, String nameStyle, String username,
+                                                   String chatStyle, ParsedBroadcast parsed, String prefix, String suffix) {
         List<ChatNotifier.AnimatedSegment> segments = new ArrayList<>();
 
-        boolean hasChannel = channel != null && !channel.isBlank();
         if (hasChannel) {
             String cleanChannel = channel.trim();
             if (cleanChannel.startsWith("#")) {
@@ -463,8 +472,7 @@ public class IrcMessageHandler {
         segments.add(new ChatNotifier.AnimatedSegment(username, nameStyle, false));
         segments.add(new ChatNotifier.AnimatedSegment(" §7: §r", "", true));
 
-        String body = content != null ? content : "";
-
+        String body = parsed.body();
         if (prefix != null && !prefix.isEmpty()) {
             segments.add(new ChatNotifier.AnimatedSegment(prefix, "", true));
         }
@@ -475,17 +483,42 @@ public class IrcMessageHandler {
         }
 
         ChatWaypointManager.appendButton(segments, body, rank, username);
+        if (parsed.listing() != null) BroadcastManager.appendButton(segments, parsed.listing(), username);
+        return new FormattedMessage(segments, bodyIndex, body);
+    }
 
-        if (message == null || message.images().isEmpty() || !SvgInChatModule.enabled()) {
-            ChatNotifier.sendAnimatedInChatScreen(segments);
+    public static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
+                                               String chatStyle, String content, String prefix, String suffix) {
+        // 仅在前面还有待解码的图片时延后正文，避免后发文字越过图片。
+        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                content, prefix, suffix, null));
+    }
+
+    static void displayLocalMessage(String channel, String rank, String nameStyle, String username,
+                                    String chatStyle, String prefix, String suffix, SvgMessage message) {
+        SvgChatRenderer.MESSAGES.ready(() -> displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                message.content(), prefix, suffix, message));
+    }
+
+    private static void displayFormattedMessage(String channel, String rank, String nameStyle, String username,
+                                                String chatStyle, String content, String prefix, String suffix, SvgMessage message) {
+        boolean hasChannel = channel != null && !channel.isBlank();
+        boolean hasImages = message != null && !message.images().isEmpty() && SvgInChatModule.enabled();
+        ParsedBroadcast parsed = hasImages
+                ? new ParsedBroadcast(content != null ? content : "", null)
+                : ParsedBroadcast.parse(hasChannel, content);
+        FormattedMessage formatted = buildFormatted(channel, hasChannel, rank, nameStyle, username, chatStyle, parsed, prefix, suffix);
+
+        if (!hasImages) {
+            ChatNotifier.sendAnimatedInChatScreen(formatted.segments());
         } else {
-            SvgChatRenderer.sendMessage(message, segments, bodyIndex);
+            SvgChatRenderer.sendMessage(message, formatted.segments(), formatted.bodyIndex());
         }
         ChatModule.playConfiguredSound();
 
         for (String target : ImportantPlayerModule.CONFIG.get().importantPlayers) {
             if (target.equalsIgnoreCase(username)) {
-                showImportantTitle(rank, nameStyle, username, chatStyle, body);
+                showImportantTitle(rank, nameStyle, username, chatStyle, formatted.body());
                 break;
             }
         }

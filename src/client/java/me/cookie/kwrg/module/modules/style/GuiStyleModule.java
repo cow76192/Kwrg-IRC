@@ -2,6 +2,7 @@ package me.cookie.kwrg.module.modules.style;
 
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.ColorSettingComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.manager.GuiColorManager;
@@ -116,26 +117,13 @@ public class GuiStyleModule extends Module {
 
         int minOpacityPercent = Math.round(GuiThemeService.MIN_OPACITY * 100);
 
-        panel.child(new SlotInputPaneComponent(
+        panel.child(SliderPaneComponent.ofInt(
                 "GUI 透明度",
-                new String[]{String.valueOf(Math.round(CONFIG.get().guiOpacity * 100.0f))},
-                new String[]{"%"},
-                values -> {
-                    float parsed = ColorUtil.parseOpacityPercent(values[0]);
-                    if (!Float.isFinite(parsed)) {
-                        ChatNotifier.send("§c请输入有效的数字 (例如: 80，最小 " + minOpacityPercent + ")", NotificationType.WARN);
-                        return;
-                    }
-                    int percent = Math.round(Math.clamp(parsed, (float) minOpacityPercent, 100.0f));
-                    GuiColorManager.setGuiOpacity(percent / 100.0f);
-                    ChatNotifier.send("§aGUI 透明度: §e" + percent + "%", NotificationType.SUCCESS);
-                },
-                values -> {
-                    float parsed = ColorUtil.parseOpacityPercent(values[0]);
-                    if (!Float.isFinite(parsed)) return;
-                    GuiColorManager.setGuiOpacity(Math.clamp(parsed, (float) minOpacityPercent, 100.0f) / 100.0f);
-                }
-        ).bounds(new int[][]{{minOpacityPercent, 100}}).dragStep(2).precision(0).dragSensitivity(6.0));
+                minOpacityPercent, 100, 100,
+                () -> Math.clamp(Math.round(CONFIG.get().guiOpacity * 100.0f), minOpacityPercent, 100),
+                percent -> GuiColorManager.setGuiOpacity(percent / 100.0f),
+                percent -> percent + "%"
+        ));
 
         TextInfoPaneComponent resetPane = new TextInfoPaneComponent(
                 "重置默认",
@@ -147,9 +135,21 @@ public class GuiStyleModule extends Module {
                     boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
 
                     if (isShiftDown) {
+                        String prevColor = GuiColorManager.getGuiColorStr();
+                        float prevOpacity = CONFIG.get().guiOpacity;
+                        String defColor = GuiColorManager.DEFAULT_COLOR;
+                        float defOpacity = 1.0f;
+
+                        Runnable applyDefault = () -> syncThemeControls(defColor, defOpacity, colorSetting,
+                                customRgbPane, customHslPane, isUpdating);
+                        Runnable restorePrev = () -> syncThemeControls(prevColor, prevOpacity, colorSetting,
+                                customRgbPane, customHslPane, isUpdating);
+
                         GuiColorManager.resetDefault();
-                        panel.clearChildren();
-                        this.buildTertiaryUI(panel);
+                        applyDefault.run();
+                        if (!defColor.equalsIgnoreCase(prevColor) || Math.abs(prevOpacity - defOpacity) > 1e-4f) {
+                            panel.recordCustomAction(restorePrev, applyDefault);
+                        }
                     } else {
                         ChatNotifier.send("§e[IRC] 提示: 请按住 §fShift + 左键 §e点击以重置为默认主题颜色！", NotificationType.INFO);
                     }
@@ -157,6 +157,32 @@ public class GuiStyleModule extends Module {
         );
 
         panel.child(resetPane);
+    }
+
+    private static void syncThemeControls(String colorHex, float opacity, ColorSettingComponent setting,
+                                          SlotInputPaneComponent rgbPane, SlotInputPaneComponent hslPane,
+                                          boolean[] isUpdating) {
+        isUpdating[0] = true;
+        try {
+            setting.setColorFromExternal(colorHex, GuiColorManager::setGuiColor);
+            Color c = ColorUtil.parseSingleColor(colorHex);
+            if (c != null) {
+                rgbPane.setSlotValues(new String[]{
+                        String.valueOf(c.getRed()),
+                        String.valueOf(c.getGreen()),
+                        String.valueOf(c.getBlue())
+                });
+                int[] hsl = ColorUtil.rgbToHsl(c);
+                hslPane.setSlotValues(new String[]{
+                        String.valueOf(hsl[0]),
+                        String.valueOf(hsl[1]),
+                        String.valueOf(hsl[2])
+                });
+            }
+            GuiColorManager.setGuiOpacity(opacity);
+        } finally {
+            isUpdating[0] = false;
+        }
     }
 
     private static void onRgbChanged(String[] values, ColorSettingComponent setting,

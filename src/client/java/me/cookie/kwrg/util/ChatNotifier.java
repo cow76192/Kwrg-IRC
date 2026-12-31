@@ -5,6 +5,7 @@ import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.manager.NickManager;
 import me.cookie.kwrg.irc.manager.WaypointManager;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
@@ -65,20 +66,15 @@ public class ChatNotifier {
         List<UrlRange> ranges = new ArrayList<>();
         Matcher matcher = ChatText.URL.matcher(text);
         while (matcher.find()) {
-            String url = matcher.group();
-            try {
-                URI uri = URI.create(url);
-                if (uri.getRawAuthority() == null) continue;
-                ranges.add(new UrlRange(matcher.start(), matcher.end(), new ClickEvent.OpenUrl(uri),
-                        new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + url))));
-            } catch (IllegalArgumentException ignored) {
-                // 无效地址保留为普通文字。
+            UrlRange range = extractUrlRange(text, matcher.start(), matcher.end());
+            if (range != null) {
+                ranges.add(range);
             }
         }
         return ranges;
     }
 
-    // 渐变色会把同一链接拆成许多组件。按文本偏移顺序遍历，复用解析好的点击和悬停事件。
+    // 渐变色会把同一链接拆成许多组件。按文本偏移顺序遍历，复用解析好的点击和悬停事件，并保留已有按钮与 § 颜色状态。
     private static Component applyLinks(Component component, List<UrlRange> ranges) {
         if (ranges.isEmpty()) return component;
         MutableComponent root = Component.empty();
@@ -87,22 +83,27 @@ public class ChatNotifier {
             private int index;
 
             @Override
-            public Optional<Void> accept(Style style, String text) {
+            public Optional<Void> accept(Style baseStyle, String text) {
+                Style activeStyle = baseStyle;
                 int end = offset + text.length();
                 for (int pos = offset; pos < end;) {
                     while (index < ranges.size() && ranges.get(index).end() <= pos) index++;
                     int next = end;
-                    Style current = style;
+                    Style current = activeStyle;
                     if (index < ranges.size()) {
                         UrlRange range = ranges.get(index);
                         if (pos < range.start()) {
                             next = Math.min(next, range.start());
                         } else {
                             next = Math.min(next, range.end());
-                            current = style.withClickEvent(range.click()).withHoverEvent(range.hover());
+                            if (activeStyle.getClickEvent() == null) {
+                                current = activeStyle.withClickEvent(range.click()).withHoverEvent(range.hover());
+                            }
                         }
                     }
-                    root.append(Component.literal(text.substring(pos - offset, next - offset)).setStyle(current));
+                    String slice = text.substring(pos - offset, next - offset);
+                    root.append(Component.literal(slice).setStyle(current));
+                    activeStyle = advanceLegacyStyle(activeStyle, baseStyle, slice);
                     pos = next;
                 }
                 offset = end;
@@ -110,6 +111,80 @@ public class ChatNotifier {
             }
         }, Style.EMPTY);
         return root;
+    }
+
+    private static UrlRange extractUrlRange(String text, int start, int rawEnd) {
+        int end = trimUrlEnd(text, start, rawEnd);
+        UrlRange range = tryCreateUrlRange(text, start, end);
+        if (range != null) return range;
+
+        int schemeEnd = text.indexOf("://", start);
+        if (schemeEnd < 0 || schemeEnd + 3 >= end) return null;
+        int hostStart = schemeEnd + 3;
+        for (char delimiter : new char[]{'[', '('}) {
+            for (int i = hostStart; i < end; i++) {
+                if (text.charAt(i) == delimiter && (delimiter != '[' || i > hostStart)) {
+                    int candidateEnd = trimUrlEnd(text, start, i);
+                    range = tryCreateUrlRange(text, start, candidateEnd);
+                    if (range != null) return range;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static UrlRange tryCreateUrlRange(String text, int start, int end) {
+        if (end <= start) return null;
+        String cleanUrl = text.substring(start, end);
+        try {
+            URI uri = URI.create(cleanUrl);
+            if (uri.getScheme() == null || uri.getRawAuthority() == null || uri.getRawAuthority().isBlank()) return null;
+            return new UrlRange(start, end, new ClickEvent.OpenUrl(uri),
+                    new HoverEvent.ShowText(Component.literal("点击打开网页:\n" + cleanUrl)));
+        } catch (IllegalArgumentException ignored) {
+            // 无效地址保留为普通文字。
+            return null;
+        }
+    }
+
+    private static int trimUrlEnd(String text, int start, int end) {
+        while (end > start) {
+            char last = text.charAt(end - 1);
+            if (last == '.' || last == ',' || last == ';' || last == ':' || last == '!'
+                    || last == '?' || last == '\'' || last == '"' || last == '(' || last == '[') {
+                end--;
+                continue;
+            }
+            if (last == ')' && countChar(text, start, end, ')') > countChar(text, start, end, '(')) {
+                end--;
+                continue;
+            }
+            if (last == ']' && countChar(text, start, end, ']') > countChar(text, start, end, '[')) {
+                end--;
+                continue;
+            }
+            break;
+        }
+        return end;
+    }
+
+    private static int countChar(String text, int start, int end, char target) {
+        int count = 0;
+        for (int i = start; i < end; i++) {
+            if (text.charAt(i) == target) count++;
+        }
+        return count;
+    }
+
+    private static Style advanceLegacyStyle(Style current, Style base, String slice) {
+        Style result = current;
+        for (int i = 0; i < slice.length() - 1; i++) {
+            if (slice.charAt(i) != '§') continue;
+            ChatFormatting fmt = ChatFormatting.getByCode(slice.charAt(++i));
+            if (fmt == null) continue;
+            result = fmt == ChatFormatting.RESET ? base : result.applyLegacyFormat(fmt);
+        }
+        return result;
     }
 
     public static void send(String message, NotificationType type) {
@@ -224,6 +299,10 @@ public class ChatNotifier {
         }
         if (frames != null) ANIMATIONS.put(root, frames);
         return root;
+    }
+
+    public static Component buildSegmentsComponent(List<AnimatedSegment> segments) {
+        return segments == null || segments.isEmpty() ? Component.empty() : composeSegments(segments);
     }
 
     public static void sendAnimatedInChatScreen(List<AnimatedSegment> segments) {

@@ -3,6 +3,7 @@ package me.cookie.kwrg.module.modules.play;
 import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.kwrg.gui.component.PanelItemComponent;
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
@@ -23,7 +24,6 @@ import java.util.Locale;
 public class PlayModule extends Module {
 
     private String selectedPlayer = null;
-    private boolean isPlayerPickerOpen = false;
     private String searchKeyword = "";
 
     public PlayModule() {
@@ -46,36 +46,36 @@ public class PlayModule extends Module {
     private void renderPlayUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        String playerDisplayText = this.selectedPlayer != null ? "玩家: " + this.selectedPlayer : "点击以选择玩家";
-        TextInputPaneComponent playerPickerPane = new TextInputPaneComponent(playerDisplayText, null)
-                .asButton(playerDisplayText, () -> {
-                    this.isPlayerPickerOpen = !this.isPlayerPickerOpen;
-                    renderPlayUI(panel);
-                });
+        DropdownPaneComponent[] pickerHolder = new DropdownPaneComponent[1];
+        DropdownPaneComponent playerPickerPane = new DropdownPaneComponent(
+                () -> this.selectedPlayer != null ? "玩家: " + this.selectedPlayer : "点击以选择玩家",
+                () -> {
+                    List<PanelItemComponent> items = new ArrayList<>();
+                    List<String> onlineList = ModuleManager.getCachedOnlinePlayers();
+                    if (onlineList == null || onlineList.isEmpty()) {
+                        items.add(new PanelItemComponent("暂无在线玩家"));
+                    } else {
+                        for (String player : onlineList) {
+                            items.add(new PanelItemComponent(
+                                    player,
+                                    PanelItemComponent.ItemType.TRIGGER,
+                                    () -> {
+                                        this.selectedPlayer = player;
+                                        if (pickerHolder[0] != null) {
+                                            pickerHolder[0].close();
+                                        }
+                                    },
+                                    null,
+                                    () -> player.equalsIgnoreCase(this.selectedPlayer)
+                            ));
+                        }
+                    }
+                    return items;
+                }
+        );
+        pickerHolder[0] = playerPickerPane;
 
         panel.child(playerPickerPane);
-
-        // 展开在线玩家列表
-        if (this.isPlayerPickerOpen) {
-            List<String> onlineList = ModuleManager.getCachedOnlinePlayers();
-            if (onlineList == null || onlineList.isEmpty()) {
-                panel.child(new PanelItemComponent("暂无在线玩家").withSpawnAnimation());
-            } else {
-                for (String player : onlineList) {
-                    panel.child(new PanelItemComponent(
-                            player,
-                            PanelItemComponent.ItemType.TRIGGER,
-                            () -> {
-                                this.selectedPlayer = player;
-                                this.isPlayerPickerOpen = false;
-                                renderPlayUI(panel);
-                            },
-                            null,
-                            () -> player.equalsIgnoreCase(this.selectedPlayer)
-                    ).withSpawnAnimation());
-                }
-            }
-        }
 
         SearchResults searchResults = new SearchResults(panel);
         TextInputPaneComponent searchInput = new TextInputPaneComponent("在此输入以搜索...", searchResults::refresh);

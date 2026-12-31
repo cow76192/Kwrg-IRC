@@ -1,12 +1,11 @@
 package me.cookie.kwrg.module.modules.style.dynamic;
 
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.util.ChatNotifier;
-import net.minecraft.util.Mth;
 
 public class DynamicIslandModule extends DynamicModule {
 
@@ -38,29 +37,14 @@ public class DynamicIslandModule extends DynamicModule {
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(header("外观设置"));
-        panel.child(new SlotInputPaneComponent(
+        panel.child(header("外观设置 (右键滑块可重置)"));
+        panel.child(SliderPaneComponent.ofInt(
                 "灵动岛透明度",
-                new String[]{String.valueOf(Math.round(elementState().opacity * 100.0f))},
-                new String[]{"%"},
-                values -> {
-                    try {
-                        int percent = Math.round(Mth.clamp(Float.parseFloat(values[0].trim()), 0.0f, 100.0f));
-                        elementState().opacity = percent / 100.0f;
-                        save();
-                        ChatNotifier.send("§a灵动岛透明度: §e" + percent + "%", NotificationType.SUCCESS);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c请输入有效的数字 (例如: 80，0 = 完全透明)", NotificationType.WARN);
-                    }
-                },
-                values -> {
-                    try {
-                        elementState().opacity = Mth.clamp(Float.parseFloat(values[0].trim()), 0.0f, 100.0f) / 100.0f;
-                        saveDelayed();
-                    } catch (NumberFormatException ignored) {
-                    }
-                }
-        ).bounds(new int[][]{{0, 100}}).dragStep(5).precision(0).dragSensitivity(6.0));
+                0, 100, 20,
+                () -> Math.clamp(Math.round(elementState().opacity * 100.0f), 0, 100),
+                percent -> elementState().opacity = percent / 100.0f,
+                percent -> percent + "%"
+        ));
 
         panel.child(toggle("shadow", () -> elementState().shadow, () -> {
             elementState().shadow = !elementState().shadow;

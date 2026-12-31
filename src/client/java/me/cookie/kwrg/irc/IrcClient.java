@@ -61,9 +61,9 @@ public class IrcClient {
     private static final AtomicBoolean isConnecting = new AtomicBoolean(false);
 
     private static final Object SEND_LOCK = new Object();
-    // 锁只能保证单次写入完整，连续聊天消息还需要按提交顺序写出。
-    private static final ExecutorService CHAT_OUTBOUND = Executors.newSingleThreadExecutor(
-            Thread.ofPlatform().daemon().name("IRC-Send").factory());
+    // 锁只能保证单次写入完整，单线程写出队列同时确保连续聊天、私信与广播按提交顺序写出。
+    private static final ExecutorService SEND_EXECUTOR = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("IRC-Send-Thread").factory());
 
     private static ScheduledExecutorService heartbeatExecutor;
     private static final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -285,7 +285,7 @@ public class IrcClient {
     }
 
     private static void sendRaw(String jsonStr) {
-        CompletableFuture.runAsync(writePacket(jsonStr));
+        CompletableFuture.runAsync(writePacket(jsonStr), SEND_EXECUTOR);
     }
 
     private static Runnable writePacket(String jsonStr) {
@@ -303,15 +303,15 @@ public class IrcClient {
         sendChat(content, false);
     }
 
-    public static void sendMessageToPublic(String content) {
-        sendChat(content, true);
+    public static boolean sendMessageToPublic(String content) {
+        return sendChat(content, true);
     }
 
-    private static void sendChat(String content, boolean publicChannel) {
-        if (content == null || content.isBlank()) return;
+    private static boolean sendChat(String content, boolean publicChannel) {
+        if (content == null || content.isBlank()) return false;
 
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return;
+        if (mc.player == null) return false;
 
         String username = mc.getUser().getName();
         String senderId = mc.player.getStringUUID();
@@ -333,14 +333,14 @@ public class IrcClient {
         if (SvgImage.Draft.has() && SvgImage.Draft.count(decoration.content()) > 0) {
             if (!SvgInChatModule.enabled()) {
                 ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已关闭", NotificationType.ERR);
-                return;
+                return false;
             }
             try {
                 message = SvgMessage.fromDraft(decoration.content());
                 message.writeTo(json);
             } catch (IllegalArgumentException e) {
                 ChatNotifier.send("§c[SVG] 发送失败，图片数量或载荷超出限制", NotificationType.ERR);
-                return;
+                return false;
             }
         } else {
             json.addProperty("content", decoration.content());
@@ -369,10 +369,12 @@ public class IrcClient {
                     decoration.prefix(), decoration.suffix(), message);
         }
         if (isRunning) {
-            CHAT_OUTBOUND.execute(writePacket(GSON.toJson(json)));
+            SEND_EXECUTOR.execute(writePacket(GSON.toJson(json)));
+            return true;
         } else {
             ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
             connect();
+            return false;
         }
     }
 
@@ -383,25 +385,35 @@ public class IrcClient {
 
         var decoration = ChatSuffixModule.prepareOutgoing(parts[2], ChatSuffixModule.Destination.IRC);
         String content = decoration.prefix() + decoration.content() + decoration.suffix();
-        sendMessageTo(parts[1], content);
-        ChatNotifier.sendInChatScreen("§d[IRC 私信] §7我 → §f" + parts[1] + " §7» §r" + content);
+        sendMessageTo(parts[1], content).thenAccept(written -> {
+            if (written) Minecraft.getInstance().execute(() ->
+                    ChatNotifier.sendInChatScreen("§d[IRC 私信] §7我 → §f" + parts[1] + " §7» §r" + content));
+        });
         return true;
     }
 
-    /** 按在线玩家名私发原文，不应用频道、聊天装饰或快捷替换。 */
-    public static void sendMessageTo(String targetPlayer, String content) {
-        if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return;
+    /** 私发原文。返回值只确认本次连接写入成功，收件人确认由上层协议处理。 */
+    public static CompletableFuture<Boolean> sendMessageTo(String targetPlayer, String content) {
+        if (targetPlayer == null || targetPlayer.isBlank() || content == null || content.isBlank()) return CompletableFuture.completedFuture(false);
         if (!isRunning) {
             ChatNotifier.sendInChatScreen("§c[IRC] 私信未发送：未连接至 IRC 服务器，正在尝试连接...");
             connect();
-            return;
+            return CompletableFuture.completedFuture(false);
         }
 
         JsonObject json = new JsonObject();
         json.addProperty("type", "private_message");
         json.addProperty("target", targetPlayer.strip());
         json.addProperty("content", content);
-        sendRaw(GSON.toJson(json));
+        PrintWriter connection = writer;
+        String payload = GSON.toJson(json);
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (SEND_LOCK) {
+                if (!isRunning || connection == null || connection != writer) return false;
+                connection.println(payload);
+                return !connection.checkError();
+            }
+        }, SEND_EXECUTOR).exceptionally(error -> false);
     }
 
     public static void sendPlayEffect(String targetPlayer, String itemId) {
@@ -423,6 +435,52 @@ public class IrcClient {
         }
     }
 
+    /** 公共频道发送广播原文（不应用 ChatSuffix 或快捷替换），返回值确认本次连接写入成功。 */
+    public static CompletableFuture<Boolean> sendBroadcastToPublic(String content) {
+        if (content == null || content.isBlank()) return CompletableFuture.completedFuture(false);
+
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return CompletableFuture.completedFuture(false);
+
+        String username = mc.getUser().getName();
+        String senderId = mc.player.getStringUUID();
+
+        IrcConfig profile = IrcConfig.current();
+        String rank = profile.settings(RankModule.CONFIG).rank;
+        String nameStyle = profile.settings(NameStyleModule.CONFIG).namestyle;
+        String chatStyle = profile.settings(MessageStyleModule.CONFIG).chatstyle;
+
+        JsonObject json = new JsonObject();
+        json.addProperty("senderId", senderId);
+        json.addProperty("username", username);
+        json.addProperty("rank", rank);
+        json.addProperty("namestyle", nameStyle);
+        json.addProperty("chatstyle", chatStyle);
+        json.addProperty("content", content);
+        json.addProperty("channel", "");
+
+        if (!isRunning) {
+            ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
+            connect();
+            return CompletableFuture.completedFuture(false);
+        }
+
+        PrintWriter connection = writer;
+        String payload = GSON.toJson(json);
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (SEND_LOCK) {
+                if (!isRunning || connection == null || connection != writer) return false;
+                connection.println(payload);
+                return !connection.checkError();
+            }
+        }, SEND_EXECUTOR).exceptionally(error -> false).thenApply(written -> {
+            if (written) {
+                mc.execute(() -> IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle,
+                        content, "", ""));
+            }
+            return written;
+        });
+    }
     public static void sendPlayFail(String targetPlayer, String rawItem, String reason) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;

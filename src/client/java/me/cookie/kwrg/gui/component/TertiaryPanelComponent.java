@@ -1,8 +1,10 @@
 package me.cookie.kwrg.gui.component;
 
 import me.cookie.cookieGlib.GuiColor;
+import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.cookieGlib.ui.UiContainer;
 import me.cookie.kwrg.gui.IrcScreen;
+import me.cookie.kwrg.gui.component.pane.DropdownPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.gui.util.AnimationUtil;
@@ -15,13 +17,25 @@ import me.cookie.kwrg.util.ChatNotifier;
 import me.cookie.kwrg.util.ColorUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Iterator;
 
 public class TertiaryPanelComponent extends UiContainer {
 
     public static final int DEFAULT_PANEL_WIDTH = 190;
     public static final int PANEL_HEIGHT = 315;
+    private static final int MAX_UNDO_TIMELINE = 128;
+
+    private sealed interface HistoryEntry permits PaneHistoryEntry, CustomHistoryEntry {}
+    private record PaneHistoryEntry(UndoablePane pane) implements HistoryEntry {}
+    private record CustomHistoryEntry(Runnable undo, Runnable redo) implements HistoryEntry {}
 
     private int panelWidth;
     private final String itemTitle;
@@ -29,6 +43,9 @@ public class TertiaryPanelComponent extends UiContainer {
     private final Component initialComponent;
     private final Component titleComponent;
     private final SmoothScrollbar scrollbar = new SmoothScrollbar();
+    private final Deque<HistoryEntry> undoTimeline = new ArrayDeque<>();
+    private final Deque<HistoryEntry> redoTimeline = new ArrayDeque<>();
+    private boolean replayingHistory = false;
 
     private float originCenterX = 0.0f;
     private float originCenterY = 0.0f;
@@ -44,6 +61,10 @@ public class TertiaryPanelComponent extends UiContainer {
     }
 
     public TertiaryPanelComponent(String itemTitle, int panelWidth) {
+        this(itemTitle, panelWidth, true);
+    }
+
+    public TertiaryPanelComponent(String itemTitle, int panelWidth, boolean autoPopulate) {
         super(fixedPanelSizing(panelWidth), PANEL_HEIGHT, false);
         this.panelWidth = panelWidth;
         this.itemTitle = itemTitle;
@@ -53,7 +74,9 @@ public class TertiaryPanelComponent extends UiContainer {
 
         this.padding(52, 10, 10, 10);
 
-        initContentForSetting(itemTitle);
+        if (autoPopulate) {
+            initContentForSetting(itemTitle);
+        }
     }
 
     public void setPanelWidth(int panelWidth) {
@@ -62,9 +85,9 @@ public class TertiaryPanelComponent extends UiContainer {
         this.horizontalSizing(sizing);
     }
 
-    /** Keep the toggle and its animation alive when its dependent controls change. */
-    public void clearAfter(PanelItemComponent toggle) {
-        int index = children.indexOf(toggle);
+    /** Keep the anchor control and its animation alive when its dependent controls change. */
+    public void clearAfter(UiComponent anchor) {
+        int index = children.indexOf(anchor);
         if (index < 0) return;
         while (children.size() > index + 1) removeChild(children.getLast());
     }
@@ -105,11 +128,150 @@ public class TertiaryPanelComponent extends UiContainer {
     }
 
     private void initContentForSetting(String title) {
+        this.undoTimeline.clear();
+        this.redoTimeline.clear();
         this.clearChildren();
         Module module = ModuleManager.getModule(title);
         if (module != null) {
             module.buildTertiaryUI(this);
         }
+    }
+
+    /** 查找控件所属的三级配置面板，用于同步跨控件的 Ctrl+Z 撤销时间线。 */
+    public static @Nullable TertiaryPanelComponent findOwner(@Nullable UiComponent component) {
+        for (UiComponent node = component; node != null; node = node.parent()) {
+            if (node instanceof TertiaryPanelComponent panel) {
+                return panel;
+            }
+        }
+        return null;
+    }
+
+    public void recordPaneEdit(UndoablePane pane) {
+        if (this.replayingHistory || pane == null) return;
+        pushUndoEntry(new PaneHistoryEntry(pane));
+    }
+
+    public void discardLastPaneEdit(UndoablePane pane) {
+        if (this.replayingHistory || pane == null) return;
+        if (this.undoTimeline.peekFirst() instanceof PaneHistoryEntry(UndoablePane top) && top == pane) {
+            this.undoTimeline.pop();
+        }
+    }
+
+    public void syncDirectPaneUndo(UndoablePane pane) {
+        if (this.replayingHistory || pane == null) return;
+        if (removeFirstPaneEntry(this.undoTimeline, pane)) {
+            this.redoTimeline.push(new PaneHistoryEntry(pane));
+        }
+    }
+
+    public void syncDirectPaneRedo(UndoablePane pane) {
+        if (this.replayingHistory || pane == null) return;
+        if (removeFirstPaneEntry(this.redoTimeline, pane)) {
+            this.undoTimeline.push(new PaneHistoryEntry(pane));
+        }
+    }
+
+    /** 记录组合操作（如一键应用预设或重置多项设置）的撤销与重做回调。 */
+    public void recordCustomAction(Runnable undo, Runnable redo) {
+        if (this.replayingHistory || undo == null || redo == null) return;
+        pushUndoEntry(new CustomHistoryEntry(undo, redo));
+    }
+
+    private void pushUndoEntry(HistoryEntry entry) {
+        this.undoTimeline.push(entry);
+        while (this.undoTimeline.size() > MAX_UNDO_TIMELINE) {
+            this.undoTimeline.removeLast();
+        }
+        this.redoTimeline.clear();
+    }
+
+    private static boolean removeFirstPaneEntry(Deque<HistoryEntry> stack, UndoablePane pane) {
+        Iterator<HistoryEntry> it = stack.iterator();
+        while (it.hasNext()) {
+            if (it.next() instanceof PaneHistoryEntry(UndoablePane entryPane) && entryPane == pane) {
+                it.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isAttached(UndoablePane pane) {
+        if (!(pane instanceof UiComponent comp)) return true;
+        for (UiComponent node = comp; node != null; node = node.parent()) {
+            if (node == this) return true;
+        }
+        return false;
+    }
+
+    public boolean undoLast() {
+        while (!this.undoTimeline.isEmpty()) {
+            HistoryEntry entry = this.undoTimeline.pop();
+            if (entry instanceof PaneHistoryEntry(UndoablePane pane)) {
+                if (!isAttached(pane) || !pane.canUndo()) continue;
+                this.replayingHistory = true;
+                try {
+                    if (pane.undo()) {
+                        this.redoTimeline.push(entry);
+                        return true;
+                    }
+                } finally {
+                    this.replayingHistory = false;
+                }
+            } else if (entry instanceof CustomHistoryEntry(Runnable undo, Runnable redo)) {
+                this.replayingHistory = true;
+                try {
+                    undo.run();
+                    this.redoTimeline.push(entry);
+                    return true;
+                } finally {
+                    this.replayingHistory = false;
+                }
+            }
+        }
+        return false;
+    }
+
+    public boolean redoLast() {
+        while (!this.redoTimeline.isEmpty()) {
+            HistoryEntry entry = this.redoTimeline.pop();
+            if (entry instanceof PaneHistoryEntry(UndoablePane pane)) {
+                if (!isAttached(pane) || !pane.canRedo()) continue;
+                this.replayingHistory = true;
+                try {
+                    if (pane.redo()) {
+                        this.undoTimeline.push(entry);
+                        return true;
+                    }
+                } finally {
+                    this.replayingHistory = false;
+                }
+            } else if (entry instanceof CustomHistoryEntry(Runnable undo, Runnable redo)) {
+                this.replayingHistory = true;
+                try {
+                    redo.run();
+                    this.undoTimeline.push(entry);
+                    return true;
+                } finally {
+                    this.replayingHistory = false;
+                }
+            }
+        }
+        return false;
+    }
+
+    public boolean handleUndoRedoKey(KeyEvent input) {
+        if (!input.hasControlDown()) return false;
+        boolean shift = input.hasShiftDown();
+        if (!shift && input.key() == GLFW.GLFW_KEY_Z) {
+            return undoLast();
+        }
+        if (input.key() == GLFW.GLFW_KEY_Y || (shift && input.key() == GLFW.GLFW_KEY_Z)) {
+            return redoLast();
+        }
+        return false;
     }
 
     public static int setGlowColor(String colorStr) {
@@ -122,9 +284,7 @@ public class TertiaryPanelComponent extends UiContainer {
 
         GlowColorModule.Settings config = GlowColorModule.CONFIG.get();
         config.glowColor = colorStr;
-        IrcConfig.save();
-
-        System.out.println("[KWRG Config] 实时更新 glowColor -> " + colorStr);
+        IrcConfig.saveDelayed(400L);
         return 1;
     }
 
@@ -195,9 +355,7 @@ public class TertiaryPanelComponent extends UiContainer {
 
         int totalContentH = 0;
         for (int i = 0; i < this.children.size(); i++) {
-            var child = this.children.get(i);
-            int footprint = (child instanceof PanelItemComponent pic) ? pic.getLayoutFootprint() : (child.height() + 4);
-            totalContentH += footprint;
+            totalContentH += childFootprint(this.children.get(i));
         }
 
         this.scrollbar.update(totalContentH, trackHeight, delta);
@@ -206,7 +364,7 @@ public class TertiaryPanelComponent extends UiContainer {
         int curY = (int) (itemStartY - currentScroll);
         for (int i = 0; i < this.children.size(); i++) {
             var child = this.children.get(i);
-            int footprint = (child instanceof PanelItemComponent pic) ? pic.getLayoutFootprint() : (child.height() + 4);
+            int footprint = childFootprint(child);
 
             child.moveTo(px + 10, curY);
 
@@ -226,6 +384,16 @@ public class TertiaryPanelComponent extends UiContainer {
         if (trackHeight > 30 && ease > 0.20f) {
             this.scrollbar.draw(graphics, px + width - 5, itemStartY, trackHeight, mouseX, mouseY, panelAlpha, delta);
         }
+    }
+
+    private static int childFootprint(UiComponent child) {
+        if (child instanceof PanelItemComponent pic) {
+            return pic.getLayoutFootprint();
+        }
+        if (child instanceof DropdownPaneComponent dropdown) {
+            return dropdown.getLayoutFootprint();
+        }
+        return child.height() + 4;
     }
 
     public int getActualPanelX() {

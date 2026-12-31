@@ -122,4 +122,3 @@ __pycache__/
 /.github/workflows/dsh-review.yml
 /AGENTS.md
 /docs/dsh-codex.md
-/docs/pr256-failure-report.md

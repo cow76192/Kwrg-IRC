@@ -3,12 +3,14 @@ package me.cookie.kwrg.gui.component.pane;
 import me.cookie.cookieGlib.ui.UiColorPicker;
 import me.cookie.cookieGlib.ui.UiComponent;
 import me.cookie.cookieGlib.ui.UiContainer;
+import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
+import me.cookie.kwrg.gui.component.UndoablePane;
 import me.cookie.kwrg.gui.theme.GuiThemeService;
 import me.cookie.kwrg.util.ColorUtil;
 
 import java.util.function.Consumer;
 
-public class ColorSettingComponent extends UiContainer {
+public class ColorSettingComponent extends UiContainer implements UndoablePane {
 
     private final UiColorPicker picker;
 
@@ -58,6 +60,31 @@ public class ColorSettingComponent extends UiContainer {
                 onColorChanged.accept(hex);
             }
         });
+        this.picker.setHistoryListener(new UiColorPicker.HistoryListener() {
+            @Override
+            public void onRecord() {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(ColorSettingComponent.this);
+                if (owner != null) owner.recordPaneEdit(ColorSettingComponent.this);
+            }
+
+            @Override
+            public void onUndo() {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(ColorSettingComponent.this);
+                if (owner != null) owner.syncDirectPaneUndo(ColorSettingComponent.this);
+            }
+
+            @Override
+            public void onRedo() {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(ColorSettingComponent.this);
+                if (owner != null) owner.syncDirectPaneRedo(ColorSettingComponent.this);
+            }
+
+            @Override
+            public void onDiscardLastRecord() {
+                TertiaryPanelComponent owner = TertiaryPanelComponent.findOwner(ColorSettingComponent.this);
+                if (owner != null) owner.discardLastPaneEdit(ColorSettingComponent.this);
+            }
+        });
         this.picker.verticalMargins(0, effectiveShowInfo || hasCustom ? 6 : 2);
         this.child(this.picker);
 
@@ -89,6 +116,33 @@ public class ColorSettingComponent extends UiContainer {
         if (onColorChanged != null) {
             onColorChanged.accept(hex);
         }
+    }
+
+    /** 以可撤销方式设置颜色，供预设或重置使用。 */
+    public void applyColorUndoable(String colorStr) {
+        java.awt.Color c = ColorUtil.parseSingleColor(colorStr);
+        if (c == null) return;
+        this.picker.applyColorUndoable(c.getRGB() & 0xFFFFFF);
+    }
+
+    @Override
+    public boolean undo() {
+        return this.picker.undo();
+    }
+
+    @Override
+    public boolean redo() {
+        return this.picker.redo();
+    }
+
+    @Override
+    public boolean canUndo() {
+        return this.picker.canUndo();
+    }
+
+    @Override
+    public boolean canRedo() {
+        return this.picker.canRedo();
     }
 
     public String getHex() {

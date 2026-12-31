@@ -3,7 +3,6 @@ package me.cookie.kwrg.module.modules.style;
 import me.cookie.kwrg.gui.component.*;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
-import me.cookie.kwrg.gui.component.pane.TextInputPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.config.ModuleConfig;
@@ -36,37 +35,59 @@ public class GuiScaleModule extends Module {
     private void renderScaleUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(new TextInfoPaneComponent("当前缩放", () -> (int) (CONFIG.get().guiScale * 100) + "%"));
+        panel.child(new TextInfoPaneComponent("当前缩放", () -> Math.round(CONFIG.get().guiScale * 100) + "%"));
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent scaleSlot = new SlotInputPaneComponent(
                 "自定义缩放",
-                new String[]{String.valueOf((int) (CONFIG.get().guiScale * 100))},
+                new String[]{String.valueOf(Math.round(CONFIG.get().guiScale * 100))},
                 new String[]{"%"},
                 values -> {
                     try {
                         int val = Integer.parseInt(values[0].trim());
-                        setScale(panel, val / 100.0f);
+                        setScale(val / 100.0f, true);
                     } catch (NumberFormatException e) {
                         ChatNotifier.send("§c请输入合法的整数！", NotificationType.ERR);
                     }
                 },
-                null
+                values -> {
+                    try {
+                        int val = Integer.parseInt(values[0].trim());
+                        if (val < 50 || val > 200) return;
+                        setScale(val / 100.0f, false);
+                    } catch (NumberFormatException ignored) {}
+                }
         ).bounds(new int[][]{{50, 200}})
                 .dragStep(5)
                 .precision(0)
-                .dragSensitivity(8.0));
+                .dragSensitivity(8.0);
+        panel.child(scaleSlot);
 
         panel.child(TextInfoPaneComponent.header("快速缩放预设"));
-        panel.child(new TextInputPaneComponent("", str -> {}).asButton("75%", () -> setScale(panel, 0.75f)));
-        panel.child(new TextInputPaneComponent("", str -> {}).asButton("100%", () -> setScale(panel, 1.0f)));
-        panel.child(new TextInputPaneComponent("", str -> {}).asButton("125%", () -> setScale(panel, 1.25f)));
-        panel.child(new TextInputPaneComponent("", str -> {}).asButton("150%", () -> setScale(panel, 1.5f)));
+        for (int preset : new int[]{75, 100, 125, 150}) {
+            panel.child(new PanelItemComponent(
+                    preset + "%",
+                    PanelItemComponent.ItemType.TOGGLE,
+                    () -> applyPreset(scaleSlot, preset),
+                    null,
+                    () -> Math.round(CONFIG.get().guiScale * 100) == preset
+            ));
+        }
     }
 
-    private void setScale(TertiaryPanelComponent panel, float scale) {
-        CONFIG.get().guiScale = Mth.clamp(scale, 0.5f, 2.0f);
-        IrcConfig.save();
-        ChatNotifier.send("§aGUI 缩放已设为: §f" + (int) (CONFIG.get().guiScale * 100) + "%", NotificationType.SUCCESS);
-        renderScaleUI(panel);
+    private void applyPreset(SlotInputPaneComponent scaleSlot, int percent) {
+        scaleSlot.applySlotValuesUndoable(new String[]{String.valueOf(percent)});
+        setScale(percent / 100.0f, false);
+        ChatNotifier.send("§aGUI 缩放已设为: §f" + percent + "%", NotificationType.SUCCESS);
+    }
+
+    private void setScale(float scale, boolean notify) {
+        float clamped = Mth.clamp(scale, 0.5f, 2.0f);
+        CONFIG.get().guiScale = clamped;
+        if (notify) {
+            IrcConfig.save();
+            ChatNotifier.send("§aGUI 缩放已设为: §f" + Math.round(clamped * 100) + "%", NotificationType.SUCCESS);
+        } else {
+            IrcConfig.saveDelayed(400L);
+        }
     }
 }

@@ -1,12 +1,11 @@
 package me.cookie.kwrg.module.modules.style.dynamic;
 
 import me.cookie.kwrg.gui.component.TertiaryPanelComponent;
-import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.hud.HudElementRegistry;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.ModuleConfig;
 import me.cookie.kwrg.util.ChatNotifier;
-import net.minecraft.util.Mth;
 
 public class DynamicTabModule extends DynamicModule {
 
@@ -40,29 +39,14 @@ public class DynamicTabModule extends DynamicModule {
     public void buildTertiaryUI(TertiaryPanelComponent panel) {
         panel.clearChildren();
 
-        panel.child(header("Tab 面板透明度 (0 = 完全透明)"));
-        panel.child(new SlotInputPaneComponent(
+        panel.child(header("Tab 面板透明度 (0 = 完全透明 / 右键重置)"));
+        panel.child(SliderPaneComponent.ofInt(
                 "透明度",
-                new String[]{String.valueOf(Math.round(CONFIG.get().tabOpacity * 100.0f))},
-                new String[]{"%"},
-                values -> {
-                    try {
-                        int percent = Math.round(Mth.clamp(Float.parseFloat(values[0].trim()), 0.0f, 100.0f));
-                        CONFIG.get().tabOpacity = percent / 100.0f;
-                        save();
-                        ChatNotifier.send("§aTab 面板透明度: §e" + percent + "%", NotificationType.SUCCESS);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c请输入有效的数字 (例如: 80，0 = 完全透明)", NotificationType.WARN);
-                    }
-                },
-                values -> {
-                    try {
-                        CONFIG.get().tabOpacity = Mth.clamp(Float.parseFloat(values[0].trim()), 0.0f, 100.0f) / 100.0f;
-                        saveDelayed();
-                    } catch (NumberFormatException ignored) {
-                    }
-                }
-        ).bounds(new int[][]{{0, 100}}).dragStep(5).precision(0).dragSensitivity(6.0));
+                0, 100, 100,
+                () -> Math.clamp(Math.round(CONFIG.get().tabOpacity * 100.0f), 0, 100),
+                percent -> CONFIG.get().tabOpacity = percent / 100.0f,
+                percent -> percent + "%"
+        ));
 
         panel.child(header("展开行为"));
         panel.child(toggle("Follow Island Position", () -> CONFIG.get().islandPosAffectsTab, this::toggleFollowIslandPosition));

@@ -52,7 +52,7 @@ public class AutoLModule extends Module {
 
         String[] editing = { getConfiguredText() };
 
-        TextInputPaneComponent textPane = new TextInputPaneComponent("Enter保存|Shift点击清空|右键复制", submitted -> {
+        TextInputPaneComponent textPane = new TextInputPaneComponent("自动保存|Shift点击清空|右键复制", submitted -> {
             CONFIG.update(config -> config.autoLText = submitted);
             editing[0] = submitted;
             ChatNotifier.send("§a 已保存 autoL 文本: §f" + submitted, NotificationType.SUCCESS);
@@ -61,8 +61,8 @@ public class AutoLModule extends Module {
             public boolean onMouseDown(MouseButtonEvent click, boolean doubled) {
                 boolean shift = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
                 if (click.button() == 0 && shift) {
-                    setText("");
-                    CONFIG.update(config -> config.autoLText = "");
+                    applyTextUndoable("");
+                    CONFIG.updateDelayed(400L, config -> config.autoLText = "");
                     editing[0] = "";
                     ChatNotifier.send("§e 已清空 autoL 文本 §7", NotificationType.INFO);
                     return true;
@@ -74,7 +74,10 @@ public class AutoLModule extends Module {
         if (!editing[0].isEmpty()) {
             textPane.setText(editing[0]);
         }
-        textPane.onTextChanged(value -> editing[0] = value);
+        textPane.onTextChanged(value -> {
+            editing[0] = value;
+            CONFIG.updateDelayed(400L, config -> config.autoLText = value);
+        });
         textPane.onRightClick(() -> copyValue(textPane.getText(), editing[0]));
         panel.child(textPane);
 

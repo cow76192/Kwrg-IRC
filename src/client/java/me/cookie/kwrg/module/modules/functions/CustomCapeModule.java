@@ -1,6 +1,7 @@
 package me.cookie.kwrg.module.modules.functions;
 
 import me.cookie.kwrg.gui.component.*;
+import me.cookie.kwrg.gui.component.pane.SliderPaneComponent;
 import me.cookie.kwrg.gui.component.pane.SlotInputPaneComponent;
 import me.cookie.kwrg.gui.component.pane.TextInfoPaneComponent;
 import me.cookie.kwrg.gui.notification.NotificationType;
@@ -56,108 +57,75 @@ public class CustomCapeModule extends Module {
         panel.child(new TextInfoPaneComponent("当前披风",
                 () -> current == null ? "无 (原版)" : current, false, false));
 
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] selfCanvasHolder = new SlotInputPaneComponent[1];
+        SlotInputPaneComponent selfCanvasSlot = new SlotInputPaneComponent(
                 "画布尺寸",
                 new String[]{String.valueOf(CONFIG.get().capeCanvasSize)},
                 new String[]{"px"},
+                values -> applyCanvasSize(selfCanvasHolder[0], values[0], 8192, true, true),
                 values -> {
                     try {
                         int v = Integer.parseInt(values[0].trim());
-                        int closest;
-                        if (v <= 64) {
-                            closest = 64;
-                        } else if (v >= 8192) {
-                            closest = 8192;
-                        } else {
-                            int lower = Integer.highestOneBit(v);
-                            int upper = lower << 1;
-                            closest = (v - lower <= upper - v) ? lower : upper;
+                        if (isPowerOfTwoInRange(v, 64, 8192) && v != CONFIG.get().capeCanvasSize) {
+                            CONFIG.get().capeCanvasSize = v;
+                            IrcConfig.saveDelayed(400L);
+                            PlayerCustomizationManager.reloadCurrentCape();
                         }
-                        closest = Math.max(64, Math.min(8192, closest));
+                    } catch (NumberFormatException ignored) {}
+                }
+        ).presets(64, 128, 256, 512, 1024, 2048, 4096, 8192)
+                .onFocusLost(slot -> applyCanvasSize(slot, slot.getSlotValues()[0], 8192, true, false));
+        selfCanvasHolder[0] = selfCanvasSlot;
+        panel.child(selfCanvasSlot);
 
-                        CONFIG.get().capeCanvasSize = closest;
-                        IrcConfig.save();
-                        PlayerCustomizationManager.reloadCurrentCape();
-                        PlayerCustomizationManager.setMyCape(PlayerCustomizationManager.getMyCape());
-                        ChatNotifier.send("§e[Cape] 画布尺寸已修正并应用: §f" + closest, NotificationType.SUCCESS);
-                        renderCapeUI(panel);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
-                    } catch (Exception ignored) {}
-                },
-                null
-        ).presets(64, 128, 256, 512, 1024, 2048, 4096, 8192));
-
-        panel.child(new SlotInputPaneComponent(
+        SlotInputPaneComponent[] remoteCanvasHolder = new SlotInputPaneComponent[1];
+        SlotInputPaneComponent remoteCanvasSlot = new SlotInputPaneComponent(
                 "其余玩家画布尺寸",
                 new String[]{String.valueOf(CONFIG.get().remoteCapeCanvasSize)},
                 new String[]{"px"},
+                values -> applyCanvasSize(remoteCanvasHolder[0], values[0], 4096, false, true),
                 values -> {
                     try {
                         int v = Integer.parseInt(values[0].trim());
-                        int closest;
-                        if (v <= 64) {
-                            closest = 64;
-                        } else if (v >= 4096) {
-                            closest = 4096;
-                        } else {
-                            int lower = Integer.highestOneBit(v);
-                            int upper = lower << 1;
-                            closest = (v - lower <= upper - v) ? lower : upper;
+                        if (isPowerOfTwoInRange(v, 64, 4096) && v != CONFIG.get().remoteCapeCanvasSize) {
+                            CONFIG.get().remoteCapeCanvasSize = v;
+                            IrcConfig.saveDelayed(400L);
+                            PlayerCustomizationManager.reloadRemoteCapes();
                         }
-                        closest = Math.max(64, Math.min(4096, closest));
+                    } catch (NumberFormatException ignored) {}
+                }
+        ).presets(64, 128, 256, 512, 1024, 2048, 4096)
+                .onFocusLost(slot -> applyCanvasSize(slot, slot.getSlotValues()[0], 4096, false, false));
+        remoteCanvasHolder[0] = remoteCanvasSlot;
+        panel.child(remoteCanvasSlot);
 
-                        CONFIG.get().remoteCapeCanvasSize = closest;
-                        IrcConfig.save();
-                        PlayerCustomizationManager.reloadRemoteCapes();
-                        ChatNotifier.send("§a[Cape] 其余玩家画布尺寸已设为: §f" + closest + "px", NotificationType.SUCCESS);
-                        renderCapeUI(panel);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
-                    } catch (Exception ignored) {}
+        int initialMaxFps = Math.clamp(CONFIG.get().capeRenderMaxFps, 1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT);
+        SliderPaneComponent animFpsSlider = SliderPaneComponent.ofInt(
+                "默认动画帧率",
+                1, initialMaxFps, Math.min(10, initialMaxFps),
+                () -> Math.clamp(CONFIG.get().capeAnimFps, 1, CONFIG.get().capeRenderMaxFps),
+                v -> {
+                    CONFIG.get().capeAnimFps = v;
+                    PlayerCustomizationManager.refreshFrameTiming();
                 },
-                null
-        ).presets(64, 128, 256, 512, 1024, 2048, 4096));
+                v -> v + " FPS"
+        );
+        panel.child(animFpsSlider);
 
-        panel.child(new SlotInputPaneComponent(
-                "披风未指定帧率时动画帧率",
-                new String[]{String.valueOf(CONFIG.get().capeAnimFps)},
-                new String[]{"FPS"},
-                values -> {
-                    try {
-                        int v = PlayerCustomizationManager.clampFps(Integer.parseInt(values[0].trim()));
+        panel.child(SliderPaneComponent.ofInt(
+                "渲染最大帧率",
+                1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT,
+                () -> Math.clamp(CONFIG.get().capeRenderMaxFps, 1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT),
+                v -> {
+                    CONFIG.get().capeRenderMaxFps = v;
+                    animFpsSlider.range(1, v).defaultValue(Math.min(10, v));
+                    if (CONFIG.get().capeAnimFps > v) {
                         CONFIG.get().capeAnimFps = v;
-                        IrcConfig.save();
-                        PlayerCustomizationManager.refreshFrameTiming();
-                        ChatNotifier.send("§e[Cape] 动画帧率已设为: §f" + v + " FPS", NotificationType.INFO);
-                        renderCapeUI(panel);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
-                    } catch (Exception ignored) {}
+                    }
+                    PlayerCustomizationManager.refreshFrameTiming();
                 },
-                null
-        ).bounds(new int[][]{{1, CONFIG.get().capeRenderMaxFps}}));
-
-        panel.child(new SlotInputPaneComponent(
-                "全局披风渲染最大帧率",
-                new String[]{String.valueOf(CONFIG.get().capeRenderMaxFps)},
-                new String[]{"FPS"},
-                values -> {
-                    try {
-                        int v = Integer.parseInt(values[0].trim());
-                        v = Math.max(1, Math.min(PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT, v));
-                        CONFIG.get().capeRenderMaxFps = v;
-                        if (CONFIG.get().capeAnimFps > v) CONFIG.get().capeAnimFps = v;
-                        IrcConfig.save();
-                        PlayerCustomizationManager.refreshFrameTiming();
-                        ChatNotifier.send("§e[Cape] 全局披风渲染最大帧率已设为: §f" + v + " FPS", NotificationType.INFO);
-                        renderCapeUI(panel);
-                    } catch (NumberFormatException e) {
-                        ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
-                    } catch (Exception ignored) {}
-                },
-                null
-        ).bounds(new int[][]{{1, PlayerCustomizationManager.CAPE_MAX_FPS_LIMIT}}));
+                v -> v + " FPS"
+        ));
 
         panel.child(TextInfoPaneComponent.header("披风文件 (建议 PNG/JPG, 比例 5:8)\n@数字 = 图片总帧数\n#数字 = 预设帧率\nShift+左键打开目录", (pane, click) -> {
             boolean isShiftDown = (click.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0 || click.hasShiftDown();
@@ -194,6 +162,63 @@ public class CustomCapeModule extends Module {
                     ChatNotifier.send("§e[Cape] 已恢复原版", NotificationType.INFO);
                     renderCapeUI(panel);
                 }, null, () -> false));
+    }
+
+    private static boolean isPowerOfTwoInRange(int value, int min, int max) {
+        return value >= min && value <= max && (value & (value - 1)) == 0;
+    }
+
+    private static int snapPowerOfTwo(int value, int min, int max) {
+        if (value <= min) return min;
+        if (value >= max) return max;
+        int lower = Integer.highestOneBit(value);
+        int upper = lower << 1;
+        int closest = (value - lower <= upper - value) ? lower : upper;
+        return Math.max(min, Math.min(max, closest));
+    }
+
+    private static void applyCanvasSize(SlotInputPaneComponent slot, String raw, int max, boolean selfCape, boolean notify) {
+        int current = selfCape ? CONFIG.get().capeCanvasSize : CONFIG.get().remoteCapeCanvasSize;
+        int closest;
+        try {
+            closest = snapPowerOfTwo(Integer.parseInt(raw.trim()), 64, max);
+        } catch (NumberFormatException e) {
+            if (notify) {
+                ChatNotifier.send("§c[Cape] 请输入有效的数字", NotificationType.ERR);
+            } else if (slot != null) {
+                slot.setSlotValues(new String[]{String.valueOf(current)});
+            }
+            return;
+        }
+
+        if (slot != null && !String.valueOf(closest).equals(raw.trim())) {
+            slot.setSlotValues(new String[]{String.valueOf(closest)});
+        }
+
+        boolean changed = closest != current;
+        if (selfCape) {
+            CONFIG.get().capeCanvasSize = closest;
+        } else {
+            CONFIG.get().remoteCapeCanvasSize = closest;
+        }
+
+        if (notify) {
+            IrcConfig.save();
+            if (selfCape) {
+                PlayerCustomizationManager.reloadCurrentCape();
+                ChatNotifier.send("§e[Cape] 画布尺寸已修正并应用: §f" + closest, NotificationType.SUCCESS);
+            } else {
+                PlayerCustomizationManager.reloadRemoteCapes();
+                ChatNotifier.send("§a[Cape] 其余玩家画布尺寸已设为: §f" + closest + "px", NotificationType.SUCCESS);
+            }
+        } else if (changed) {
+            IrcConfig.saveDelayed(400L);
+            if (selfCape) {
+                PlayerCustomizationManager.reloadCurrentCape();
+            } else {
+                PlayerCustomizationManager.reloadRemoteCapes();
+            }
+        }
     }
 
     private static void openCapeDir() {

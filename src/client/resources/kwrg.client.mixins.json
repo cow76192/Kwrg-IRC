@@ -86,9 +86,12 @@
 		"accessor.SoundEngineAccessor",
 		"accessor.SoundManagerAccessor",
 		"accessor.MinecraftAccessor",
+		"accessor.FishingHookAccessor",
 		"accessor.NativeImageAccessor",
 		"accessor.TitleBrowserServerPoolAccessor",
-		"accessor.TitleBrowserLanServerAccessor"
+		"accessor.TitleBrowserLanServerAccessor",
+		"accessor.HudTabListAccessor",
+		"accessor.PlayerTabOverlayAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
