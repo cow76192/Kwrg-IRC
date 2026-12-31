@@ -12,7 +12,9 @@ import me.cookie.kwrg.module.Category;
 import me.cookie.kwrg.module.Module;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.util.ChatNotifier;
+import me.cookie.kwrg.util.ChatText;
 import me.cookie.kwrg.util.ColorUtil;
+import me.cookie.kwrg.util.EmojiUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -21,8 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.Supplier;
 
 public class ChatSuffixModule extends Module {
 
@@ -50,10 +51,6 @@ public class ChatSuffixModule extends Module {
     private static final String STYLE_RESET = "§r";
 
     private static final int MAX_MESSAGE_LENGTH = 256;
-    private static final Pattern CHAT_COMMAND_PREFIX = Pattern.compile(
-            "(?:ac|pc|pchat|r|reply) +"
-                    + "|(?:msg|message|tell|w|whisper) +\\S+ +"
-                    + "|(?:p|party) +chat +", Pattern.CASE_INSENSITIVE);
 
     private static final String[] PRESETS = new String[]{
             "&o&d喵~",
@@ -253,6 +250,24 @@ public class ChatSuffixModule extends Module {
         ChatNotifier.send("§a 已复制 " + label + ": §f" + text, NotificationType.SUCCESS);
     }
 
+    public enum Destination { IRC, PUBLIC_CHAT, COMMAND }
+
+    /** 只在发送前展开正文。回显、收件和动画刷新都不再次添加语气词。 */
+    public static IrcDecoration prepareOutgoing(String input, Destination destination) {
+        int start = destination == Destination.COMMAND ? ChatText.commandBodyStart(input) : 0;
+        if (start < 0) return IrcDecoration.plain(input);
+
+        String text = ChatNotifier.expandCoordsShortcut(EmojiUtil.replaceShortcodes(input.substring(start)));
+        if (destination == Destination.IRC) return decorateIrcSafely(text);
+
+        String decorated = applyPublicSuffixSafely(text);
+        if (start == 0) return IrcDecoration.plain(decorated);
+        // 私聊收件人和命令本身保持原样，长度预算包含命令头。
+        if (start + decorated.length() > MAX_MESSAGE_LENGTH) decorated = text;
+        if (start + decorated.length() > MAX_MESSAGE_LENGTH) return IrcDecoration.plain(input);
+        return IrcDecoration.plain(input.substring(0, start) + decorated);
+    }
+
     public static IrcDecoration decorateIrcSafely(String message) {
         return safe(() -> decorateIrc(message), IrcDecoration.plain(message));
     }
@@ -261,11 +276,7 @@ public class ChatSuffixModule extends Module {
         return safe(() -> applyPublicSuffix(message), message);
     }
 
-    public static String applyPublicCommandSuffixSafely(String command) {
-        return safe(() -> applyPublicCommandSuffix(command), command);
-    }
-
-    private static <T> T safe(java.util.function.Supplier<T> action, T fallback) {
+    private static <T> T safe(Supplier<T> action, T fallback) {
         try {
             return action.get();
         } catch (Throwable t) {
@@ -285,22 +296,6 @@ public class ChatSuffixModule extends Module {
         if (!config.chatSuffixEnabled || !config.chatSuffixPublicChat) return message;
 
         return decoratePlain(config, message);
-    }
-
-    public static String applyPublicCommandSuffix(String command) {
-        if (command == null || command.isEmpty()) return command;
-
-        Settings config = CONFIG.get();
-        if (!config.chatSuffixEnabled || !config.chatSuffixPublicChat) return command;
-
-        Matcher prefix = CHAT_COMMAND_PREFIX.matcher(command);
-        if (!prefix.lookingAt()) return command;
-
-        String text = command.substring(prefix.end());
-        if (text.isBlank()) return command;
-        String decorated = decoratePlain(config, text);
-        String result = command.substring(0, prefix.end()) + decorated;
-        return result.length() > MAX_MESSAGE_LENGTH ? command : result;
     }
 
     private static String resolveSuffixValue(Settings config, String message) {
@@ -348,6 +343,8 @@ public class ChatSuffixModule extends Module {
         if (Character.isWhitespace(message.charAt(message.length() - 1))) return false;
         if (Character.isWhitespace(suffixText.charAt(0))) return false;
 
+        // 即使后缀以标点开头，也不能让它成为 URL 的一部分。
+        if (ChatText.endsInLink(message)) return true;
         char last = message.charAt(message.length() - 1);
         char c = suffixText.charAt(0);
         if ((last >= '0' && last <= '9') && ((c >= '0' && c <= '9') || c == '.')) return true;
@@ -397,7 +394,8 @@ public class ChatSuffixModule extends Module {
     }
 
     private static String convertCodes(String value, boolean keepCodes) {
-        return ColorUtil.convertLegacyCodes(value, keepCodes);
+        if (value == null || value.isEmpty()) return "";
+        return ChatText.outsideLinks(value, part -> ColorUtil.convertLegacyCodes(part, keepCodes));
     }
 
     private static boolean isLegacyCode(char c) {

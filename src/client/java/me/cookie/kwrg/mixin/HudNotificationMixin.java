@@ -1,14 +1,17 @@
 package me.cookie.kwrg.mixin;
 
+import me.cookie.kwrg.gui.IrcScreen;
 import me.cookie.kwrg.gui.notification.NotificationManager;
 import me.cookie.kwrg.irc.IrcMessageHandler;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.render.*;
 import me.cookie.kwrg.render.particleLyrics.ParticleLyricsRenderer;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.scores.Scoreboard;
 import org.jetbrains.annotations.Nullable;
@@ -26,7 +29,7 @@ public abstract class HudNotificationMixin {
     @Shadow private @Nullable Component title;
     @Shadow private @Nullable Component subtitle;
     @Shadow private int titleTime;
-    @Shadow @Final private net.minecraft.client.gui.components.PlayerTabOverlay tabList;
+    @Shadow @Final private PlayerTabOverlay tabList;
 
     @Inject(method = "extractRenderState", at = @At("HEAD"))
     private void kwrg$onUpdateAnimatedTitle(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
@@ -40,9 +43,10 @@ public abstract class HudNotificationMixin {
 
     @Inject(method = "extractRenderState", at = @At("HEAD"))
     private void kwrg$onExtractStateHead(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
-        me.cookie.kwrg.render.DynamicIslandRenderer.setCurrentExtractor(graphics);
-        me.cookie.kwrg.render.DynamicIslandRenderer.beginTabShiftFrame();
-        me.cookie.kwrg.render.DynamicIslandRenderer.updateAnimationState();
+        SvgChatRenderer.beginFrame();
+        DynamicIslandRenderer.setCurrentExtractor(graphics);
+        DynamicIslandRenderer.beginTabShiftFrame();
+        DynamicIslandRenderer.updateAnimationState();
         ScoreboardIslandRenderer.resetFrameState();
         InventoryHudRenderer.resetFrameState();
         PlayerDollHudRenderer.resetFrameState();
@@ -70,18 +74,18 @@ public abstract class HudNotificationMixin {
         }
 
         if (this.minecraft.level != null && !this.minecraft.options.keyPlayerList.isDown() && DynamicIslandRenderer.isTabAnimating()) {
-            if (me.cookie.kwrg.render.DynamicIslandRenderer.wasSkyHanniActive()) {
-                me.cookie.kwrg.render.DynamicIslandRenderer.renderSkyHanniTab(graphics);
-            } else if (me.cookie.kwrg.render.DynamicIslandRenderer.wasSkyblockerActive()) {
-                me.cookie.kwrg.render.DynamicIslandRenderer.renderSkyblockerTab(graphics);
+            if (DynamicIslandRenderer.wasSkyHanniActive()) {
+                DynamicIslandRenderer.renderSkyHanniTab(graphics);
+            } else if (DynamicIslandRenderer.wasSkyblockerActive()) {
+                DynamicIslandRenderer.renderSkyblockerTab(graphics);
             } else {
                 Scoreboard scoreboard = this.minecraft.level.getScoreboard();
                 this.tabList.extractRenderState(graphics, graphics.guiWidth(), scoreboard, null);
             }
         }
 
-        if (!(this.minecraft.gui.screen() instanceof me.cookie.kwrg.gui.IrcScreen)) {
-            me.cookie.kwrg.render.DynamicIslandRenderer.render(graphics, delta);
+        if (!(this.minecraft.gui.screen() instanceof IrcScreen)) {
+            DynamicIslandRenderer.render(graphics, delta);
         }
     }
 }

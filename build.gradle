@@ -80,6 +80,21 @@ sourceSets {
 		compileClasspath += sourceSets.client.output.classesDirs + sourceSets.client.compileClasspath
 		runtimeClasspath += sourceSets.client.output.classesDirs + sourceSets.client.runtimeClasspath
 	}
+	svgTest {
+		compileClasspath += sourceSets.client.output.classesDirs
+		runtimeClasspath += sourceSets.client.output.classesDirs
+	}
+}
+
+dependencies {
+	svgTestImplementation 'com.google.code.gson:gson:2.14.0'
+}
+
+tasks.register('checkSvg', JavaExec) {
+	dependsOn tasks.named('svgTestClasses')
+	classpath = sourceSets.svgTest.runtimeClasspath
+	mainClass = 'me.cookie.cookieGlib.svg.SvgCheck'
+	systemProperty 'java.awt.headless', 'true'
 }
 
 tasks.register('checkGuiInput', JavaExec) {
@@ -96,6 +111,7 @@ tasks.register('checkGuiInput', JavaExec) {
 
 tasks.named('check') {
 	dependsOn tasks.named('checkGuiInput')
+	dependsOn tasks.named('checkSvg')
 }
 
 // Local regression checks are optional and are not distributed with the project.

@@ -10,12 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public final class EmojiUtil {
     private static final String RESOURCE_PATH = "/assets/kwrg/emoji/emoji_shortcode.json";
-    private static final Pattern SHORTCODE_PATTERN = Pattern.compile(":([a-zA-Z0-9_+-]+):");
     public static final Logger LOGGER = LoggerFactory.getLogger("EmojiUtil");
 
     private static volatile Map<String, String> emojiMap = Collections.emptyMap();
@@ -51,16 +48,6 @@ public final class EmojiUtil {
     }
 
     public static String replaceShortcodes(String input) {
-        if (input == null || input.isEmpty() || !input.contains(":")) {
-            return input;
-        }
-
-        Map<String, String> map = emojiMap;
-        Matcher matcher = SHORTCODE_PATTERN.matcher(input);
-
-        return matcher.replaceAll(result -> {
-            String code = result.group(1);
-            return map.getOrDefault(code, result.group(0));
-        });
+        return ChatText.replaceShortcodes(input, emojiMap);
     }
 }

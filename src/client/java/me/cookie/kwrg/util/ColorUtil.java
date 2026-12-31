@@ -42,11 +42,11 @@ public class ColorUtil {
 
         String transformedText = text;
         if (lower.contains("uppercase") || lower.contains("text-transform: uppercase")) {
-            transformedText = text.toUpperCase(Locale.ROOT);
+            transformedText = ChatText.outsideLinks(text, part -> part.toUpperCase(Locale.ROOT));
         } else if (lower.contains("lowercase") || lower.contains("text-transform: lowercase")) {
-            transformedText = text.toLowerCase(Locale.ROOT);
+            transformedText = ChatText.outsideLinks(text, part -> part.toLowerCase(Locale.ROOT));
         } else if (lower.contains("capitalize") || lower.contains("text-transform: capitalize")) {
-            transformedText = capitalizeWords(text);
+            transformedText = ChatText.outsideLinks(text, ColorUtil::capitalizeWords);
         }
 
         boolean bold = lower.contains("bold") || lower.contains("font-weight: bold") || lower.contains("&l") || lower.contains("§l");

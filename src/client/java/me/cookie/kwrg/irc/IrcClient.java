@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import me.cookie.kwrg.gui.notification.NotificationType;
 import me.cookie.kwrg.irc.config.IrcConfig;
 import me.cookie.kwrg.irc.manager.HideArmorManager;
+import me.cookie.kwrg.irc.manager.IrcCapeManager;
 import me.cookie.kwrg.irc.manager.IrcGlowManager;
 import me.cookie.kwrg.irc.manager.PlayerCustomizationManager;
 import me.cookie.kwrg.module.modules.functions.ChannelModule;
@@ -13,11 +14,14 @@ import me.cookie.kwrg.module.modules.functions.ChatSuffixModule;
 import me.cookie.kwrg.module.modules.functions.HideArmorModule;
 import me.cookie.kwrg.module.modules.functions.ImportantPlayerModule;
 import me.cookie.kwrg.module.modules.functions.ModelScaleModule;
+import me.cookie.kwrg.module.modules.functions.SvgInChatModule;
 import me.cookie.kwrg.module.modules.style.MessageStyleModule;
 import me.cookie.kwrg.module.modules.style.NameStyleModule;
 import me.cookie.kwrg.module.modules.style.RankModule;
+import me.cookie.kwrg.util.svg.SvgImage;
+import me.cookie.kwrg.util.svg.SvgMessage;
+import me.cookie.kwrg.util.svg.render.SvgChatRenderer;
 import me.cookie.kwrg.util.ChatNotifier;
-import me.cookie.kwrg.util.EmojiUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.EquipmentSlot;
 import org.slf4j.Logger;
@@ -57,11 +61,9 @@ public class IrcClient {
     private static final AtomicBoolean isConnecting = new AtomicBoolean(false);
 
     private static final Object SEND_LOCK = new Object();
-    private static final ExecutorService SEND_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "IRC-Send-Thread");
-        t.setDaemon(true);
-        return t;
-    });
+    // 锁只能保证单次写入完整，单线程写出队列同时确保连续聊天、私信与广播按提交顺序写出。
+    private static final ExecutorService SEND_EXECUTOR = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().daemon().name("IRC-Send-Thread").factory());
 
     private static ScheduledExecutorService heartbeatExecutor;
     private static final ScheduledExecutorService reconnectExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -152,7 +154,7 @@ public class IrcClient {
 
                 sendHideArmorSync();
                 sendScaleSync();
-                me.cookie.kwrg.irc.manager.IrcCapeManager.syncMyCape();
+                IrcCapeManager.syncMyCape();
                 sendChannelSync(ChannelModule.CONFIG.get().currentChannel, ChannelModule.CONFIG.get().channelEnabled, ChannelModule.CONFIG.get().savedChannels);
                 queryOnline();
                 startHeartbeat();
@@ -248,6 +250,7 @@ public class IrcClient {
         lastLatency = -1L;
         lastPingTimestamp = 0L;
         Minecraft.getInstance().execute(() -> {
+            SvgChatRenderer.MESSAGES.clear();
             for (Consumer<Long> cb : pingCallbacks) {
                 try {
                     cb.accept(-1L);
@@ -282,20 +285,33 @@ public class IrcClient {
     }
 
     private static void sendRaw(String jsonStr) {
-        CompletableFuture.runAsync(() -> {
+        CompletableFuture.runAsync(writePacket(jsonStr), SEND_EXECUTOR);
+    }
+
+    private static Runnable writePacket(String jsonStr) {
+        PrintWriter connection = writer;
+        return () -> {
             synchronized (SEND_LOCK) {
-                if (writer != null && isRunning) {
-                    writer.println(jsonStr);
+                if (isRunning && connection != null && connection == writer) {
+                    connection.println(jsonStr);
                 }
             }
-        }, SEND_EXECUTOR);
+        };
     }
 
     public static void sendMessage(String content) {
-        if (content == null || content.isBlank()) return;
+        sendChat(content, false);
+    }
+
+    public static boolean sendMessageToPublic(String content) {
+        return sendChat(content, true);
+    }
+
+    private static boolean sendChat(String content, boolean publicChannel) {
+        if (content == null || content.isBlank()) return false;
 
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return;
+        if (mc.player == null) return false;
 
         String username = mc.getUser().getName();
         String senderId = mc.player.getStringUUID();
@@ -305,10 +321,7 @@ public class IrcClient {
         String nameStyle = profile.settings(NameStyleModule.CONFIG).namestyle;
         String chatStyle = profile.settings(MessageStyleModule.CONFIG).chatstyle;
 
-        // 语气词装饰统一在此处理，覆盖聊天框输入与 /ic、/icall 等所有 IRC 发送路径
-        content = EmojiUtil.replaceShortcodes(content);
-        content = ChatNotifier.expandCoordsShortcut(content);
-        ChatSuffixModule.IrcDecoration decoration = ChatSuffixModule.decorateIrcSafely(content);
+        var decoration = ChatSuffixModule.prepareOutgoing(content, ChatSuffixModule.Destination.IRC);
 
         JsonObject json = new JsonObject();
         json.addProperty("senderId", senderId);
@@ -316,7 +329,22 @@ public class IrcClient {
         json.addProperty("rank", rank);
         json.addProperty("namestyle", nameStyle);
         json.addProperty("chatstyle", chatStyle);
-        json.addProperty("content", decoration.content());
+        SvgMessage message = null;
+        if (SvgImage.Draft.has() && SvgImage.Draft.count(decoration.content()) > 0) {
+            if (!SvgInChatModule.enabled()) {
+                ChatNotifier.send("§e[SVG] 聊天内 SVG 渲染已关闭", NotificationType.ERR);
+                return false;
+            }
+            try {
+                message = SvgMessage.fromDraft(decoration.content());
+                message.writeTo(json);
+            } catch (IllegalArgumentException e) {
+                ChatNotifier.send("§c[SVG] 发送失败，图片数量或载荷超出限制", NotificationType.ERR);
+                return false;
+            }
+        } else {
+            json.addProperty("content", decoration.content());
+        }
         if (!decoration.prefix().isEmpty()) {
             json.addProperty("prefix", decoration.prefix());
         }
@@ -326,19 +354,27 @@ public class IrcClient {
 
         ChannelModule.Settings channelConfig = profile.settings(ChannelModule.CONFIG);
         String channel = "";
-        if (channelConfig.channelEnabled && channelConfig.currentChannel != null && !channelConfig.currentChannel.isBlank()) {
+        if (publicChannel) {
+            json.addProperty("channel", "");
+        } else if (channelConfig.channelEnabled && channelConfig.currentChannel != null && !channelConfig.currentChannel.isBlank()) {
             channel = channelConfig.currentChannel;
             json.addProperty("channel", channel);
         }
 
-        IrcMessageHandler.displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
-                decoration.content(), decoration.prefix(), decoration.suffix());
-
+        if (message == null) {
+            IrcMessageHandler.displayFormattedMessage(channel, rank, nameStyle, username, chatStyle,
+                    decoration.content(), decoration.prefix(), decoration.suffix());
+        } else if (isRunning) {
+            IrcMessageHandler.displayLocalMessage(channel, rank, nameStyle, username, chatStyle,
+                    decoration.prefix(), decoration.suffix(), message);
+        }
         if (isRunning) {
-            sendRaw(GSON.toJson(json));
+            SEND_EXECUTOR.execute(writePacket(GSON.toJson(json)));
+            return true;
         } else {
             ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
             connect();
+            return false;
         }
     }
 
@@ -347,8 +383,7 @@ public class IrcClient {
         String[] parts = command.split(" +", 3);
         if (parts.length != 3 || parts[2].isBlank() || !IrcGlowManager.isOnline(parts[1])) return false;
 
-        String body = ChatNotifier.expandCoordsShortcut(EmojiUtil.replaceShortcodes(parts[2]));
-        ChatSuffixModule.IrcDecoration decoration = ChatSuffixModule.decorateIrcSafely(body);
+        var decoration = ChatSuffixModule.prepareOutgoing(parts[2], ChatSuffixModule.Destination.IRC);
         String content = decoration.prefix() + decoration.content() + decoration.suffix();
         sendMessageTo(parts[1], content).thenAccept(written -> {
             if (written) Minecraft.getInstance().execute(() ->
@@ -400,50 +435,6 @@ public class IrcClient {
         }
     }
 
-    public static boolean sendMessageToPublic(String content) {
-        if (content == null || content.isBlank()) return false;
-
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null) return false;
-
-        String username = mc.getUser().getName();
-        String senderId = mc.player.getStringUUID();
-
-        IrcConfig profile = IrcConfig.current();
-        String rank = profile.settings(RankModule.CONFIG).rank;
-        String nameStyle = profile.settings(NameStyleModule.CONFIG).namestyle;
-        String chatStyle = profile.settings(MessageStyleModule.CONFIG).chatstyle;
-
-        content = ChatNotifier.expandCoordsShortcut(content);
-        ChatSuffixModule.IrcDecoration decoration = ChatSuffixModule.decorateIrcSafely(content);
-
-        JsonObject json = new JsonObject();
-        json.addProperty("senderId", senderId);
-        json.addProperty("username", username);
-        json.addProperty("rank", rank);
-        json.addProperty("namestyle", nameStyle);
-        json.addProperty("chatstyle", chatStyle);
-        json.addProperty("content", decoration.content());
-        if (!decoration.prefix().isEmpty()) {
-            json.addProperty("prefix", decoration.prefix());
-        }
-        if (!decoration.suffix().isEmpty()) {
-            json.addProperty("suffix", decoration.suffix());
-        }
-        json.addProperty("channel", "");
-
-        IrcMessageHandler.displayFormattedMessage("", rank, nameStyle, username, chatStyle,
-                decoration.content(), decoration.prefix(), decoration.suffix());
-
-        if (!isRunning) {
-            ChatNotifier.sendInChatScreen("§c[IRC] 发送失败：未连接至 IRC 服务器！正在尝试连接...");
-            connect();
-            return false;
-        }
-        sendRaw(GSON.toJson(json));
-        return true;
-    }
-
     /** 公共频道发送广播原文（不应用 ChatSuffix 或快捷替换），返回值确认本次连接写入成功。 */
     public static CompletableFuture<Boolean> sendBroadcastToPublic(String content) {
         if (content == null || content.isBlank()) return CompletableFuture.completedFuture(false);
@@ -490,7 +481,6 @@ public class IrcClient {
             return written;
         });
     }
-
     public static void sendPlayFail(String targetPlayer, String rawItem, String reason) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
@@ -546,21 +536,21 @@ public class IrcClient {
         sendRaw(GSON.toJson(json));
     }
 
-    public static void sendChannelSync(String channel, boolean enabled, java.util.List<String> channels) {
+    public static void sendChannelSync(String channel, boolean enabled, List<String> channels) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.getUser() == null) return;
 
         String senderId = currentSenderId();
         String username = mc.getUser().getName();
 
-        com.google.gson.JsonObject json = new com.google.gson.JsonObject();
+        JsonObject json = new JsonObject();
         json.addProperty("type", "channel_sync");
         json.addProperty("channel", channel != null ? channel : "");
         json.addProperty("enabled", enabled);
         json.addProperty("senderId", senderId);
         json.addProperty("username", username);
 
-        com.google.gson.JsonArray array = new com.google.gson.JsonArray();
+        JsonArray array = new JsonArray();
         if (channels != null) {
             for (String ch : channels) {
                 if (ch != null && !ch.isBlank()) {
